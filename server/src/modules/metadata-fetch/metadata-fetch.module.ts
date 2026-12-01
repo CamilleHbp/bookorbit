@@ -1,3 +1,4 @@
+import { HardcoverReaderReviewsService } from './hardcover-reader-reviews.service';
 import { Module } from '@nestjs/common';
 
 import { MetadataCacheModule } from '../metadata-cache/metadata-cache.module';
@@ -55,6 +56,7 @@ const PROVIDER_CLASSES = [
       inject: PROVIDER_CLASSES,
     },
     HardcoverClient,
+    HardcoverReaderReviewsService,
     ComicVineClient,
     RanobeDbClient,
     ProviderRegistry,
@@ -67,6 +69,6 @@ const PROVIDER_CLASSES = [
     BookProviderCacheRegistrar,
   ],
   controllers: [MetadataFetchController],
-  exports: [MetadataFetchService, MetadataFetchPipeline, ProviderRegistry, ProviderThrottleTracker, ProviderIdStore],
+  exports: [HardcoverReaderReviewsService, MetadataFetchService, MetadataFetchPipeline, ProviderRegistry, ProviderThrottleTracker, ProviderIdStore],
 })
 export class MetadataFetchModule {}

@@ -7839,8 +7839,23 @@
         "nextBook": "Next book",
         "backToLibrary": "Back to {library}"
       },
+      "reviews": {
+        "count": "{count, plural, one {# reader review} other {# reader reviews}}",
+        "heading": "Reader reviews",
+        "loading": "Loading reviews…",
+        "error": "Reviews couldn’t be loaded.",
+        "retry": "Try again",
+        "empty": "No reader reviews yet.",
+        "goodreads": "Read reviews on Goodreads",
+        "rating": "{rating} out of 5",
+        "excerpt": "Excerpt",
+        "summary": "Summary",
+        "open": "Read {author} on {source}",
+        "more": "Show more reviews"
+      },
       "tabs": {
         "details": "Details",
+        "reviews": "Reviews",
         "editMetadata": "Edit Metadata",
         "files": "Files",
         "chapters": "Chapters",

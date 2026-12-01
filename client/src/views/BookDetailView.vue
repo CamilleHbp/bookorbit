@@ -22,6 +22,7 @@ import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import EntityNotFound from '@/components/EntityNotFound.vue'
 import { prefetchPdfReader } from '@/features/reader/pdf-v4/prefetch-pdf-reader'
 
+const ReaderReviewsTab = defineAsyncComponent(() => import('@/features/book/components/detail/tabs/ReaderReviewsTab.vue'))
 const loadReadingLogTab = () => import('@/features/book/components/detail/tabs/ReadingLogTab.vue')
 const loadHighlightsTab = () => import('@/features/book/components/detail/tabs/HighlightsTab.vue')
 const loadChaptersTab = () => import('@/features/book/components/detail/tabs/ChaptersTab.vue')
@@ -231,6 +232,7 @@ function onChaptersChanged() {
             @links-changed="refreshLinks"
             @refetch="handleBookRefetch"
           />
+          <ReaderReviewsTab v-else-if="tab === 'reviews'" :key="detail.id" :book="detail" />
           <EditMetadataTab
             v-else-if="tab === 'edit' && canEditMetadata"
             :book="detail"

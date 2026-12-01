@@ -470,6 +470,15 @@ describe('BookService', () => {
     mockParsePdfFile.mockReset();
   });
 
+  it('checks book visibility before opening its saved reader reviews', async () => {
+    const { service } = makeService();
+    const user = makeUser();
+    const denied = new NotFoundException();
+    const access = vi.spyOn(service, 'verifyBookAccess').mockRejectedValue(denied);
+    await expect(service.getReaderReviews(9, user)).rejects.toBe(denied);
+    expect(access).toHaveBeenCalledWith(9, user);
+  });
+
   describe('findLinkGroupMembers', () => {
     it('returns the members this user may see, as summaries without the group id', async () => {
       const { service } = makeService();
@@ -2946,7 +2955,7 @@ describe('BookService', () => {
       expect(bookRepo.deleteByIdsAndInvalidateScanState).toHaveBeenCalledWith([3, 4]);
     });
 
-    it('removes every content file before deleting records, then cleans up covers', async () => {
+    it('removes every content file before deleting records, then cleans up book sidecars', async () => {
       const { service, bookRepo, libraryService } = makeService();
       const user = makeUser();
 
@@ -2963,8 +2972,8 @@ describe('BookService', () => {
         { id: 4, title: null },
       ]);
       bookRepo.deleteByIdsAndInvalidateScanState.mockResolvedValue(undefined);
-      mockRm.mockImplementation((_path, options) => {
-        if (options?.recursive) {
+      mockRm.mockImplementation((path, options) => {
+        if (options?.recursive || String(path).includes('/reader-reviews/')) {
           expect(bookRepo.deleteByIdsAndInvalidateScanState).toHaveBeenCalledTimes(1);
         } else {
           expect(bookRepo.deleteByIdsAndInvalidateScanState).not.toHaveBeenCalled();
@@ -3164,7 +3173,7 @@ describe('BookService', () => {
       expect(peak).toBeGreaterThan(1);
       expect(peak).toBeLessThanOrEqual(8);
       expect(active).toBe(0);
-      expect(mockRm).toHaveBeenCalledTimes(80);
+      expect(mockRm).toHaveBeenCalledTimes(120);
     });
 
     it.each(['filesystem', 'database'])('can retry after partial removal and a %s failure, including files already absent', async (failure) => {
@@ -3267,7 +3276,8 @@ describe('BookService', () => {
       await expect(service.deleteBooks([3, 3], makeUser())).resolves.toMatchObject({ total: 1 });
       expect(bookRepo.findDeletionFiles).toHaveBeenCalledWith([3]);
       expect(bookRepo.deleteByIdsAndInvalidateScanState).toHaveBeenCalledWith([3]);
-      expect(mockRm).toHaveBeenCalledTimes(2);
+      expect(mockRm).toHaveBeenCalledTimes(3);
+      expect(mockRm).toHaveBeenCalledWith('/tmp/books/reader-reviews/3.json', { force: true });
     });
 
     it('returns an empty deletion without filesystem or database work', async () => {
@@ -3338,7 +3348,7 @@ describe('BookService', () => {
     });
 
     describe('deleteMissingBookRecords', () => {
-      it('deletes only records and the cover cache, never library files', async () => {
+      it('removes missing records and book sidecars while preserving library files', async () => {
         const { service, bookRepo, readingEvents } = makeService({ appDataPath: '/path/to/data' });
         bookRepo.findLibraryIdsByBookIds.mockResolvedValue([
           { id: 3, libraryId: 7 },
@@ -3356,7 +3366,9 @@ describe('BookService', () => {
 
         expect(bookRepo.deleteByIdsAndInvalidateScanState).toHaveBeenCalledWith([4, 3], { onlyMissing: true });
         expect(bookRepo.findDeletionFiles).not.toHaveBeenCalled();
-        expect(mockRm).toHaveBeenCalledTimes(2);
+        expect(mockRm).toHaveBeenCalledTimes(4);
+        expect(mockRm).toHaveBeenCalledWith('/path/to/data/reader-reviews/3.json', { force: true });
+        expect(mockRm).toHaveBeenCalledWith('/path/to/data/reader-reviews/4.json', { force: true });
         expect(mockRm).toHaveBeenCalledWith('/path/to/data/covers/3', { recursive: true, force: true });
         expect(mockRm).toHaveBeenCalledWith('/path/to/data/covers/4', { recursive: true, force: true });
         expect(notify).toHaveBeenCalledExactlyOnceWith(null);
@@ -3387,7 +3399,9 @@ describe('BookService', () => {
         const result = await service.deleteMissingBookRecords([3, 4], makeUser());
 
         expect(result).toEqual({ total: 1, books: [{ id: 3, title: 'Dune' }], omitted: 0 });
-        expect(mockRm).toHaveBeenCalledExactlyOnceWith('/path/to/data/covers/3', { recursive: true, force: true });
+        expect(mockRm).toHaveBeenCalledTimes(2);
+        expect(mockRm).toHaveBeenCalledWith('/path/to/data/reader-reviews/3.json', { force: true });
+        expect(mockRm).toHaveBeenCalledWith('/path/to/data/covers/3', { recursive: true, force: true });
         expect(notify).toHaveBeenCalledTimes(1);
       });
 
