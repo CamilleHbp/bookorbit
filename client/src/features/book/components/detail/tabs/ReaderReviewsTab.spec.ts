@@ -5,7 +5,7 @@ import { i18n } from '@/i18n'
 import { api } from '@/lib/api'
 import ReaderReviewsTab from './ReaderReviewsTab.vue'
 
-vi.mock('@/lib/api', () => ({ api: vi.fn() }))
+vi.mock('@/lib/api', () => ({ api: vi.fn<typeof api>() }))
 
 describe('ReaderReviewsTab', () => {
   it('loads the selected book, renders text safely and reveals more opinions', async () => {

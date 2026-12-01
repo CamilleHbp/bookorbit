@@ -7800,7 +7800,6 @@
         "fullLink": "Avis complet sur {source}",
         "excerpt": "Passages choisis",
         "summary": "Résumé",
-        "open": "Lire l’avis de {author} sur {source}",
         "more": "Afficher plus d’avis"
       },
       "tabs": {
