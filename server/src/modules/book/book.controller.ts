@@ -612,6 +612,11 @@ export class BookController {
   }
 
   @ResolvesMergedBook({ params: ['id'] })
+  @Get(':id/reader-reviews')
+  getReaderReviews(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.getReaderReviews(id, user);
+  }
+
   @Get(':id/personal-note')
   @Header('Cache-Control', 'private, no-store')
   getPersonalNote(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {

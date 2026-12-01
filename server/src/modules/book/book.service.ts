@@ -1,3 +1,5 @@
+import { HardcoverReaderReviewsService } from '../metadata-fetch/hardcover-reader-reviews.service';
+import { readReaderReviews, readerReviewPath } from './reader-review-file';
 import { PathService } from '../path/path.service';
 import { libraryFilePolicy, readOnlyLibraryError } from '../../common/services/library-file-policy';
 import type { LabelImport } from '../tag-matching/tag-matching.service';
@@ -386,6 +388,7 @@ export class BookService {
     @Optional() private readonly providerRegistry?: ProviderRegistry,
     @Optional() private readonly bookAlias?: BookAliasService,
     @Optional() private readonly linkMembers?: BookLinkMembersRepository,
+    @Optional() private readonly hardcoverReviews?: HardcoverReaderReviewsService,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
   }
@@ -2049,7 +2052,7 @@ export class BookService {
       });
       // Cover cleanup cannot resurrect a book and must not turn a committed deletion into a
       // failure. Leave covers alone until the database transaction has succeeded.
-      const failedDeletes = await this.removeCoverCacheDirs(deletedBookIds, event, user, startedAt);
+      const failedDeletes = await this.removeBookSidecars(deletedBookIds, event, user, startedAt);
       this.logger.log(
         `[${event}] [end] count=${bookIds.length} durationMs=${Date.now() - startedAt} deletedBooks=${rows.length} deletedFiles=${paths.length} failedDeletes=${failedDeletes} - delete books completed`,
       );
@@ -2090,7 +2093,7 @@ export class BookService {
       const auditRows = await this.bookRepo.findDeletionAuditBooksByIds(candidateIds.slice(0, MAX_DELETION_AUDIT_BOOKS));
       const deletedBookIds = await this.bookRepo.deleteByIdsAndInvalidateScanState(candidateIds, { onlyMissing: true });
       if (deletedBookIds.length > 0) this.readingAttemptEvents?.notifyChanged(null);
-      const failedDeletes = await this.removeCoverCacheDirs(deletedBookIds, event, user, startedAt);
+      const failedDeletes = await this.removeBookSidecars(deletedBookIds, event, user, startedAt);
 
       const auditRowsById = new Map(auditRows.map((row) => [row.id, row]));
       const auditBooks = deletedBookIds.flatMap((bookId) => {
@@ -2115,17 +2118,19 @@ export class BookService {
     }
   }
 
-  /** Returns how many cover cache folders could not be removed; a leftover folder never fails the deletion. */
-  private async removeCoverCacheDirs(bookIds: number[], event: string, user: RequestUser, startedAt: number): Promise<number> {
-    const results = await mapWithConcurrency(bookIds, BOOK_DELETION_CONCURRENCY, (bookId) =>
-      this.removeDeletionTarget(join(this.appDataPath, 'covers', String(bookId)), 'coverDir', event, user, startedAt),
-    );
+  /** Count books with leftover sidecars without failing an otherwise successful deletion. */
+  private async removeBookSidecars(bookIds: number[], event: string, user: RequestUser, startedAt: number): Promise<number> {
+    const results = await mapWithConcurrency(bookIds, BOOK_DELETION_CONCURRENCY, async (bookId) => {
+      const coverRemoved = await this.removeDeletionTarget(join(this.appDataPath, 'covers', String(bookId)), 'coverDir', event, user, startedAt);
+      const reviewsRemoved = await this.removeDeletionTarget(readerReviewPath(this.appDataPath, bookId), 'readerReviews', event, user, startedAt);
+      return coverRemoved && reviewsRemoved;
+    });
     return results.filter((removed) => !removed).length;
   }
 
   private async removeDeletionTarget(
     path: string,
-    kind: 'bookFile' | 'coverDir',
+    kind: 'bookFile' | 'coverDir' | 'readerReviews',
     event: string,
     user: RequestUser,
     startedAt: number,
@@ -4281,6 +4286,14 @@ export class BookService {
       );
       return { status: 'failed', code: 'failed', fieldsWritten: [], durationMs: 0, reason: 'unexpected error' };
     }
+  }
+
+  async getReaderReviews(id: number, user: RequestUser) {
+    await this.verifyBookAccess(id, user);
+    const saved = await readReaderReviews(this.appDataPath, id);
+    if (saved.length || !this.hardcoverReviews) return saved;
+    const metadata = await this.bookRepo.findReviewIdentifiers(id);
+    return metadata ? this.hardcoverReviews.lookup(metadata.slug, metadata.isbn13 ?? metadata.isbn10) : [];
   }
 
   async getPersonalNote(id: number, user: RequestUser): Promise<Pick<BookDetailDto, 'personalNote'>> {

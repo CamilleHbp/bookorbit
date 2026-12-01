@@ -1677,6 +1677,15 @@ export class BookRepository {
     };
   }
 
+  async findReviewIdentifiers(id: number) {
+    const [row] = await this.db
+      .select({ slug: bookMetadata.hardcoverId, isbn13: bookMetadata.isbn13, isbn10: bookMetadata.isbn10 })
+      .from(bookMetadata)
+      .where(eq(bookMetadata.bookId, id))
+      .limit(1);
+    return row;
+  }
+
   async findById(id: number) {
     const [book] = await this.db
       .select()
