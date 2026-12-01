@@ -76,7 +76,6 @@ function showMore() {
               :href="review.url"
               target="_blank"
               rel="noopener noreferrer"
-              :aria-label="t('book.detail.reviews.open', { author: review.author, source: review.source })"
               class="inline-flex items-center gap-0.5 rounded-xs py-1 font-medium underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
               >{{ review.kind === 'review' ? review.source : t('book.detail.reviews.fullLink', { source: review.source })
               }}<ArrowUpRight aria-hidden="true" class="size-3.5"
