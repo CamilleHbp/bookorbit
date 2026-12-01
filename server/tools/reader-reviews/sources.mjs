@@ -1,29 +1,16 @@
 import { load } from 'cheerio';
 
-function excerpt(html) {
-  const $ = load(String(html ?? ''), null, false);
-  $('img,script,style,svg,.spoiler').remove();
-  $('br,p,div').before(' ');
-  const words = $.root()
-    .text()
-    .replace(/https?:\/\/\S+/g, '')
-    .trim()
-    .split(/\s+/u);
-  if (words.length < 3 || new Set(words.map((w) => w.toLowerCase())).size < 3) return '';
-  const text = words.slice(0, 25).join(' ').slice(0, 500);
-  return words.length > 25 ? text.replace(/[,;:]$/, '') + '…' : text;
-}
+import { presentReviewText, reviewTextFragment } from '../../src/common/utils/reader-review-text.ts';
 
 function row(id, source, url, author, html, rating) {
-  const text = excerpt(html);
-  if (!id || !text || !author) return null;
+  const content = presentReviewText(String(html ?? ''));
+  if (!id || !content || !author) return null;
   return {
     id: String(id),
     source,
-    url,
+    url: source === 'Fiction.live' ? reviewTextFragment(url, content.text) : url,
     author: author.trim().slice(0, 120),
-    kind: 'excerpt',
-    text,
+    ...content,
     rating: Number(rating) > 0 && Number(rating) <= 5 ? Number(rating) : null,
   };
 }

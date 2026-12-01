@@ -7848,7 +7848,9 @@
         "empty": "No reader reviews yet.",
         "goodreads": "Read reviews on Goodreads",
         "rating": "{rating} out of 5",
-        "excerpt": "Excerpt",
+        "full": "In full",
+        "fullLink": "Full review on {source}",
+        "excerpt": "Selected passages",
         "summary": "Summary",
         "open": "Read {author} on {source}",
         "more": "Show more reviews"

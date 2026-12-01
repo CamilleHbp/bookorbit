@@ -5,7 +5,7 @@ export interface ReaderReview {
   author: string;
   source: string;
   url: string;
-  kind: "summary" | "excerpt";
+  kind: "summary" | "excerpt" | "review";
   text: string;
   rating: number | null;
 }
