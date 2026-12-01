@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 
@@ -17,6 +18,7 @@ export interface CarouselBook {
   updatedAt?: string | null
   coverVersion?: string
   seriesIndex?: string | null
+  sensitiveCover?: boolean
   hasCover: boolean
   authors: string[]
   readStatus?: UserBookStatus | null
@@ -49,6 +51,7 @@ const cardWidthClass = computed(() => {
   return { square, portrait }
 })
 
+const { t } = useI18n()
 const { coverUrl } = useCoverVersions()
 const scrollEl = ref<HTMLElement | null>(null)
 const coverResetVersion = ref(0)
@@ -133,10 +136,9 @@ defineExpose({ scroll })
     </div>
 
     <div v-else ref="scrollEl" class="flex gap-6 overflow-x-auto pb-2">
-      <RouterLink
+      <div
         v-for="(book, index) in books"
         :key="book.id"
-        :to="bookLocation(book.id)"
         :data-book-id="book.id"
         class="shrink-0 text-left group animate-fade-up"
         :class="book.coverAspectRatio === '1/1' ? cardWidthClass.square : cardWidthClass.portrait"
@@ -150,9 +152,15 @@ defineExpose({ scroll })
           :display-mode="isAudiobook(book) ? 'fill-crop' : undefined"
           :style="{ aspectRatio: cardAspectRatio(book) }"
         >
+          <RouterLink
+            :to="bookLocation(book.id)"
+            class="absolute inset-0 z-10 cursor-pointer rounded-[inherit] focus-visible:outline-2 focus-visible:outline-ring"
+            :aria-label="book.title ?? t('book.untitled')"
+          />
           <BookCoverArtwork
             :src="coverUrl(book.id, 'thumbnail', book.coverVersion ?? book.updatedAt)"
             :has-cover="book.hasCover"
+            :sensitive-cover="book.sensitiveCover"
             :title="book.title"
             :author-line="book.authors.length > 0 ? book.authors.join(', ') : null"
             :is-audio="isAudiobook(book)"
@@ -178,7 +186,7 @@ defineExpose({ scroll })
             {{ formatSeriesIndex(book.seriesIndex) }}
           </span>
         </BookCoverSurface>
-      </RouterLink>
+      </div>
     </div>
   </div>
 </template>

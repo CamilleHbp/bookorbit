@@ -12,6 +12,7 @@ import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
+import { BookRevisionService } from '../book-revision/book-revision.service';
 import {
   audiobookProgress,
   authors,
@@ -88,7 +89,10 @@ const SCAN_PAGE_COLUMNS = {
 
 @Injectable()
 export class ScannerRepository {
-  constructor(@Inject(DB) private readonly db: Db) {}
+  constructor(
+    @Inject(DB) private readonly db: Db,
+    private readonly revisions: BookRevisionService,
+  ) {}
 
   // ── Scan Jobs ──────────────────────────────────────────────────────────────
 
@@ -534,6 +538,9 @@ export class ScannerRepository {
     data: Partial<typeof bookFiles.$inferInsert>,
     expected?: Pick<typeof bookFiles.$inferSelect, 'bookId' | 'absolutePath' | 'libraryFolderId' | 'updatedAt' | 'fileHash'>,
   ) {
+    if (data.ino !== undefined || data.sizeBytes !== undefined || data.mtime !== undefined || data.absolutePath !== undefined) {
+      return this.revisions.observeFile(id, data, expected);
+    }
     return this.db.transaction(async (tx) => {
       let previousBookId: number | null = null;
       if (expected || data.fileHash || data.bookId !== undefined) {

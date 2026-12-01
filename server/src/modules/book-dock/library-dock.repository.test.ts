@@ -104,8 +104,8 @@ describe('BookDockRepository.countsByDock', () => {
     const { db, queries } = capturingDb();
     await new BookDockRepository(db).countsByDock(12, false);
 
-    expect(queries[0].text).toContain('where "book_dock_files"."uploaded_by" = $2');
-    expect(queries[0].values).toEqual([true, 12]);
+    expect(queries[0].text).toContain('where ("book_dock_files"."ingestion_mode" = $2 and "book_dock_files"."uploaded_by" = $3)');
+    expect(queries[0].values).toEqual([true, 'standard', 12]);
   });
 });
 
@@ -120,9 +120,9 @@ describe('BookDockRepository hold filter', () => {
     const sql = queries[0].text;
     expect(sql).toContain('group by coalesce("book_dock_files"."dock_id", "library_docks"."id"), "book_dock_files"."hold_reason"');
     expect(sql).toContain(
-      'where (("book_dock_files"."status" = $2 and "book_dock_files"."hold_reason" is not null) and "book_dock_files"."uploaded_by" = $3)',
+      'where (("book_dock_files"."status" = $2 and "book_dock_files"."hold_reason" is not null) and ("book_dock_files"."ingestion_mode" = $3 and "book_dock_files"."uploaded_by" = $4))',
     );
-    expect(queries[0].values).toEqual([true, 'ready', 12]);
+    expect(queries[0].values).toEqual([true, 'ready', 'standard', 12]);
     expect(counts).toEqual([
       { dockId: null, reason: 'no_destination', count: 3 },
       { dockId: 7, reason: 'duplicate', count: 2 },
@@ -140,8 +140,8 @@ describe('BookDockRepository hold filter', () => {
     await repo.findAllIds(undefined, undefined, undefined, 0, true, undefined, undefined, { hold });
 
     for (const query of [queries[0], queries[2]]) {
-      expect(query.text.slice(query.text.indexOf(' where '))).toContain(condition);
-      expect(query.values.slice(0, values.length)).toEqual(values);
+      expect(query.text.slice(query.text.indexOf(' where '))).toContain(condition.replace(/\$(\d+)/g, (_, index: string) => `$${Number(index) + 1}`));
+      expect(query.values.slice(0, values.length + 1)).toEqual(['standard', ...values]);
     }
   });
 });
@@ -263,9 +263,9 @@ describe('BookDockRepository holds and duplicates', () => {
 
     const where = queries[0].text.slice(queries[0].text.indexOf(' where '));
     expect(where).toContain(
-      '("book_dock_files"."dock_id" is null and not (("book_dock_files"."dock_id" is null and "book_dock_files"."auto_finalize_suppressed" = $1) and exists (select 1 from "library_docks" where "library_docks"."library_id" = "book_dock_files"."target_library_id")))',
+      '("book_dock_files"."dock_id" is null and not (("book_dock_files"."dock_id" is null and "book_dock_files"."auto_finalize_suppressed" = $2) and exists (select 1 from "library_docks" where "library_docks"."library_id" = "book_dock_files"."target_library_id")))',
     );
-    expect(queries[0].values[0]).toBe(true);
+    expect(queries[0].values.slice(0, 2)).toEqual(['standard', true]);
   });
 
   it("shows a dock's own arrivals and the request downloads headed for its library", async () => {
@@ -277,10 +277,10 @@ describe('BookDockRepository holds and duplicates', () => {
     for (const query of [queries[0], queries[2]]) {
       const where = query.text.slice(query.text.indexOf(' where '));
       expect(where).toContain(
-        '("book_dock_files"."dock_id" = $1 or (("book_dock_files"."dock_id" is null and "book_dock_files"."auto_finalize_suppressed" = $2) and "book_dock_files"."target_library_id" = (select "library_docks"."library_id" from "library_docks" where "library_docks"."id" = $3)))',
+        '("book_dock_files"."dock_id" = $2 or (("book_dock_files"."dock_id" is null and "book_dock_files"."auto_finalize_suppressed" = $3) and "book_dock_files"."target_library_id" = (select "library_docks"."library_id" from "library_docks" where "library_docks"."id" = $4)))',
       );
-      expect(where).toContain('"book_dock_files"."uploaded_by" = $4');
-      expect(query.values.slice(0, 4)).toEqual([7, true, 7, 3]);
+      expect(where).toContain('"book_dock_files"."uploaded_by" = $5');
+      expect(query.values.slice(0, 5)).toEqual(['standard', 7, true, 7, 3]);
     }
   });
 

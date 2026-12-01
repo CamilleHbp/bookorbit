@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { computed, defineAsyncComponent, onMounted, provide, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
-import type { BookDetail, BookLinksChangedEvent, BookMergedEvent, BookMetadataLockField } from '@bookorbit/types'
+import { Permission, type BookDetail, type BookLinksChangedEvent, type BookMergedEvent, type BookMetadataLockField } from '@bookorbit/types'
+import { BOOK_STORY_ADMIN_KEY, useBookStory } from '@/features/fanfiction/composables/useBookStory'
 import BookDetailLayout from '@/features/book/components/detail/BookDetailLayout.vue'
 import DetailsTab from '@/features/book/components/detail/tabs/DetailsTab.vue'
 import FilesTab from '@/features/book/components/detail/tabs/FilesTab.vue'
@@ -28,12 +30,16 @@ const loadChaptersTab = () => import('@/features/book/components/detail/tabs/Cha
 const ReadingLogTab = defineAsyncComponent(loadReadingLogTab)
 const HighlightsTab = defineAsyncComponent(loadHighlightsTab)
 const ChaptersTab = defineAsyncComponent(loadChaptersTab)
+const StoryReaderSummary = defineAsyncComponent(() => import('@/features/fanfiction/components/StoryReaderSummary.vue'))
+const storyFile = computed(() => detail.value?.files.find((file) => file.format === 'epub'))
+const StoryUpdatesTab = defineAsyncComponent(() => import('@/features/fanfiction/components/StoryUpdatesTab.vue'))
 
 const KEPT_ALIVE_TABS = ['ReadingLogTab', 'HighlightsTab', 'ChaptersTab']
 
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const { hasPermission } = usePermissions()
 const { hasLibraryPermission } = useLibraryPermissions()
 const { libraries } = useLibraries()
 
@@ -66,6 +72,13 @@ watch([tab, detail], ([current, book]) => {
     void router.replace({ name: 'book-detail', params: { bookId: book.id }, query: { ...route.query, tab: 'details' } })
   }
 })
+const story = useBookStory(
+  bookId,
+  () => detail.value?.libraryId,
+  () => hasPermission(Permission.ManageLibraries),
+  fetch,
+)
+provide(BOOK_STORY_ADMIN_KEY, story.visible)
 const pageTitle = computed(() => {
   const title = detail.value?.title?.trim()
   const base = title || (Number.isFinite(bookId.value) ? t('views.bookDetail.titleWithId', { id: bookId.value }) : t('views.bookDetail.title'))
@@ -196,6 +209,11 @@ function handleBookRefetch() {
   void fetch(bookId.value)
 }
 
+function onSensitiveCoverChanged(sensitiveCover: boolean) {
+  // Preserve unsaved metadata edits while updating this independently saved flag.
+  if (detail.value) detail.value.sensitiveCover = sensitiveCover
+}
+
 // A cover write can change either slot, the summary and the face version, so take the server's view.
 function onCoverChanged() {
   void fetch(bookId.value)
@@ -237,12 +255,21 @@ function onChaptersChanged() {
             @saved="onMetadataSaved"
             @locks-changed="onLocksChanged"
             @cover-changed="onCoverChanged"
+            @sensitive-cover-changed="onSensitiveCoverChanged"
           />
           <FilesTab v-else-if="tab === 'files'" :book="detail" @refetch="fetch(detail.id)" />
           <ChaptersTab v-else-if="tab === 'chapters' && hasChapters" :book="detail" @changed="onChaptersChanged" />
           <ReadingLogTab v-else-if="tab === 'reading-log'" :book="detail" @saved="onMetadataSaved" @refetch="handleBookRefetch" />
           <HighlightsTab v-else-if="tab === 'highlights'" :book="detail" />
+          <StoryUpdatesTab v-else-if="tab === 'story-updates' && story.visible.value" :state="story" />
         </KeepAlive>
+        <StoryReaderSummary
+          v-if="tab === 'details' && storyFile"
+          :key="`${bookId}-${detail.updatedAt}`"
+          :book-id="bookId"
+          :book-file-id="storyFile.id"
+          :library-id="detail.libraryId"
+        />
       </div>
 
       <div v-else-if="loading" key="loading">

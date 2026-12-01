@@ -13742,7 +13742,8 @@
       "titleLabel": "Título",
       "noteLabel": "Nota",
       "notePlaceholder": "Nota opcional"
-    }
+    },
+    "annotationVerificationPending": "Some highlights could not be verified in this version. Your notes remain saved."
   },
   "readingHistory": {
     "title": "Historial",
@@ -13797,7 +13798,7 @@
     "row": {
       "untitled": "Sin título",
       "noDate": "Sin fecha",
-      "readNumber": "{n, selectordinal, other {#ª lectura}}",
+      "readNumber": "{n, selectordinal, one {#ª lectura} other {#ª lectura}}",
       "readNumberTitle": "{count, plural, one {Terminado una vez en total} other {Terminado # veces en total} many {Terminado # veces en total}}",
       "abandoned": "Abandonado",
       "abandonedAt": "Abandonado al {percent}",
@@ -13818,7 +13819,7 @@
     },
     "tile": {
       "label": "{title}, terminado el {date}",
-      "readNumber": "{n, selectordinal, other {#ª}}"
+      "readNumber": "{n, selectordinal, one {#ª} other {#ª}}"
     },
     "notes": {
       "loading": "Cargando notas de esta lectura",
@@ -13841,7 +13842,7 @@
       "label": "Lectura de {title}",
       "close": "Cerrar",
       "firstRead": "Primera lectura",
-      "readOf": "{n, selectordinal, other {#ª}} lectura de {count}",
+      "readOf": "{n, selectordinal, one {#ª} other {#ª}} lectura de {count}",
       "finished": "Terminado",
       "started": "Iniciado",
       "took": "Duración",
@@ -15949,6 +15950,39 @@
       "links": {
         "kobo": "Kobo"
       }
+    }
+  },
+  "fanfiction": {
+    "liveActivity": {
+      "title": "Story activity",
+      "live": "Auto-updating",
+      "disconnected": "Updates paused",
+      "checked": "Last checked at {time}",
+      "lastCheck": "Last library check",
+      "downloadingCount": "{count} in progress",
+      "waitingCount": "{count} waiting",
+      "attentionCount": "Needs attention: {count}",
+      "retryAt": "Next try from {time}. Downloaded chapters are kept.",
+      "justNow": "Updated just now",
+      "minutesAgo": "Updated {count, plural, one {# minute} other {# minutes}} ago",
+      "connected": "Still working",
+      "wait": {
+        "website_busy": "Waiting for another story from {site} to finish.",
+        "downloads_busy": "Waiting for a download slot. Other stories are in progress.",
+        "ready": "Waiting for its turn to start.",
+        "recovery": "Reconnecting after an interruption. Downloaded chapters are kept.",
+        "cancelling": "Stopping after the current step."
+      },
+      "step": {
+        "website": "Waiting for the website to respond.",
+        "chapter": "Reading chapter {chapter}.",
+        "illustrations": "Getting this chapter’s illustrations ready.",
+        "saving": "Saving the completed chapter.",
+        "resuming": "Checking chapters already downloaded."
+      },
+      "chapter": "Chapter {chapter} of {total}",
+      "chapterTitle": "{position}: {title}",
+      "illustration": "Preparing illustration {count}."
     }
   }
 }

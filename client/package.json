@@ -75,7 +75,8 @@
     "vue-i18n": "^11.4.24",
     "vue-router": "^5.5.3",
     "vue-sonner": "^2.0.9",
-    "vue-virtual-scroller": "^3.0.5"
+    "vue-virtual-scroller": "^3.0.5",
+    "@noble/hashes": "1.8.0"
   },
   "devDependencies": {
     "@intlify/message-compiler": "^11.4.24",
@@ -104,7 +105,8 @@
     "vite": "^8.4.0",
     "vite-plugin-vue-devtools": "^8.2.1",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.3.14",
+    "fake-indexeddb": "^6.2.5"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

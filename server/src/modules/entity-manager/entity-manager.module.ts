@@ -1,9 +1,11 @@
+import { TagMatchingModule } from '../tag-matching/tag-matching.module';
 import { Module } from '@nestjs/common';
 
 import { AuthorsModule } from '../authors/authors.module';
 import { FileWriteModule } from '../file-write/file-write.module';
 import { LibraryModule } from '../library/library.module';
 import { MetadataScoreModule } from '../metadata-score/metadata-score.module';
+import { TagsController } from './tags.controller';
 import { EntityManagerController } from './entity-manager.controller';
 import { EntityManagerRepository } from './entity-manager.repository';
 import { EntityManagerService } from './entity-manager.service';
@@ -17,8 +19,8 @@ import { SeriesStrategy } from './strategies/series.strategy';
 import { TagStrategy } from './strategies/tag.strategy';
 
 @Module({
-  imports: [AuthorsModule, FileWriteModule, LibraryModule, MetadataScoreModule],
-  controllers: [EntityManagerController],
+  imports: [TagMatchingModule, AuthorsModule, FileWriteModule, LibraryModule, MetadataScoreModule],
+  controllers: [EntityManagerController, TagsController],
   providers: [
     EntityManagerService,
     EntityManagerRepository,

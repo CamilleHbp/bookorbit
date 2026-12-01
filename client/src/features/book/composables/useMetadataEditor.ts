@@ -12,11 +12,13 @@ import {
   type SeriesIndex,
   type SeriesUnit,
 } from '@bookorbit/types'
+import { formatCoveredVolumes, parseCoveredVolumes } from '@/features/book/lib/series-coverage'
 import { hasAudioFile, hasReadAlongFile } from '@/features/book/lib/file-capabilities'
 
 export type EditableSeriesMembership = {
   seriesName: string
   seriesIndex: string | null
+  coverageInput?: string
   /** Series-level: saving it changes the total for every book in the series and every user. */
   expectedBookCount: number | null
   /**
@@ -103,6 +105,7 @@ export function normalizeSeriesMemberships(values: readonly EditableSeriesMember
       expectedBookCount: value.expectedBookCount ?? null,
       ...(value.unit !== undefined ? { unit: value.unit } : {}),
       ...(value.volumeIndex !== undefined ? { volumeIndex: value.unit === 'chapter' || value.unit === 'issue' ? value.volumeIndex : null } : {}),
+      ...(value.coverageInput !== undefined ? { coverageInput: value.coverageInput } : {}),
     })
   }
   return out
@@ -118,6 +121,7 @@ function seriesMembershipsFromBook(book: BookDetail): EditableSeriesMembership[]
         expectedBookCount: membership.expectedBookCount ?? null,
         unit: membership.unit ?? null,
         volumeIndex: membership.volumeIndex ?? null,
+        ...(membership.coveredVolumes?.length ? { coverageInput: formatCoveredVolumes(membership.coveredVolumes) } : {}),
       })),
     )
   }
@@ -322,7 +326,10 @@ export function useMetadataEditor() {
     const currentSeriesMemberships = normalizeSeriesMemberships(form.seriesMemberships)
     const previousSeriesMemberships = normalizeSeriesMemberships(previous.seriesMemberships)
     if (JSON.stringify(currentSeriesMemberships) !== JSON.stringify(previousSeriesMemberships)) {
-      payload.seriesMemberships = currentSeriesMemberships
+      payload.seriesMemberships = currentSeriesMemberships.map(({ coverageInput, ...membership }) => ({
+        ...membership,
+        ...(coverageInput !== undefined ? { coveredVolumes: parseCoveredVolumes(coverageInput) } : {}),
+      }))
     }
 
     const currentCommunityRatings = form.communityRatings.map(({ provider, rating, ratingCount }) => ({ provider, rating, ratingCount }))

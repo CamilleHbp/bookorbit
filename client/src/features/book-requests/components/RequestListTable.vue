@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown, ExternalLink, Zap } from '@lucide/v
 import type { BookRequestItem, BookRequestProgressEvent, BookRequestSortDirection, BookRequestSortField } from '@bookorbit/types'
 import { formatPercent, formatRelativeFromNow } from '@/i18n/formatters'
 import { formatBytes } from '@/lib/formatting'
+import { isRowSelectionClick, isSelectAllShortcut, preventShiftTextSelection, useRangeSelection } from '@/composables/useRangeSelection'
 import type { RequestListDensity } from '../composables/useRequestListDensity'
 import { requestBookCoverSources } from '../requestBookCover'
 import { requestMediaColor, requestMediaIcon } from '../requestMedia'
@@ -46,7 +47,8 @@ const emit = defineEmits<{
   act: [payload: RowActPayload, row: BookRequestItem]
   step: [step: RowStep, row: BookRequestItem]
   sort: [field: BookRequestSortField]
-  'toggle-select': [row: BookRequestItem]
+  'set-selected': [rowIds: number[], selected: boolean]
+  'clear-selection': []
   'toggle-select-page': []
 }>()
 
@@ -199,8 +201,25 @@ function handleTogglePage() {
   emit('toggle-select-page')
 }
 
-function handleToggle(row: BookRequestItem) {
-  emit('toggle-select', row)
+const range = useRangeSelection<number>()
+const rowIds = computed(() => props.requests.map((row) => row.id))
+
+function setRowSelection(row: BookRequestItem, selected: boolean, extend: boolean) {
+  emit('set-selected', range.targets(row.id, rowIds.value, extend), selected)
+}
+
+function handleToggle(row: BookRequestItem, event: MouseEvent) {
+  setRowSelection(row, (event.target as HTMLInputElement).checked, event.shiftKey)
+}
+
+function handleListKeydown(event: KeyboardEvent) {
+  if (isSelectAllShortcut(event) && rowIds.value.length > 0) {
+    event.preventDefault()
+    emit('set-selected', rowIds.value, true)
+  } else if (event.key === 'Escape' && props.selectedRowIds.size > 0) {
+    event.preventDefault()
+    emit('clear-selection')
+  }
 }
 
 function handleOpenRow(row: BookRequestItem) {
@@ -224,6 +243,10 @@ function handleStep(row: BookRequestItem, step: RowStep) {
  * it keeps its own click, and a drag that selected text is a copy, not a click.
  */
 function handleRowClick(row: BookRequestItem, event: MouseEvent) {
+  if (isRowSelectionClick(event)) {
+    setRowSelection(row, !isSelected(row), event.shiftKey)
+    return
+  }
   const target = event.target as HTMLElement | null
   if (target?.closest('button, a, input, label, [role="menuitem"]')) return
   if (window.getSelection()?.toString()) return
@@ -236,7 +259,7 @@ const HEADER = 'px-3 py-2.5 text-start text-xs font-semibold tracking-wide text-
 </script>
 
 <template>
-  <div>
+  <div @keydown="handleListKeydown">
     <!--
       One list, two shapes. The table needs about 1000px before the book column starts to squeeze,
       so below `xl` the same rows stack as cards. Fixed layout: every column but the book has a set
@@ -299,6 +322,7 @@ const HEADER = 'px-3 py-2.5 text-start text-xs font-semibold tracking-wide text-
           :key="row.id"
           class="cursor-pointer border-b border-border/60 transition-colors last:border-b-0 motion-reduce:transition-none"
           :class="isSelected(row) ? 'bg-primary/8 hover:bg-primary/12' : 'hover:bg-muted/50'"
+          @mousedown="preventShiftTextSelection"
           @click="handleRowClick(row, $event)"
         >
           <td class="px-3 align-middle" :class="cellPadding">
@@ -307,7 +331,7 @@ const HEADER = 'px-3 py-2.5 text-start text-xs font-semibold tracking-wide text-
               class="block size-4 cursor-pointer rounded-xs border-border accent-primary"
               :checked="isSelected(row)"
               :aria-label="t('bookRequests.table.selectRow', { title: row.title })"
-              @change="handleToggle(row)"
+              @click="handleToggle(row, $event)"
             />
           </td>
 
@@ -463,6 +487,7 @@ const HEADER = 'px-3 py-2.5 text-start text-xs font-semibold tracking-wide text-
         :key="row.id"
         class="cursor-pointer px-3 py-3 transition-colors motion-reduce:transition-none"
         :class="isSelected(row) ? 'bg-primary/8' : 'hover:bg-muted/50'"
+        @mousedown="preventShiftTextSelection"
         @click="handleRowClick(row, $event)"
       >
         <div class="flex min-w-0 items-start gap-3">
@@ -472,7 +497,7 @@ const HEADER = 'px-3 py-2.5 text-start text-xs font-semibold tracking-wide text-
               class="mt-0.5 block size-4 cursor-pointer rounded-xs border-border accent-primary"
               :checked="isSelected(row)"
               :aria-label="t('bookRequests.table.selectRow', { title: row.title })"
-              @change="handleToggle(row)"
+              @click="handleToggle(row, $event)"
             />
           </label>
           <RequestPairCover

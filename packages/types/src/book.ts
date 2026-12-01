@@ -213,6 +213,7 @@ export type BookSeriesMembership = {
    * servers without `series-units`; editable on servers with `series-runs`.
    */
   volumeIndex?: SeriesIndex | null;
+  coveredVolumes?: number[];
   displayOrder: number;
   /** Series-level, shared by every book in the series and by every user. */
   expectedBookCount: number | null;
@@ -252,6 +253,7 @@ export type BookCard = {
   coverVersion: string;
   metadataScore: number | null;
   hasCover: boolean;
+  sensitiveCover?: boolean;
   hasMetadataLocks: boolean;
   lockedFields: BookMetadataLockField[];
   subtitle: string | null;
@@ -340,6 +342,10 @@ export type BookFileWriteStatus = {
   targets?: BookFileWriteTargetStatus[];
 };
 
+export type UpdateSensitiveCoverRequest = {
+  sensitiveCover: boolean;
+};
+
 export type BookDetail = {
   id: number;
   libraryId: number;
@@ -368,6 +374,7 @@ export type BookDetail = {
   personalNote: string | null;
   personalNoteUpdatedAt: string | null;
   communityRatings: BookCommunityRating[];
+  sensitiveCover: boolean;
   coverSource: "extracted" | "custom" | null;
   coverMedia: CoverMedium[];
   covers: Record<CoverMedium, BookCoverSlot | null>;
@@ -544,6 +551,7 @@ export type BookRecommendation = {
   /** The book card's cover cache key. Absent from servers that predate it, where `updatedAt` serves. */
   coverVersion?: string;
   hasCover: boolean;
+  sensitiveCover?: boolean;
   authors: string[];
   readStatus: UserBookStatus | null;
   isAudiobook?: boolean;
@@ -562,6 +570,7 @@ export type SeriesBookRecommendation = {
   coverVersion?: string;
   seriesIndex: SeriesIndex | null;
   hasCover: boolean;
+  sensitiveCover?: boolean;
   authors: string[];
   readStatus: UserBookStatus | null;
   isAudiobook?: boolean;

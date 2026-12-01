@@ -18,6 +18,7 @@ import {
   type ValidatorConstraintInterface,
 } from 'class-validator';
 import { Type } from 'class-transformer';
+import { ReadingAnchorDto } from '../../../common/dto/reading-anchor.dto';
 
 import { ANNOTATION_STYLES } from '../annotation.constants';
 
@@ -113,6 +114,11 @@ class NoteRequiredForPageConstraint implements ValidatorConstraintInterface {
 }
 
 export class CreateAnnotationDto {
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ReadingAnchorDto)
+  sourceAnchor?: ReadingAnchorDto;
+
   @IsOptional()
   @IsString()
   @IsNotEmpty()

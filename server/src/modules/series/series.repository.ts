@@ -43,6 +43,7 @@ export type SeriesVolumeMember = {
   unit: SeriesUnit | null;
   /** The run a chapter or issue belongs to. */
   volumeIndex?: string | null;
+  coveredVolumes?: number[];
   status: string | null;
 };
 
@@ -315,6 +316,7 @@ export class SeriesRepository {
           seriesIndex: bookSeriesMemberships.seriesIndex,
           unit: bookSeriesMemberships.seriesUnit,
           volumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+          coveredVolumes: bookSeriesMemberships.coveredVolumes,
           status: userBookStatus.status,
         })
         .from(books)
@@ -662,6 +664,7 @@ export class SeriesRepository {
         seriesIndex: bookSeriesMemberships.seriesIndex,
         unit: bookSeriesMemberships.seriesUnit,
         volumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+        coveredVolumes: bookSeriesMemberships.coveredVolumes,
         title: bookMetadata.title,
         status: userBookStatus.status,
         libraryName: libraries.name,
@@ -696,6 +699,7 @@ export class SeriesRepository {
       entry.rows.push({
         bookId: row.bookId,
         seriesIndex: row.seriesIndex,
+        coveredVolumes: row.coveredVolumes,
         unit: row.unit ?? null,
         volumeIndex: row.volumeIndex ?? null,
         title: row.title,

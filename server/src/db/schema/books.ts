@@ -35,6 +35,7 @@ export const books = pgTable(
     // Annotated because book_files references books back: an inferred return makes the two
     // table types circular, and depending on check order one of them silently becomes any.
     primaryFileId: integer('primary_file_id').references((): AnyPgColumn => bookFiles.id, { onDelete: 'set null' }),
+    sensitiveCover: boolean('sensitive_cover').notNull().default(false),
     primaryAuthorSortName: varchar('primary_author_sort_name', { length: 500 }),
     folderPath: varchar('folder_path', { length: 4096 }).notNull(),
     status: varchar('status', { length: 20 }).notNull().default('present'),
@@ -87,6 +88,8 @@ export const bookFiles = pgTable(
     sizeBytes: bigint('size_bytes', { mode: 'number' }),
     mtime: timestamp('mtime', { withTimezone: true }),
     fileHash: varchar('file_hash', { length: 32 }),
+    sha256: varchar('sha256', { length: 64 }),
+    currentRevisionId: varchar('current_revision_id', { length: 36 }),
     format: varchar('format', { length: 20 }),
     role: varchar('role', { length: 20 }).notNull().default('content'),
     sortOrder: integer('sort_order'),

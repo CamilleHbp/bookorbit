@@ -497,6 +497,9 @@ export class BookDockFinalizeService implements OnModuleInit, OnApplicationBoots
     existingDestinations: Map<string, number>,
   ): Promise<BookDockFinalizeFileResult> {
     const row = preparedAnalysis.row;
+    if (row.ingestionMode === 'managed') {
+      return { fileId: row.id, fileName: row.fileName, success: false, message: 'This managed import is finalized by its source job' };
+    }
     try {
       if (preparedAnalysis.status !== 'ready') return this.analysisToFileResult(preparedAnalysis);
 
@@ -1264,7 +1267,7 @@ export class BookDockFinalizeService implements OnModuleInit, OnApplicationBoots
    */
   private async evaluateAutoFile(fileId: number, fileIfClear: boolean): Promise<void> {
     const row = await this.repo.findById(fileId);
-    if (!row || row.status !== 'ready' || row.autoFinalizeSuppressed) return;
+    if (!row || row.status !== 'ready' || row.autoFinalizeSuppressed || row.ingestionMode === 'managed') return;
 
     const global = await this.appSettings.getBookDockSettings();
     const dock = row.dockId == null ? undefined : await this.dockRegistry.findById(row.dockId);
@@ -1537,7 +1540,7 @@ export class BookDockFinalizeService implements OnModuleInit, OnApplicationBoots
       if (rows.length === 0) break;
 
       for (const row of rows) {
-        if (row.autoFinalizeSuppressed) continue;
+        if (row.autoFinalizeSuppressed || row.ingestionMode === 'managed') continue;
         if (this.processingState.getCachedPaused()) this.autoFinalizeQueue.pause();
         if (this.autoFinalizeQueue.enqueue(row.id)) queued++;
       }
@@ -1866,7 +1869,13 @@ export class BookDockFinalizeService implements OnModuleInit, OnApplicationBoots
     }
 
     if (meta.genres.length > 0) {
-      await this.metadataService.replaceGenres(bookId, meta.genres);
+      const matched = await this.metadataService.applyImportedLabels(bookId, {
+        sourceKey: 'file:metadata',
+        source: 'file',
+        preserveFields: ['tags'],
+        labels: meta.genres.map((value) => ({ field: 'genres', value })),
+      });
+      if (!matched) await this.metadataService.replaceGenres(bookId, meta.genres);
     }
 
     if (meta.tags.length > 0) {

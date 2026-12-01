@@ -4,6 +4,7 @@ import { useRoute, type RouteLocationNormalizedLoaded, type RouteLocationRaw } f
 import {
   Activity,
   BarChart3,
+  BookOpen,
   BookPlus,
   Highlighter,
   History,
@@ -17,6 +18,7 @@ import {
 } from '@lucide/vue'
 import { JOBS_VIEW_PERMISSIONS, Permission, type BrowseCounts, type SidebarSectionId } from '@bookorbit/types'
 import { useAuth } from '@/features/auth/composables/useAuth'
+import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useBookDockSummary } from '@/features/book-dock/composables/useBookDockSummary'
 import { useBrowseCounts } from '@/composables/useBrowseCounts'
@@ -30,6 +32,7 @@ export const SIDEBAR_ZONE_IDS = ['primary', 'browse', 'reading'] as const
 export type SidebarZoneId = (typeof SIDEBAR_ZONE_IDS)[number]
 
 interface NavContext {
+  fanfictionLibraryId?: number
   hasPermission: (name: string) => boolean
   showBookRequests?: boolean
   achievementsEnabled?: boolean
@@ -124,7 +127,7 @@ function routeNameStartsWith(route: RouteLocationNormalizedLoaded, prefix: strin
 }
 
 /** Tags share the Genres row: the index switches between the two. */
-const GENRE_ROUTE_NAMES = new Set(['genres', 'genre-detail', 'tags', 'tag-detail'])
+const GENRE_ROUTE_NAMES = new Set(['genres', 'genre-detail', 'tags', 'tag-detail', 'tag-browser'])
 
 /** Building story guides shows jobs only while the server builds them; every other Jobs permission always does. */
 function canSeeJobs(context: NavContext): boolean {
@@ -176,6 +179,16 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     visible: (context) => context.achievementsEnabled !== false,
   },
   {
+    id: 'fanfiction',
+    labelKey: 'fanfiction.title',
+    icon: BookOpen,
+    zone: 'primary',
+    to: ({ fanfictionLibraryId }) =>
+      fanfictionLibraryId ? { name: 'fanfiction', query: { libraryId: fanfictionLibraryId } } : { name: 'fanfiction' },
+    isActive: (route) => route.name === 'fanfiction',
+    permission: Permission.ManageLibraries,
+  },
+  {
     id: 'book-dock',
     labelKey: 'components.appHeader.bookDock',
     icon: PackageOpen,
@@ -207,11 +220,13 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     icon: Wrench,
     zone: 'primary',
     to: (context) => ({
-      name: context.hasPermission('manage_libraries')
+      name: context.hasPermission('library_edit_metadata')
         ? 'tools-entity-manager'
-        : context.hasPermission('library_delete_books') || context.hasPermission('library_merge_books')
-          ? 'tools-duplicate-books'
-          : 'tools-chapter-health',
+        : context.hasPermission('manage_libraries')
+          ? 'tools-bulk-rename'
+          : context.hasPermission('library_delete_books') || context.hasPermission('library_merge_books')
+            ? 'tools-duplicate-books'
+            : 'tools-chapter-health',
     }),
     isActive: (route) => routeNameStartsWith(route, 'tools-'),
     permission: ['manage_libraries', 'library_delete_books', 'library_merge_books', 'library_edit_metadata'],
@@ -293,6 +308,7 @@ export function resolveNavEntry(entry: SidebarNavEntry, context: NavContext, rou
 export function useSidebarNav(getOutstandingRequestTotal: () => number = () => 0) {
   const { t, te } = useI18n()
   const route = useRoute()
+  const { hasLibraryPermission } = useLibraryPermissions()
   const { hasPermission } = usePermissions()
   const { user } = useAuth()
   const { summary: bookDockSummary } = useBookDockSummary()
@@ -332,7 +348,9 @@ export function useSidebarNav(getOutstandingRequestTotal: () => number = () => 0
       ? 'components.sidebar.requestBadge.allActive'
       : 'components.sidebar.requestBadge.mineActive'
 
+    const id = route.name === 'library' ? Number(route.params.id) : route.name === 'fanfiction' ? Number(route.query.libraryId) : NaN
     return {
+      fanfictionLibraryId: Number.isSafeInteger(id) && id > 0 && hasLibraryPermission(Permission.ManageLibraries, id, 'owner') ? id : undefined,
       hasPermission,
       showBookRequests: showBookRequests.value,
       achievementsEnabled: user.value?.settings?.achievementPreferences?.enabled !== false,

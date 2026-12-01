@@ -1,3 +1,4 @@
+import { TagMatchingModule } from '../tag-matching/tag-matching.module';
 import { RegexMetadataService } from './regex/regex-metadata.service';
 import { Module } from '@nestjs/common';
 import { DjvuDocumentModule } from '../djvu/djvu-document.module';
@@ -12,10 +13,13 @@ import { ComicMetadataRepository } from './comic-metadata.repository';
 import { CoverSlotReconciler } from './cover-slot-reconciler.service';
 import { MetadataExtractionService } from './metadata-extraction.service';
 import { MetadataEventsService } from './metadata-events.service';
+import { ManagedMetadataService } from './managed-metadata.service';
+import { ManagedTagService } from './managed-tag.service';
 import { MetadataService } from './metadata.service';
 
 @Module({
   imports: [
+    TagMatchingModule,
     AudiobookChaptersModule,
     BookMetadataLockModule,
     BookCoverStoreModule,
@@ -24,7 +28,25 @@ import { MetadataService } from './metadata.service';
     NarratorModule,
     DjvuDocumentModule,
   ],
-  providers: [RegexMetadataService, MetadataService, MetadataExtractionService, MetadataEventsService, ComicMetadataRepository, CoverSlotReconciler],
-  exports: [RegexMetadataService, MetadataService, MetadataExtractionService, MetadataEventsService, ComicMetadataRepository, CoverSlotReconciler],
+  providers: [
+    ManagedMetadataService,
+    ManagedTagService,
+    RegexMetadataService,
+    MetadataService,
+    MetadataExtractionService,
+    MetadataEventsService,
+    ComicMetadataRepository,
+    CoverSlotReconciler,
+  ],
+  exports: [
+    ManagedMetadataService,
+    ManagedTagService,
+    RegexMetadataService,
+    MetadataService,
+    MetadataExtractionService,
+    MetadataEventsService,
+    ComicMetadataRepository,
+    CoverSlotReconciler,
+  ],
 })
 export class MetadataModule {}

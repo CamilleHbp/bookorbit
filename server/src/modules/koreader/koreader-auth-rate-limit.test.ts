@@ -17,8 +17,8 @@ import { KoreaderBookmarkExchangeService } from './koreader-bookmark-exchange.se
 import { KoreaderCatalogController } from './koreader-catalog.controller';
 import { KoreaderCatalogService } from './koreader-catalog.service';
 import { KoreaderController } from './koreader.controller';
-import { KoreaderDeliveryController } from './koreader-delivery.controller';
-import { KoreaderDeliveryService } from './koreader-delivery.service';
+import { KoreaderDeliverySettingsController } from './koreader-delivery-settings.controller';
+import { KoreaderDeliverySettingsService } from './koreader-delivery-settings.service';
 import { KoreaderHashLinkService } from './koreader-hash-link.service';
 import { KoreaderPackageService } from './koreader-package.service';
 import { KoreaderPluginAnnotationService } from './koreader-plugin-annotation.service';
@@ -57,7 +57,7 @@ describe('KOReader auth rate limiting over Fastify HTTP', () => {
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      controllers: [KoreaderController, KoreaderPluginController, KoreaderCatalogController, KoreaderDeliveryController],
+      controllers: [KoreaderController, KoreaderPluginController, KoreaderCatalogController, KoreaderDeliverySettingsController],
       providers: [
         KoreaderAuthFailureLimiter,
         KoreaderAuthGuard,
@@ -73,7 +73,7 @@ describe('KOReader auth rate limiting over Fastify HTTP', () => {
         { provide: KoreaderAnnotationExchangeService, useValue: {} },
         { provide: KoreaderBookmarkExchangeService, useValue: {} },
         { provide: KoreaderCatalogService, useValue: { getRoot: vi.fn().mockReturnValue({ sections: [] }), streamFile: vi.fn() } },
-        { provide: KoreaderDeliveryService, useValue: { getSettings: vi.fn().mockResolvedValue({ readAloudDelivery: null }) } },
+        { provide: KoreaderDeliverySettingsService, useValue: { getSettings: vi.fn().mockResolvedValue({ readAloudDelivery: null }) } },
       ],
     }).compile();
 

@@ -20,6 +20,7 @@ export type SeriesMembershipInput = {
   unit?: SeriesUnit | null;
   /** Omitted keeps the stored one. Only a chapter or issue keeps a volume index. */
   volumeIndex?: string | null;
+  coveredVolumes?: number[];
 };
 
 export type SeriesMembershipRef = {
@@ -28,11 +29,12 @@ export type SeriesMembershipRef = {
   seriesIndex: string | null;
   unit: SeriesUnit | null;
   volumeIndex: string | null;
+  coveredVolumes?: number[];
   displayOrder: number;
   expectedBookCount: number | null;
 };
 
-type CurrentUnit = { unit: SeriesUnit | null; volumeIndex: string | null };
+type CurrentUnit = { coveredVolumes?: number[]; unit: SeriesUnit | null; volumeIndex: string | null };
 type CurrentUnits = { bySeries: Map<number, CurrentUnit>; primary: CurrentUnit | undefined };
 
 @Injectable()
@@ -48,7 +50,9 @@ export class SeriesMembershipService {
     executor: SeriesMembershipExecutor = this.db,
   ): Promise<SeriesMembershipRef[]> {
     const inputs = memberships ?? [];
-    const needsCurrent = inputs.some((membership) => membership.unit === undefined || membership.volumeIndex === undefined);
+    const needsCurrent = inputs.some(
+      (membership) => membership.unit === undefined || membership.volumeIndex === undefined || membership.coveredVolumes === undefined,
+    );
     const current = needsCurrent ? await this.findCurrentUnits(bookId, executor) : undefined;
     const normalized = await this.normalizeMemberships(inputs, executor, current);
 
@@ -62,6 +66,7 @@ export class SeriesMembershipService {
           seriesIndex: membership.seriesIndex,
           seriesUnit: membership.unit,
           seriesVolumeIndex: membership.volumeIndex,
+          ...(membership.coveredVolumes ? { coveredVolumes: membership.coveredVolumes } : {}),
           displayOrder: membership.displayOrder,
         })),
       );
@@ -92,17 +97,21 @@ export class SeriesMembershipService {
         seriesIndex: membership.seriesIndex,
         unit: membership.unit,
         volumeIndex: membership.volumeIndex,
+        coveredVolumes: membership.coveredVolumes ?? [],
       }));
     const displayName = this.seriesIdentity.normalizeDisplayName(metadata?.seriesName);
 
     if (!displayName) return this.replaceForBook(bookId, rest, executor);
 
+    const normalizedName = this.seriesIdentity.normalizeName(displayName);
+    const previous = current.find((membership) => this.seriesIdentity.normalizeName(membership.seriesName) === normalizedName);
     return this.replaceForBook(
       bookId,
       [
         {
           seriesName: displayName,
           seriesIndex: metadata?.seriesIndex ?? null,
+          coveredVolumes: previous?.coveredVolumes ?? [],
           unit: metadata?.seriesUnit ?? null,
           volumeIndex: metadata?.seriesVolumeIndex ?? null,
         },
@@ -135,6 +144,7 @@ export class SeriesMembershipService {
         seriesIndex: bookSeriesMemberships.seriesIndex,
         unit: bookSeriesMemberships.seriesUnit,
         volumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+        coveredVolumes: bookSeriesMemberships.coveredVolumes,
         displayOrder: bookSeriesMemberships.displayOrder,
         expectedBookCount: bookSeries.expectedBookCount,
       })
@@ -151,6 +161,7 @@ export class SeriesMembershipService {
         seriesIndex: row.seriesIndex,
         unit: row.unit ?? null,
         volumeIndex: row.volumeIndex ?? null,
+        ...(row.coveredVolumes?.length ? { coveredVolumes: row.coveredVolumes } : {}),
         displayOrder: row.displayOrder,
         expectedBookCount: row.expectedBookCount ?? null,
       });
@@ -201,11 +212,16 @@ export class SeriesMembershipService {
         seriesId: bookSeriesMemberships.seriesId,
         unit: bookSeriesMemberships.seriesUnit,
         volumeIndex: bookSeriesMemberships.seriesVolumeIndex,
+        coveredVolumes: bookSeriesMemberships.coveredVolumes,
         displayOrder: bookSeriesMemberships.displayOrder,
       })
       .from(bookSeriesMemberships)
       .where(eq(bookSeriesMemberships.bookId, bookId));
-    const units = (row: (typeof rows)[number]): CurrentUnit => ({ unit: row.unit ?? null, volumeIndex: row.volumeIndex ?? null });
+    const units = (row: (typeof rows)[number]): CurrentUnit => ({
+      coveredVolumes: row.coveredVolumes,
+      unit: row.unit ?? null,
+      volumeIndex: row.volumeIndex ?? null,
+    });
     const primary = rows.find((row) => row.displayOrder === 0);
     return { bySeries: new Map(rows.map((row) => [row.seriesId, units(row)])), primary: primary ? units(primary) : undefined };
   }
@@ -231,12 +247,14 @@ export class SeriesMembershipService {
       const kept = current?.bySeries.get(seriesId) ?? (normalized.length === 0 ? current?.primary : undefined);
       const unit = membership.unit !== undefined ? membership.unit : (kept?.unit ?? null);
       const volumeIndex = membership.volumeIndex !== undefined ? membership.volumeIndex : (kept?.volumeIndex ?? null);
+      const coverage = membership.coveredVolumes ?? current?.bySeries.get(seriesId)?.coveredVolumes;
       normalized.push({
         seriesId,
         seriesName: displayName,
         seriesIndex: membership.seriesIndex ?? null,
         unit,
         volumeIndex: seriesUnitClass(unit) === 'chapter' ? volumeIndex : null,
+        ...(coverage ? { coveredVolumes: [...new Set(coverage)].sort((a, b) => a - b) } : {}),
         displayOrder: normalized.length,
         expectedBookCount: null,
       });

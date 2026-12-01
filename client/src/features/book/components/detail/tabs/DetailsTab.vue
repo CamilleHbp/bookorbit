@@ -94,6 +94,7 @@ import PersonalRatingStars from '@/features/book/components/PersonalRatingStars.
 import PersonalReviewText from '@/features/book/components/PersonalReviewText.vue'
 import { formatCommunityRatingValue } from '@/features/book/lib/community-rating'
 import BookCoverSurface from '@/features/book/components/BookCoverSurface.vue'
+import { useCoverReveal } from '@/features/book/composables/useCoverReveal'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import HardcoverBookSyncGridItem from '@/features/hardcover/components/HardcoverBookSyncGridItem.vue'
 import StorygraphBookSyncGridItem from '@/features/storygraph/components/StorygraphBookSyncGridItem.vue'
@@ -113,6 +114,7 @@ import ReadAloudInviteChip from '@/features/read-aloud/components/ReadAloudInvit
 import ReadAloudSparkles from '@/features/read-aloud/components/ReadAloudSparkles.vue'
 import { useReadAloudInvite } from '@/features/read-aloud/composables/useReadAloudInvite'
 import { seriesNameWithPosition } from '@/features/series/lib/series-unit-label'
+import BookDeviceCopies from '@/features/koreader/components/BookDeviceCopies.vue'
 
 type FileProgress = {
   percentage: number
@@ -387,8 +389,12 @@ const hasCover = computed(() => props.book.coverSource !== null)
 // Both slots hold art, so the cover slot shows them as a stack instead of the face alone, at every width.
 const showCoverStack = computed(() => hasCoverPair(props.book))
 const coverLightboxMedium = ref<CoverMedium | undefined>(undefined)
+const { coverRevealed, canRevealCover, toggleCoverReveal } = useCoverReveal(
+  computed(() => props.book.id),
+  computed(() => props.book.sensitiveCover),
+)
 const { coverUrl } = useCoverVersions()
-const coverSrc = computed(() => coverUrl(props.book.id, 'display', props.book.coverVersion))
+const coverSrc = computed(() => coverUrl(props.book.id, 'display', props.book.coverVersion, undefined, coverRevealed.value))
 
 watch(coverSrc, () => {
   coverLoaded.value = false
@@ -1519,6 +1525,7 @@ watch(
           >
             <BookCoverStack
               v-if="showCoverStack"
+              :revealed="coverRevealed"
               :book="book"
               :face="isFaceAudio ? 'audio' : 'ebook'"
               :editable="canEditMetadata"
@@ -1574,6 +1581,15 @@ watch(
                 @error="handleCoverError"
               />
             </BookCoverSurface>
+            <button
+              v-if="canRevealCover"
+              type="button"
+              class="mt-2 rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground hover:bg-muted"
+              :aria-pressed="coverRevealed"
+              @click.stop="toggleCoverReveal"
+            >
+              {{ coverRevealed ? t('book.sensitiveCover.hide') : t('book.sensitiveCover.reveal') }}
+            </button>
           </div>
         </div>
 
@@ -2569,6 +2585,8 @@ watch(
     </div>
   </div>
 
+  <BookDeviceCopies v-if="canViewKoreader" :files="book.files" />
+
   <AddToCollectionSheet
     :open="addToCollectionOpen"
     :selection-payload="{ bookIds: [book.id] }"
@@ -2634,7 +2652,13 @@ watch(
     @confirm="handleResetReadingState"
   />
 
-  <BookCoverLightbox :open="coverLightboxOpen" :book="book" :medium="coverLightboxMedium" @update:open="handleCoverLightboxOpenChange" />
+  <BookCoverLightbox
+    :open="coverLightboxOpen"
+    :book="book"
+    :medium="coverLightboxMedium"
+    :revealed="coverRevealed"
+    @update:open="handleCoverLightboxOpenChange"
+  />
 </template>
 
 <style scoped>

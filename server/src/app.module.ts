@@ -1,4 +1,7 @@
+import { TagMatchingManagementModule } from './modules/tag-matching/tag-matching-management.module';
 import { Module } from '@nestjs/common';
+import { RevisionApiModule } from './modules/book-revision/revision-api.module';
+import { FanfictionModule } from './modules/fanfiction/fanfiction.module';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -125,6 +128,8 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
 
 @Module({
   imports: [
+    TagMatchingManagementModule,
+    FanfictionModule,
     LoggerModule.forRoot(loggerConfig),
     ConfigModule.forRoot({
       isGlobal: true,
@@ -203,6 +208,7 @@ import { BulkRunsModule } from './modules/bulk-runs/bulk-runs.module';
     ReaderPreferencesModule,
     UserPreferencesModule,
     EpubModule,
+    RevisionApiModule,
     BookDockModule,
     BookRequestModule,
     EmailModule,

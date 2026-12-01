@@ -1,5 +1,10 @@
 import { PathModule } from '../path/path.module';
 import { Module, forwardRef } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { storageConfig } from '../../config/config';
+import { RevisionFileModule } from '../book-revision/revision-file.module';
+import { BookDockManagedUploadService } from './book-dock-managed-upload.service';
+import { BookDockManagedService } from './book-dock-managed.service';
 
 import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { SetupOverviewModule } from '../setup-overview/setup-overview.module';
@@ -37,6 +42,8 @@ import { LibraryDockRepository } from './library-dock.repository';
 @Module({
   imports: [
     PathModule,
+    ConfigModule.forFeature(storageConfig),
+    RevisionFileModule,
     SetupOverviewModule,
     UploadModule,
     AuthModule,
@@ -52,6 +59,8 @@ import { LibraryDockRepository } from './library-dock.repository';
   ],
   controllers: [BookDockController, LibraryDockController],
   providers: [
+    BookDockManagedService,
+    BookDockManagedUploadService,
     BookDockSetupFlow,
     BookDockService,
     BookDockRepository,
@@ -71,6 +80,14 @@ import { LibraryDockRepository } from './library-dock.repository';
     BookDockWatcherService,
     BookDockGateway,
   ],
-  exports: [BookDockService, BookDockRepository, BookDockEventsService, BookDockFinalizeService, BookDockIngestService],
+  exports: [
+    BookDockService,
+    BookDockRepository,
+    BookDockEventsService,
+    BookDockFinalizeService,
+    BookDockIngestService,
+    BookDockManagedService,
+    BookDockManagedUploadService,
+  ],
 })
 export class BookDockModule {}

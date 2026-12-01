@@ -27,37 +27,30 @@ export function seriesHasGapsSql(): SQL<boolean> {
 
 function volumeLineHasGaps(): SQL {
   const inLine = sql`${seriesUnitRank(bookSeriesMemberships.seriesUnit)} = 0`;
-  const idx = sql`CASE WHEN ${inLine} THEN ${bookSeriesMemberships.seriesIndex} END`;
-  const intIdx = sql`CASE WHEN ${idx} ~ '^[0-9]{1,9}$' THEN ${idx}::int END`;
+  const bookCountExpr = sql`count(distinct ${books.id}) FILTER (WHERE ${inLine})`;
+  const index = bookSeriesMemberships.seriesIndex;
+  const coverage = bookSeriesMemberships.coveredVolumes;
+  const whole = sql`CASE WHEN ${index} ~ '^[0-9]+([.]0+)?$' THEN split_part(${index}, '.', 1)::numeric END`;
+  const positioned = sql`count(distinct CASE WHEN ${whole} IS NOT NULL OR cardinality(${coverage}) > 0 THEN ${books.id} END) FILTER (WHERE ${inLine})`;
+  const invalid = sql`bool_or(${whole} < 1 OR ${whole} > ${MAX_SERIES_TOTAL_BOOKS}) FILTER (WHERE ${inLine})`;
+  const owned = sql`range_agg(
+      CASE WHEN cardinality(${coverage}) = 0 THEN
+        CASE WHEN ${whole} BETWEEN 1 AND ${MAX_SERIES_TOTAL_BOOKS} THEN int4multirange(int4range(${whole}::int, ${whole}::int, '[]')) END
+      ELSE (
+        SELECT range_agg(int4range(volume, volume, '[]'))
+        FROM unnest(${coverage} || (CASE WHEN ${whole} BETWEEN 1 AND ${MAX_SERIES_TOTAL_BOOKS} THEN ARRAY[${whole}::int] ELSE '{}'::int[] END)) AS volumes(volume)
+      ) END
+    ) FILTER (WHERE ${inLine})`;
+  const expected = bookSeries.expectedBookCount;
+  const trusted = sql`(${expected} BETWEEN 1 AND ${MAX_SERIES_TOTAL_BOOKS}
+      AND ${positioned} = ${bookCountExpr} AND upper(${owned}) - 1 <= ${expected})`;
 
-  const lineCount = sql`count(distinct CASE WHEN ${inLine} THEN ${books.id} END)`;
-  const numberedCount = sql`count(distinct CASE WHEN ${idx} IS NOT NULL THEN ${books.id} END)`;
-  const integerCount = sql`count(distinct CASE WHEN ${idx} ~ '^[0-9]{1,9}$' THEN ${books.id} END)`;
-  const oversizedCount = sql`count(distinct CASE WHEN ${idx} ~ '^[0-9]{10,}$' THEN ${books.id} END)`;
-  const minIdx = sql`min(${intIdx})`;
-  const maxIdx = sql`max(${intIdx})`;
-  const distinctIdx = sql`count(distinct ${intIdx})`;
-  const expected = sql`${bookSeries.expectedBookCount}`;
-
-  const interior = sql`${integerCount} >= 2 AND ${distinctIdx} < (${maxIdx} - ${minIdx} + 1)`;
-  const gapTest = sql`CASE
-      WHEN (
-        ${expected} IS NOT NULL
-        AND ${expected} BETWEEN 1 AND ${MAX_SERIES_TOTAL_BOOKS}
-        AND ${numberedCount} = ${lineCount}
-        AND ${integerCount} = ${numberedCount}
-        AND ${maxIdx} <= ${expected}
-      ) THEN ${distinctIdx} < ${expected}
-      ELSE ${interior}
-    END`;
-
-  return sql`(
-    ${integerCount} > 0
-    AND ${oversizedCount} = 0
-    AND ${minIdx} >= 1
-    AND ${maxIdx} <= ${MAX_SERIES_TOTAL_BOOKS}
-    AND ${gapTest}
-  )`;
+  return sql<boolean>`COALESCE(
+      NOT COALESCE(${invalid}, false) AND NOT (
+        ${owned} @> CASE WHEN ${trusted} THEN int4range(1, ${expected}, '[]')
+          ELSE int4range(lower(${owned}), upper(${owned})) END
+      ), false
+    )`;
 }
 
 /**

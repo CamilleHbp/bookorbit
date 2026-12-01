@@ -1,9 +1,10 @@
+import { TagMatchingService, type LabelImport } from '../tag-matching/tag-matching.service';
 import { type RegexMetadataFields, seriesUnitClass } from '@bookorbit/types';
 import { decideRegexFields, mergeRegexMetadata, type RegexDecisionOptions } from './regex/merge-regex-metadata';
 import { stat } from 'fs/promises';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
-import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, notInArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import sharp from 'sharp';
 
@@ -46,6 +47,7 @@ import { chaptersReachLastFile, mergeAudioChapters, type AudioChapterSource } fr
 import { probeAudioChapters, probeAudioFile, type AudioChapterProbe, type AudioFileProbe } from './extractors/audio.extractor';
 import type { FormatExtractOptions, ParsedBookData } from './extractors/format-extractor.interface';
 import { METADATA_AUDIO_FORMATS, MetadataExtractionService } from './metadata-extraction.service';
+import { ManagedTagService, type ManagedTagSource } from './managed-tag.service';
 import { MetadataEventsService, METADATA_AUTHORS_REPLACED } from './metadata-events.service';
 import { BookCoverStore } from '../book-cover-store/book-cover-store.service';
 import type { BookCoverOrigin } from '../book-cover-store/book-cover-store.repository';
@@ -108,6 +110,8 @@ export class MetadataService {
     private readonly coverStore: BookCoverStore,
     private readonly audiobookChapters: AudiobookChaptersService,
     @Inject(audioToolsConfig.KEY) private readonly audioTools: ConfigType<typeof audioToolsConfig>,
+    private readonly managedTags: ManagedTagService,
+    private readonly tagMatching: TagMatchingService,
     @Optional() private readonly embedder: BookEmbedderService,
     @Optional() private readonly metadataEvents?: MetadataEventsService,
     @Optional() private readonly seriesIdentity?: SeriesIdentityService,
@@ -117,11 +121,11 @@ export class MetadataService {
 
   // ── Public API ───────────────────────────────────────────────────────────────
 
-  async extractAndSave(bookId: number, absolutePath: string, format: string): Promise<void> {
-    await this.extractAndSaveIfAvailable(bookId, absolutePath, format);
+  async extractAndSave(bookId: number, absolutePath: string, format: string, tagSource?: ManagedTagSource): Promise<void> {
+    await this.extractAndSaveIfAvailable(bookId, absolutePath, format, tagSource);
   }
 
-  async extractAndSaveIfAvailable(bookId: number, absolutePath: string, format: string): Promise<boolean> {
+  async extractAndSaveIfAvailable(bookId: number, absolutePath: string, format: string, tagSource?: ManagedTagSource): Promise<boolean> {
     const event = 'metadata.extract_and_save';
     const startedAt = Date.now();
     this.logger.debug(`[${event}] [start] bookId=${bookId} format=${format} - metadata extraction started`);
@@ -143,7 +147,7 @@ export class MetadataService {
       }
 
       await Promise.all([
-        this.persistMetadata(bookId, data, format),
+        this.persistMetadata(bookId, data, format, false, tagSource),
         data.cover ? this.persistSourceCover(bookId, format, data.cover) : Promise.resolve(),
         this.persistFixedLayout(bookId, absolutePath, data.isFixedLayout),
       ]);
@@ -862,17 +866,22 @@ export class MetadataService {
       narrators?: Parameters<NarratorService['replaceForBook']>[1];
       genres?: string[];
       tags?: string[];
+      labels: LabelImport;
+      tagSource?: ManagedTagSource;
     },
   ): Promise<void> {
     const { authors, narrators, genres, tags } = relations;
-    if (authors === undefined && narrators === undefined && genres === undefined && tags === undefined) return;
 
     let linkedAuthorIds: number[] = [];
     await this.db.transaction(async (tx) => {
       if (authors !== undefined) linkedAuthorIds = await this.replaceAuthors(bookId, authors, { executor: tx, emitEvent: false });
       if (narrators !== undefined) await this.narratorService.replaceForBook(bookId, narrators, { executor: tx });
-      if (genres !== undefined) await this.replaceGenres(bookId, genres, { executor: tx });
-      if (tags !== undefined) await this.replaceTags(bookId, tags, { executor: tx });
+      const matched = await this.applyImportedLabels(bookId, relations.labels, tx);
+      if (!matched && genres !== undefined) await this.replaceGenres(bookId, genres, { executor: tx });
+      if (!matched && tags !== undefined) {
+        if (relations.tagSource) await this.managedTags.sync(tx, bookId, relations.tagSource, tags);
+        else await this.replaceTags(bookId, tags, { executor: tx });
+      }
     });
     this.emitAuthorsReplaced(bookId, linkedAuthorIds);
   }
@@ -1021,8 +1030,11 @@ export class MetadataService {
   }
 
   private async replaceTagsInExecutor(executor: RelationMutationExecutor, bookId: number, uniqueTags: string[]): Promise<void> {
-    await executor.delete(bookTags).where(eq(bookTags.bookId, bookId));
-    if (uniqueTags.length === 0) return;
+    await executor.execute(sql`select ${bookMetadata.bookId} from ${bookMetadata} where ${bookMetadata.bookId} = ${bookId} for update`);
+    if (uniqueTags.length === 0) {
+      await executor.delete(bookTags).where(eq(bookTags.bookId, bookId));
+      return;
+    }
 
     const tagByName = new Map<string, { id: number }>();
     const insertedTags = await executor
@@ -1048,24 +1060,53 @@ export class MetadataService {
       return [{ bookId, tagId: match.id }];
     });
 
-    if (links.length > 0) {
-      await executor.insert(bookTags).values(links).onConflictDoNothing();
-    }
+    await executor.delete(bookTags).where(
+      and(
+        eq(bookTags.bookId, bookId),
+        notInArray(
+          bookTags.tagId,
+          links.map((link) => link.tagId),
+        ),
+      ),
+    );
+    if (links.length > 0) await executor.insert(bookTags).values(links).onConflictDoNothing();
   }
 
   // ── Persistence ──────────────────────────────────────────────────────────────
 
-  private async persistMetadata(bookId: number, data: ParsedBookData, format: string, preserveAbsentRelations = false): Promise<void> {
+  private async persistMetadata(
+    bookId: number,
+    data: ParsedBookData,
+    format: string,
+    preserveAbsentRelations = false,
+    tagSource?: ManagedTagSource,
+  ): Promise<void> {
     if (isAudioFormat(format)) {
       await this.persistAudioMetadata(bookId, data, preserveAbsentRelations);
     } else {
-      await this.persistBookMetadata(bookId, data, format, preserveAbsentRelations);
+      await this.persistBookMetadata(bookId, data, format, preserveAbsentRelations, tagSource);
     }
     this.embedder?.embedBook(bookId).catch((error: Error) => {
       this.logger.warn(
         `[metadata.embedding] [fail] bookId=${bookId} errorClass=${error.name} error="${sanitizeLogValue(error.message)}" - book embedding failed`,
       );
     });
+  }
+
+  async recordManualLabels(
+    bookId: number,
+    field: 'tags' | 'genres',
+    names: string[],
+    userId: number,
+    tx: import('../../db/transaction').DatabaseTransaction,
+  ) {
+    await this.tagMatching.manualSelection(tx, bookId, field, names, userId);
+  }
+
+  async applyImportedLabels(bookId: number, input: LabelImport, executor?: import('../../db/transaction').DatabaseTransaction): Promise<boolean> {
+    return !!(executor
+      ? await this.tagMatching.sync(executor, bookId, input)
+      : await this.db.transaction((tx) => this.tagMatching.sync(tx, bookId, input)));
   }
 
   private async persistAudioMetadata(bookId: number, data: ParsedBookData, preserveAbsentRelations = false): Promise<void> {
@@ -1124,6 +1165,12 @@ export class MetadataService {
     }
 
     await this.replaceBookRelations(bookId, {
+      labels: {
+        sourceKey: 'file:metadata',
+        source: 'file',
+        preserveFields: ['tags', ...(preserveAbsentRelations && !data.genres.length ? ['genres' as const] : [])],
+        labels: data.genres.map((value) => ({ field: 'genres', value })),
+      },
       authors: filtered.authors !== undefined ? data.authors : undefined,
       narrators: filtered.audioMetadata?.narrators,
       genres: filtered.genres,
@@ -1143,7 +1190,13 @@ export class MetadataService {
     return seriesUnitClass(row?.seriesUnit);
   }
 
-  private async persistBookMetadata(bookId: number, data: ParsedBookData, format: string, preserveAbsentRelations = false): Promise<void> {
+  private async persistBookMetadata(
+    bookId: number,
+    data: ParsedBookData,
+    format: string,
+    preserveAbsentRelations = false,
+    tagSource?: ManagedTagSource,
+  ): Promise<void> {
     const { dto: filtered } = await this.bookMetadataLockService.filterAutomatedBookUpdate(bookId, {
       title: data.title,
       subtitle: data.subtitle,
@@ -1234,9 +1287,22 @@ export class MetadataService {
     }
 
     await this.replaceBookRelations(bookId, {
+      labels: {
+        sourceKey: tagSource?.key ?? 'file:metadata',
+        source: 'file',
+        preserveFields: [
+          ...(data.tags === undefined ? ['tags' as const] : []),
+          ...(preserveAbsentRelations && !data.genres.length ? ['genres' as const] : []),
+        ],
+        labels: [
+          ...data.genres.map((value) => ({ field: 'genres' as const, value })),
+          ...(data.tags ?? []).map((value) => ({ field: 'tags' as const, value })),
+        ],
+      },
       authors: filtered.authors !== undefined ? data.authors : undefined,
       narrators: filtered.audioMetadata?.narrators,
       genres: filtered.genres,
+      tagSource,
       tags: filtered.tags,
     });
 

@@ -51,6 +51,10 @@ export const bookSeriesMemberships = pgTable(
     seriesUnit: varchar('series_unit', { length: 10 }).$type<SeriesUnit>(),
     /** The volume a chapter or issue belongs to, read from its file name (`v03 c012` gives 3). */
     seriesVolumeIndex: varchar('series_volume_index', { length: 20 }),
+    coveredVolumes: integer('covered_volumes')
+      .array()
+      .notNull()
+      .default(sql`'{}'::integer[]`),
     displayOrder: integer('display_order').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
@@ -70,6 +74,12 @@ export const bookSeriesMemberships = pgTable(
       t.bookId,
     ),
     index('book_series_memberships_book_display_idx').on(t.bookId, t.displayOrder),
+    check(
+      'book_series_memberships_covered_volumes_range_chk',
+      sql`cardinality(${t.coveredVolumes}) <= 10000
+        AND 0 < ALL(${t.coveredVolumes}) AND 10000 >= ALL(${t.coveredVolumes})
+        AND array_position(${t.coveredVolumes}, NULL) IS NULL`,
+    ),
     check('book_series_memberships_display_order_nonnegative_chk', sql`${t.displayOrder} >= 0`),
     check('book_series_memberships_series_index_format_chk', sql`${t.seriesIndex} is null or ${t.seriesIndex} ~ '^[0-9]+([.][0-9]+)?$'`),
     check('book_series_memberships_series_unit_chk', sql`${t.seriesUnit} is null or ${t.seriesUnit} in ('volume', 'chapter', 'issue')`),

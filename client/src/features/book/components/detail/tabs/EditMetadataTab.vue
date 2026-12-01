@@ -49,6 +49,7 @@ import RichDescriptionEditor from './RichDescriptionEditor.vue'
 import SeriesMembershipEditor from './SeriesMembershipEditor.vue'
 import WriteAndRenameResultPanel from '../WriteAndRenameResultPanel.vue'
 import type { MetadataDiffApply, MetadataPatch } from '../../../composables/useMetadataDiff'
+import { parseCoveredVolumes } from '@/features/book/lib/series-coverage'
 import { type EditableSeriesMembership, normalizeSeriesMemberships, useMetadataEditor } from '../../../composables/useMetadataEditor'
 import { type MetadataRefreshPreview, type MetadataRefreshPreviewResult, useRefreshMetadata } from '../../../composables/useRefreshMetadata'
 import { type FileMetadata, useFileMetadata } from '../../../composables/useFileMetadata'
@@ -81,6 +82,7 @@ const emit = defineEmits<{
   saved: [BookDetail]
   locksChanged: [BookMetadataLockField[]]
   coverChanged: [medium: CoverMedium | null]
+  sensitiveCoverChanged: [boolean]
   fileRenamed: []
 }>()
 
@@ -367,13 +369,14 @@ const comicWideFields = computed(
 
 const hasLockedFields = computed(() => lockedFields.value.length > 0)
 const hasPendingChanges = computed(() => isDirty.value || locksDirty.value || Boolean(coverPanel.value?.hasPending))
-const hasInvalidSeriesIndex = computed(() =>
+const hasInvalidSeriesMembership = computed(() =>
   form.seriesMemberships.some(
     (membership) =>
       (membership.seriesIndex !== null && !isValidSeriesIndex(membership.seriesIndex)) ||
       (membership.volumeIndex != null &&
         (membership.unit === 'chapter' || membership.unit === 'issue') &&
-        !isValidSeriesIndex(membership.volumeIndex)),
+        !isValidSeriesIndex(membership.volumeIndex)) ||
+      parseCoveredVolumes(membership.coverageInput) === null,
   ),
 )
 const isSeriesLocked = computed(() => isLocked('seriesName') || isLocked('seriesIndex'))
@@ -522,18 +525,18 @@ function applySeriesMembershipPatch(formPatch: MetadataPatch, skippedFields: Boo
     return 0
   }
 
-  // Providers report neither series length nor unit in this patch, so carry the current values
-  // across rather than letting an applied suggestion silently clear what someone entered.
-  const totalsByName = new Map(form.seriesMemberships.map((m) => [m.seriesName.trim().toLowerCase(), m.expectedBookCount ?? null]))
-  const unitsByName = new Map(form.seriesMemberships.map((m) => [m.seriesName.trim().toLowerCase(), m.unit ?? null]))
+  // Preserve series totals, units and omnibus coverage when a provider supplies new positions.
+  const currentByName = new Map(form.seriesMemberships.map((m) => [m.seriesName.trim().toLowerCase(), m]))
 
   setSeriesMemberships(
     normalizeSeriesMemberships(
       (formPatch.seriesMemberships ?? []).map((membership) => ({
         seriesName: membership.seriesName,
         seriesIndex: normalizeSeriesIndex(membership.seriesIndex),
-        expectedBookCount: totalsByName.get(membership.seriesName.trim().toLowerCase()) ?? null,
-        unit: unitsByName.get(membership.seriesName.trim().toLowerCase()) ?? null,
+        expectedBookCount: currentByName.get(membership.seriesName.trim().toLowerCase())?.expectedBookCount ?? null,
+        coverageInput: currentByName.get(membership.seriesName.trim().toLowerCase())?.coverageInput,
+        unit: currentByName.get(membership.seriesName.trim().toLowerCase())?.unit ?? null,
+        volumeIndex: currentByName.get(membership.seriesName.trim().toLowerCase())?.volumeIndex ?? undefined,
       })),
     ),
   )
@@ -737,7 +740,7 @@ const {
 const coverMutationPending = computed(() => Boolean(coverPanel.value?.busy))
 const formMutationPending = computed(() => autoFilling.value || loadingFromFile.value || coverMutationPending.value)
 const formDisabled = computed(() => saving.value || writingAndRenaming.value || formMutationPending.value)
-const submitDisabled = computed(() => formDisabled.value || !hasPendingChanges.value || hasInvalidSeriesIndex.value)
+const submitDisabled = computed(() => formDisabled.value || !hasPendingChanges.value || hasInvalidSeriesMembership.value)
 let dismissTimer: ReturnType<typeof setTimeout> | null = null
 
 function pluralizeField(count: number): string {
@@ -944,6 +947,10 @@ async function handleLockAll() {
 async function handleUnlockAll() {
   if (formDisabled.value) return
   await unlockAll(props.book.id)
+}
+
+function handleSensitiveCoverChanged(sensitiveCover: boolean) {
+  emit('sensitiveCoverChanged', sensitiveCover)
 }
 
 function handleCoverChanged(medium: CoverMedium | null) {
@@ -1167,6 +1174,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
               :locked-fields="lockedFields"
               :disabled="formDisabled"
               @cover-changed="handleCoverChanged"
+              @sensitive-cover-changed="handleSensitiveCoverChanged"
               @toggle-lock="handleCoverLockToggle"
             />
             <MetadataSourceCard :book="props.book" class="hidden @min-[60rem]/edit:flex @min-[60rem]/edit:flex-1" />
@@ -1232,6 +1240,7 @@ function handleCoverChanged(medium: CoverMedium | null) {
                 @toggle="handleSeriesLockToggle"
               >
                 <SeriesMembershipEditor
+                  show-coverage
                   class="pr-9"
                   :model-value="form.seriesMemberships"
                   :search-fn="searchSeriesName"

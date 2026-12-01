@@ -18,6 +18,9 @@ export interface RawCandidatePair {
 }
 
 export interface BrowseParams {
+  usedOnly?: boolean;
+  tagSeparator?: string;
+  tagPrefix?: string;
   libraryIds: number[];
   search?: string;
   page: number;
@@ -61,6 +64,7 @@ export interface StrategyRenameResult {
 }
 
 export interface DeleteInput {
+  userId?: number;
   entityId: number | string;
   mode: 'soft' | 'hard' | 'inline';
   libraryIds: number[];

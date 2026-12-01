@@ -496,7 +496,7 @@ export class BookDockIngestService implements OnApplicationBootstrap, OnModuleDe
 
   private async autoFetchMetadataAsync(fileId: number, force = false): Promise<void> {
     const row = await this.repo.findById(fileId);
-    if (!row || row.status === 'error') return;
+    if (!row || row.status === 'error' || row.ingestionMode === 'managed') return;
     if (!force && !(await this.isAutoFetchEnabledFor(row))) return;
 
     const meta = row.embeddedMetadata;

@@ -40,11 +40,12 @@ RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
 
 COPY packages/ ./packages/
 COPY server/ ./server/
-RUN pnpm --config.verify-deps-before-run=false --filter server run build
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm --config.verify-deps-before-run=false --filter server run build
 
 # pnpm deploy prunes to prod deps; dist/ is gitignored so copy it in after.
 RUN pnpm --config.allow-unused-patches=true --filter server deploy --prod --legacy /deploy
 RUN cp -r /app/server/dist /deploy/dist
+RUN node server/browser-extension/package.mjs /app/bookorbit-story-updates.zip
 RUN mkdir -p /deploy/migrations && cp -r /app/server/src/db/migrations/. /deploy/migrations/
 
 # Stage 3: Runtime image
@@ -54,26 +55,40 @@ WORKDIR /app
 ARG APP_VERSION=dev
 ENV APP_VERSION=${APP_VERSION}
 ENV KOBO_CLOUDSCRAPER_PYTHON=/opt/bookorbit-python/bin/python
+ENV FANFICFARE_PYTHON=/opt/bookorbit-python/bin/python
 ENV KOREADER_PLUGIN_PATH=/app/koreader-plugin/bookorbit.koplugin
 
 COPY server/requirements/kobo-cloudscraper.txt /tmp/kobo-cloudscraper-requirements.txt
+COPY server/requirements/fanficfare.txt /tmp/fanficfare-requirements.txt
 
 # pip is build-only here. Leaving it installed also leaves pip/_vendor/vendor.txt,
 # which Trivy reads as installed msgpack and setuptools and fails the image scan on.
 RUN apk upgrade --no-cache && \
     apk add --no-cache 'libexpat>=2.9.0-r0' poppler-utils djvulibre util-linux su-exec ffmpeg python3 py3-pip tini tzdata && \
     python3 -m venv /opt/bookorbit-python && \
-    /opt/bookorbit-python/bin/python -m pip install --no-cache-dir -r /tmp/kobo-cloudscraper-requirements.txt && \
+    /opt/bookorbit-python/bin/python -m pip install --no-cache-dir -r /tmp/kobo-cloudscraper-requirements.txt -r /tmp/fanficfare-requirements.txt && \
     /opt/bookorbit-python/bin/python -m pip uninstall -y pip && \
     apk del py3-pip && \
-    rm -f /tmp/kobo-cloudscraper-requirements.txt && \
+    rm -f /tmp/kobo-cloudscraper-requirements.txt /tmp/fanficfare-requirements.txt && \
     rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+
+# FanFicFare buffers the complete archive alongside the existing book's images.
+COPY server/requirements/fanficfare-stream-epub.patch /tmp/fanficfare-stream-epub.patch
+COPY server/requirements/fanficfare-chapter-spool.patch /tmp/fanficfare-chapter-spool.patch
+COPY server/requirements/storiesonline-series.patch /tmp/storiesonline-series.patch
+RUN apk add --no-cache patch && \
+    cd "$(/opt/bookorbit-python/bin/python -c 'from fanficfare import writers; print(writers.__path__[0])')" && \
+    cd .. && dos2unix story.py epubutils.py adapters/base_adapter.py writers/writer_epub.py writers/base_writer.py && patch --fuzz=0 -p0 < /tmp/fanficfare-chapter-spool.patch && \
+    cd writers && patch --fuzz=0 -p0 < /tmp/fanficfare-stream-epub.patch && \
+    cd ../adapters && dos2unix adapter_storiesonlinenet.py && patch --fuzz=0 -p0 < /tmp/storiesonline-series.patch && \
+    rm /tmp/fanficfare-chapter-spool.patch /tmp/fanficfare-stream-epub.patch /tmp/storiesonline-series.patch && apk del patch
 
 ENV NODE_ENV=production
 ENV PORT=3000
 
 COPY --from=server-builder --chown=node:node /deploy ./
 COPY --from=client-builder --chown=node:node /app/client/dist ./public
+COPY --from=server-builder --chown=node:node /app/bookorbit-story-updates.zip ./public/bookorbit-story-updates.zip
 # The server reads its own translated text (achievements, monthly challenges) from the web's catalogs.
 COPY --from=client-builder --chown=node:node /app/client/src/locales ./locales
 COPY --from=server-builder --chown=node:node /app/server/entrypoint.sh /app/server/file-env.sh ./
@@ -81,6 +96,10 @@ COPY --chown=node:node LICENSE NOTICE ADDITIONAL_TERMS.md ./
 COPY --chown=node:node server/bin/kepubify/ ./bin/kepubify/
 COPY --chown=node:node server/vendor/foliate/ ./vendor/foliate/
 COPY --chown=node:node koreader-plugin/bookorbit.koplugin/ ./koreader-plugin/bookorbit.koplugin/
+
+RUN echo '{"operation":"health"}' | \
+    /opt/bookorbit-python/bin/python -I /app/dist/modules/fanfiction/runtime/fanficfare_wrapper.py | \
+    /opt/bookorbit-python/bin/python -c 'import json, sys; response = json.load(sys.stdin); assert response["ok"] and response["result"]["ready"], response'
 
 RUN sed -i 's/\r$//' /app/entrypoint.sh /app/file-env.sh && chmod +x /app/entrypoint.sh /app/bin/kepubify/* && mkdir -p /books /data/covers /data/book-bucket /tmp && chown -R node:node /data /tmp
 

@@ -197,7 +197,16 @@ export class SeriesService {
       chapterGapPositions,
     } = members.some((member) => seriesUnitClass(member.unit) === 'chapter')
       ? computeSeriesClassGaps(members, detail.expectedBookCount)
-      : { gaps: computeSeriesGaps(detail.indices, detail.bookCount, detail.expectedBookCount), chapterGaps: [], chapterGapPositions: [] };
+      : {
+          gaps: computeSeriesGaps(
+            detail.members?.map((m) => m.seriesIndex) ?? detail.indices,
+            detail.bookCount,
+            detail.expectedBookCount,
+            detail.members?.map((m) => m.coveredVolumes),
+          ),
+          chapterGaps: [],
+          chapterGapPositions: [],
+        };
     const volumeCounts = detail.members
       ? countSeriesVolumes({ members: detail.members, bookCount: detail.bookCount, expectedBookCount: detail.expectedBookCount })
       : { ownedVolumeCount: detail.bookCount, readVolumeCount: detail.readCount };

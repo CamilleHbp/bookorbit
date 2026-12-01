@@ -300,6 +300,13 @@ export const routes: RouteRecordRaw[] = [
             meta: { title: () => t('titles.reader.general') },
           },
 
+          {
+            path: 'website-logins',
+            name: 'settings-website-logins',
+            component: () => import('@/features/settings/WebsiteLoginsSettings.vue'),
+            meta: { title: () => t('fanfiction.connections.title') },
+          },
+
           // ── Library ────────────────────────────────────────────────────────
           {
             path: 'libraries',
@@ -570,6 +577,12 @@ export const routes: RouteRecordRaw[] = [
         ],
       },
       {
+        path: '/fanfiction',
+        name: 'fanfiction',
+        component: () => import('@/features/fanfiction/FanfictionPage.vue'),
+        meta: { title: () => t('fanfiction.title') },
+      },
+      {
         path: '/book-dock',
         name: 'book-dock',
         component: () => import('@/views/BookDockView.vue'),
@@ -669,6 +682,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { titleRow: true, title: (to) => fallbackById('titles.collection', numericParam(to, 'id')) },
       },
       {
+        path: '/tags/browse',
+        name: 'tag-browser',
+        component: () => import('@/features/tags/views/TagsView.vue'),
+        meta: { title: () => t('tagBrowser.title') },
+      },
+      {
         path: '/authors',
         name: 'authors',
         component: () => import('@/features/author/views/AuthorsView.vue'),
@@ -757,6 +776,19 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/features/tools/views/ToolsView.vue'),
         children: [
           { path: '', redirect: { name: 'tools-entity-manager' } },
+          {
+            path: 'tags',
+            name: 'tools-tags',
+            component: () => import('@/features/tools/entity-manager/views/ManageTagsView.vue'),
+            meta: { title: () => t('tools.header.tags') },
+          },
+          {
+            path: 'tag-matching',
+            name: 'tools-tag-matching',
+            component: () => import('@/features/tools/entity-manager/views/ManageTagsView.vue'),
+            props: { matching: true },
+            meta: { title: () => t('tagMatching.title') },
+          },
           {
             path: 'entity-manager',
             name: 'tools-entity-manager',

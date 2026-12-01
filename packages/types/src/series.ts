@@ -11,7 +11,7 @@ export type SeriesVolumeStatus = "read" | "reading" | "unread" | "missing";
  * chapters and issues are counted in `SeriesSummary.unitCounts`.
  */
 export type SeriesVolumeSlot = {
-  index: number | null;
+  index: number | SeriesIndex | null;
   /**
    * The run a chapter or issue slot belongs to, in a series whose numbers restart in each volume.
    * Absent from servers without `series-runs`.

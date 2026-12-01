@@ -11,6 +11,7 @@ vi.mock('../achievement/achievement.module', () => ({ AchievementModule: class A
 import { AchievementModule } from '../achievement/achievement.module';
 import { AuthModule } from '../auth/auth.module';
 import { BookConsolidationModule } from '../book-consolidation/book-consolidation.module';
+import { BookRevisionModule } from '../book-revision/book-revision.module';
 import { BookCoverStoreModule } from '../book-cover-store/book-cover-store.module';
 import { BookMetadataFetchModule } from '../book-metadata-fetch/book-metadata-fetch.module';
 import { JobsModule } from '../jobs/jobs.module';
@@ -40,8 +41,9 @@ describe('ScannerModule', () => {
     expect(imports[6]).toEqual(expect.objectContaining({ forwardRef: expect.any(Function) }));
     expect(imports[7]).toEqual(expect.objectContaining({ forwardRef: expect.any(Function) }));
     expect(imports[8]).toBe(BookConsolidationModule);
-    expect(imports[9]).toBe(JobsModule);
-    expect(imports).toHaveLength(10);
+    expect(imports).toContain(BookRevisionModule);
+    expect(imports).toContain(JobsModule);
+    expect(imports).toHaveLength(11);
 
     expect(Reflect.getMetadata('controllers', ScannerModule)).toEqual([ScannerController]);
     expect(Reflect.getMetadata('providers', ScannerModule)).toEqual([

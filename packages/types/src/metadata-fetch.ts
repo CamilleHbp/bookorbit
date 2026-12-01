@@ -171,6 +171,7 @@ export interface MetadataSeriesMembership {
    * Send it only to servers with `series-units`, which older servers reject. Providers never set it.
    */
   unit?: SeriesUnit | null;
+  coveredVolumes?: number[];
 }
 
 export interface BookCommunityRating {

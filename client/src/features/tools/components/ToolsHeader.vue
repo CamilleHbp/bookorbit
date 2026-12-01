@@ -18,8 +18,12 @@ interface ToolSection {
 const sections = computed<ToolSection[]>(() => {
   const result: ToolSection[] = []
 
-  if (hasPermission('manage_libraries')) {
+  if (hasPermission('library_edit_metadata')) {
+    result.push({ label: t('tools.header.tags'), routeName: 'tools-tags' })
     result.push({ label: t('tools.header.entityManager'), routeName: 'tools-entity-manager' })
+  }
+
+  if (hasPermission('manage_libraries')) {
     result.push({ label: t('tools.header.bulkRename'), routeName: 'tools-bulk-rename' })
   }
 
@@ -32,11 +36,16 @@ const sections = computed<ToolSection[]>(() => {
   }
 
   if (hasPermission('library_edit_metadata')) {
+    result.push({ label: t('tagMatching.title'), routeName: 'tools-tag-matching' })
     result.push({ label: t('tools.header.chapterHealth'), routeName: 'tools-chapter-health' })
   }
 
   return result
 })
+
+function isActive(section: ToolSection): boolean {
+  return route.name === section.routeName || (section.routeName === 'tools-tags' && route.name === 'tools-tag-matching')
+}
 
 function navigateToSection(section: ToolSection): void {
   router.push({ name: section.routeName })
@@ -54,7 +63,7 @@ function navigateToSection(section: ToolSection): void {
       v-for="section in sections"
       :key="section.routeName"
       class="px-3 h-full text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 snap-start"
-      :class="route.name === section.routeName ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
+      :class="isActive(section) ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
       @click="navigateToSection(section)"
     >
       {{ section.label }}

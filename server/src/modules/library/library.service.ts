@@ -1,14 +1,23 @@
 import { libraryFilePolicy } from '../../common/services/library-file-policy';
+import { TagMatchingService } from '../tag-matching/tag-matching.service';
 import { isDeepStrictEqual } from 'node:util';
 import { RegexMetadataService } from '../metadata/regex/regex-metadata.service';
 import { RegexMetadataPreviewDto, RegexMetadataValidationDto } from './dto/regex-metadata.dto';
 import { ReadingAttemptEventsService } from '../user-book-status/reading-attempt-events.service';
-import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readdir, rm, stat } from 'fs/promises';
 import { join } from 'path';
 
-import { DEFAULT_FORMAT_PRIORITY, resolveRegexMetadataConfig } from '@bookorbit/types';
+import { DEFAULT_FORMAT_PRIORITY, Permission, resolveRegexMetadataConfig } from '@bookorbit/types';
 import type {
   AccessLevel,
   LibraryFileSyncProgressEvent,
@@ -75,6 +84,7 @@ export class LibraryService {
     private readonly readingAttemptEvents: ReadingAttemptEventsService,
     private readonly libraryGate: LibraryOperationGate,
     private readonly libraryScope: LibraryScopeService,
+    private readonly tagMatching: TagMatchingService,
     private readonly lifecycle: LibraryLifecycleService,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
@@ -86,6 +96,27 @@ export class LibraryService {
 
   async verifyAccessLevel(user: LibraryScopeSubject, libraryId: number, required: AccessLevel): Promise<void> {
     await this.libraryScope.assertLevel(user, libraryId, required);
+  }
+
+  async verifyAdministration(user: RequestUser, libraryId: number): Promise<void> {
+    const [library] = await this.libraryRepo.findById(libraryId);
+    if (!library) throw new NotFoundException('Library not found');
+    if (!user.active) throw new ForbiddenException('Account is inactive');
+    await this.libraryScope.assertLevel(user, libraryId, 'owner');
+    if (user.isSuperuser) return;
+    const access = await this.libraryRepo.findUserAccess(user.id, libraryId);
+    if (!user.permissions.includes(Permission.ManageLibraries) || access?.accessLevel !== 'owner') {
+      throw new ForbiddenException('Library administration permission is required');
+    }
+  }
+
+  async findAdministrable(user: RequestUser, afterId = 0, limit = 50) {
+    if (!user.active || (!user.isSuperuser && !user.permissions.includes(Permission.ManageLibraries)))
+      throw new ForbiddenException('Library administration permission is required');
+    const pageSize = Math.max(1, Math.min(100, limit));
+    const rows = await this.libraryRepo.findAdministrable(user.id, user.isSuperuser, afterId, pageSize + 1);
+    const items = rows.slice(0, pageSize);
+    return { items, nextCursor: rows.length > pageSize ? items[items.length - 1].id : null };
   }
 
   async findAll(user: RequestUser) {
@@ -166,7 +197,21 @@ export class LibraryService {
     return this.regexMetadata.preview(dto.config, dto.relativePath);
   }
 
-  async create(dto: CreateLibraryDto) {
+  async importDestination(libraryId: number, folderId: number) {
+    const [[library], [folder]] = await Promise.all([this.libraryRepo.findById(libraryId), this.libraryRepo.findFolder(libraryId, folderId)]);
+    if (!library || !folder) throw new NotFoundException('Import folder does not belong to this library');
+    libraryFilePolicy.assertWritable(libraryId, library.readOnly);
+    return { library: normalizeLibraryOrganizationMode(library), folder };
+  }
+
+  async folderPage(libraryId: number, afterId = 0, limit = 50) {
+    const size = Math.max(1, Math.min(100, limit));
+    const rows = await this.libraryRepo.findFolderPage(libraryId, afterId, size + 1);
+    const items = rows.slice(0, size);
+    return { items, nextCursor: rows.length > size ? items.at(-1)!.id : null };
+  }
+
+  async create(dto: CreateLibraryDto, user: RequestUser) {
     using roots = libraryFilePolicy.beginRootChange();
     const regexMetadata = resolveRegexMetadataConfig(dto.regexMetadata);
     await this.regexMetadata.validate(regexMetadata);
@@ -215,6 +260,8 @@ export class LibraryService {
       fileWriteReadAlongMaxFileSizeMb: dto.fileWriteReadAlongMaxFileSizeMb ?? 1000,
       fileRenameEnabled: dto.fileRenameEnabled ?? false,
     });
+
+    await this.tagMatching.assignNewLibrary(user, library.id);
 
     const folders = await this.libraryRepo.insertFolders(folderPaths.map((path) => ({ libraryId: library.id, path })));
     this.scannerService.forgetLibraryRoots();

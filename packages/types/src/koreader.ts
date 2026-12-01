@@ -299,6 +299,8 @@ export interface KoreaderCatalogFile {
   requestedVariant?: "original" | "audioless_epub";
   contentVersion?: string;
   id: number;
+  revisionId?: string | null;
+  sha256?: string | null;
   format: string;
   role: string;
   downloadVariant: "original" | "audioless_epub";
@@ -563,6 +565,8 @@ export interface KoreaderCatalogManifestFile {
   sourceMediaOverlayAvailable?: boolean;
   narrationPlaybackAvailable?: boolean;
   id: number;
+  revisionId?: string | null;
+  sha256?: string | null;
   format: string;
   downloadVariant: "original" | "audioless_epub";
   sizeBytes: number | null;
@@ -606,6 +610,7 @@ export type KoreaderPluginCapability =
   | "catalogPublishedSort"
   | "sidecarState"
   | "annotationPendingBooks"
+  | "annotationAnchorsV1"
   | "catalogBooksQuery";
 
 export interface KoreaderPluginVersionInfo {

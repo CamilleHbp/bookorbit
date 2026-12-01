@@ -12,7 +12,18 @@ function makeSeriesIdentity(ids: Record<string, number>) {
   };
 }
 
-function makeMutationDb(currentUnits: { seriesId: number; unit: string | null; volumeIndex: string | null }[] = []) {
+function makeMutationDb(
+  currentUnits: {
+    seriesId: number;
+    unit?: string | null;
+    volumeIndex?: string | null;
+    bookId?: number;
+    seriesName?: string;
+    seriesIndex?: string | null;
+    displayOrder?: number;
+    coveredVolumes?: number[];
+  }[] = [],
+) {
   const selectWhere = vi.fn().mockResolvedValue(currentUnits);
   const select = vi.fn().mockReturnValue({ from: vi.fn().mockReturnValue({ where: selectWhere }) });
   const deleteWhere = vi.fn().mockResolvedValue(undefined);
@@ -85,6 +96,22 @@ describe('SeriesMembershipService', () => {
     expect(updateSet).toHaveBeenNthCalledWith(2, { updatedAt: expect.any(Date) });
   });
 
+  it('preserves omitted coverage and lets an explicit empty list clear it', async () => {
+    const identity = makeSeriesIdentity({ dune: 101 });
+    const { db, insertValues } = makeMutationDb([
+      { bookId: 10, seriesId: 101, seriesName: 'Dune', seriesIndex: null, coveredVolumes: [1, 2, 3], displayOrder: 0 },
+    ]);
+    const service = new SeriesMembershipService(db, identity as never);
+
+    await service.replaceForBook(10, [{ seriesName: 'Dune', seriesIndex: '1' }]);
+    await service.replaceForBook(10, [{ seriesName: 'Dune', coveredVolumes: [3, 2, 3] }]);
+    await service.replaceForBook(10, [{ seriesName: 'Dune', coveredVolumes: [] }]);
+
+    expect(insertValues).toHaveBeenNthCalledWith(1, [expect.objectContaining({ coveredVolumes: [1, 2, 3] })]);
+    expect(insertValues).toHaveBeenNthCalledWith(2, [expect.objectContaining({ coveredVolumes: [2, 3] })]);
+    expect(insertValues).toHaveBeenNthCalledWith(3, [expect.objectContaining({ coveredVolumes: [] })]);
+  });
+
   it('does not insert membership rows when replacement normalizes to empty', async () => {
     const identity = makeSeriesIdentity({});
     const { db, insertInto, updateSet } = makeMutationDb();
@@ -124,16 +151,16 @@ describe('SeriesMembershipService', () => {
     await service.replaceForBook(
       10,
       [
-        { seriesName: 'Berserk', seriesIndex: '12', unit: null, volumeIndex: '3' },
-        { seriesName: 'Saga', seriesIndex: '2', unit: 'volume', volumeIndex: '9' },
+        { seriesName: 'Berserk', seriesIndex: '12', unit: null, volumeIndex: '3', coveredVolumes: [] },
+        { seriesName: 'Saga', seriesIndex: '2', unit: 'volume', volumeIndex: '9', coveredVolumes: [] },
       ],
       db,
     );
 
     expect(select).not.toHaveBeenCalled();
     expect(insertValues).toHaveBeenCalledWith([
-      { bookId: 10, seriesId: 5, seriesIndex: '12', seriesUnit: null, seriesVolumeIndex: null, displayOrder: 0 },
-      { bookId: 10, seriesId: 6, seriesIndex: '2', seriesUnit: 'volume', seriesVolumeIndex: null, displayOrder: 1 },
+      { bookId: 10, seriesId: 5, seriesIndex: '12', seriesUnit: null, seriesVolumeIndex: null, coveredVolumes: [], displayOrder: 0 },
+      { bookId: 10, seriesId: 6, seriesIndex: '2', seriesUnit: 'volume', seriesVolumeIndex: null, coveredVolumes: [], displayOrder: 1 },
     ]);
   });
 
@@ -152,6 +179,10 @@ describe('SeriesMembershipService', () => {
 
     await service.syncPrimaryFromMetadata(7, db as never);
 
-    expect(replaceForBook).toHaveBeenCalledWith(7, [{ seriesName: 'Rest', seriesIndex: 2, unit: 'chapter', volumeIndex: null }], db);
+    expect(replaceForBook).toHaveBeenCalledWith(
+      7,
+      [{ seriesName: 'Rest', seriesIndex: 2, unit: 'chapter', volumeIndex: null, coveredVolumes: [] }],
+      db,
+    );
   });
 });

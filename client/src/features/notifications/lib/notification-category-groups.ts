@@ -19,7 +19,7 @@ import type { NotificationCategory } from '@bookorbit/types'
 export const NOTIFICATION_CATEGORY_GROUPS = [
   { id: 'library', categories: ['scanning', 'metadata', 'authorEnrichment', 'bulkActions'] },
   { id: 'files', categories: ['fileWriteBack', 'fileRename', 'bulkRename', 'readAloud', 'storyGuides', 'migration'] },
-  { id: 'integrations', categories: ['bookDock', 'bookRequests', 'email'] },
+  { id: 'integrations', categories: ['bookDock', 'bookRequests', 'fanfiction', 'email'] },
   { id: 'personal', categories: ['achievements'] },
 ] as const satisfies ReadonlyArray<{ id: string; categories: readonly NotificationCategory[] }>
 
@@ -38,4 +38,5 @@ export const NOTIFICATION_CATEGORY_ICONS: Record<NotificationCategory, LucideIco
   readAloud: AudioLines,
   storyGuides: Sparkles,
   achievements: Trophy,
+  fanfiction: BookPlus,
 }

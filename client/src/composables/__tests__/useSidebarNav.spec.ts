@@ -98,7 +98,7 @@ describe('sidebar nav registry', () => {
   it('places Dashboard, Book Dock, Requests, Tools and Jobs in the primary zone, above the entity sections', () => {
     const primary = SIDEBAR_NAV_REGISTRY.filter((candidate) => candidate.zone === 'primary').map((candidate) => candidate.id)
 
-    expect(primary).toEqual(['dashboard', 'book-dock', 'book-requests', 'tools', 'jobs'])
+    expect(primary).toEqual(['dashboard', 'fanfiction', 'book-dock', 'book-requests', 'tools', 'jobs'])
   })
 
   it('shows Jobs to anyone holding a permission that sees jobs, whatever the story-guide switches', () => {
@@ -126,6 +126,15 @@ describe('sidebar nav registry', () => {
     expect(entry('jobs').isActive(makeRoute('jobs-activity'))).toBe(true)
     expect(entry('jobs').isActive(makeRoute('jobs-story-guides'))).toBe(true)
     expect(entry('jobs').to).toEqual({ name: 'jobs-activity' })
+  })
+
+  it('opens Fanfiction in the current administrable library', () => {
+    const route = makeRoute('library', { id: '8' })
+    expect(resolveNavEntry(entry('fanfiction'), { ...makeContext(), fanfictionLibraryId: 8 }, route, 'Fanfiction').to).toEqual({
+      name: 'fanfiction',
+      query: { libraryId: 8 },
+    })
+    expect(resolveNavEntry(entry('fanfiction'), makeContext(), route, 'Fanfiction').to).toEqual({ name: 'fanfiction' })
   })
 
   it('groups Statistics, History, Achievements and Annotations in the Reading zone', () => {
@@ -175,11 +184,16 @@ describe('sidebar nav registry', () => {
     },
   )
 
-  it('resolves Tools to the entity manager when the user can manage libraries', () => {
+  it('resolves Tools to bulk rename when the user can manage libraries without metadata access', () => {
     const context = makeContext({ permissions: ['manage_libraries'] })
 
     const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
 
+    expect(resolved.to).toEqual({ name: 'tools-bulk-rename' })
+  })
+
+  it('resolves Tools to tags for metadata editors', () => {
+    const resolved = resolveNavEntry(entry('tools'), makeContext({ permissions: ['library_edit_metadata'] }), makeRoute('dashboard'), 'Tools')
     expect(resolved.to).toEqual({ name: 'tools-entity-manager' })
   })
 
@@ -192,27 +206,19 @@ describe('sidebar nav registry', () => {
   })
 
   it('resolves Tools to duplicate books when the user can only merge books', () => {
-    const context = makeContext({ permissions: ['library_merge_books', 'library_edit_metadata'] })
+    const context = makeContext({ permissions: ['library_merge_books'] })
 
     const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
 
     expect(resolved.to).toEqual({ name: 'tools-duplicate-books' })
   })
 
-  it('resolves Tools to chapter health when the user can only edit metadata', () => {
-    const context = makeContext({ permissions: ['library_edit_metadata'] })
-
-    const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
-
-    expect(resolved.to).toEqual({ name: 'tools-chapter-health' })
-  })
-
-  it('prefers duplicate books over chapter health when the user can delete books too', () => {
+  it('keeps tags as the default for metadata editors who can delete books', () => {
     const context = makeContext({ permissions: ['library_delete_books', 'library_edit_metadata'] })
 
     const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
 
-    expect(resolved.to).toEqual({ name: 'tools-duplicate-books' })
+    expect(resolved.to).toEqual({ name: 'tools-entity-manager' })
   })
 
   it('marks Tools active on any tools- route', () => {

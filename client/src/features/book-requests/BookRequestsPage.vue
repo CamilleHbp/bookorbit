@@ -219,10 +219,14 @@ function clearSelection() {
   bulkNotice.value = null
 }
 
-function toggleSelect(row: BookRequestItem) {
+function setSelected(rowIds: number[], selected: boolean) {
+  const ids = new Set(rowIds)
   const next = new Map(selection.value)
-  if (next.has(row.id)) next.delete(row.id)
-  else next.set(row.id, rowSelectionHalves(row, viewer.value.userId))
+  for (const row of activeItems.value) {
+    if (!ids.has(row.id)) continue
+    if (selected) next.set(row.id, rowSelectionHalves(row, viewer.value.userId))
+    else next.delete(row.id)
+  }
   selection.value = next
   bulkNotice.value = null
 }
@@ -988,7 +992,8 @@ const emptyMessage = computed(() => {
           @act="handleRowAct"
           @step="handleRowStep"
           @sort="handleSort"
-          @toggle-select="toggleSelect"
+          @set-selected="setSelected"
+          @clear-selection="clearSelection"
           @toggle-select-page="toggleSelectPage"
         />
 
