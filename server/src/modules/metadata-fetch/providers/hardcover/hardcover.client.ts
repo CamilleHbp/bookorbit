@@ -1,3 +1,4 @@
+import { HARDCOVER_REVIEWS_QUERY, type HardcoverReviewedBook } from './hardcover-reviews';
 import { Injectable, Logger } from '@nestjs/common';
 
 import { markProviderDegraded, markProviderFailed } from '../../../../common/provider-cache/provider-call-context';
@@ -140,6 +141,16 @@ export class HardcoverClient {
   private readonly logger = new Logger(HardcoverClient.name);
   private readonly rateLimiter = new RateLimiter();
 
+  async readPublicReviews(slug: string | null, isbn: string | null, apiKey: string) {
+    const body = await this.post<{ data?: { books?: HardcoverReviewedBook[] }; errors?: unknown }>(
+      'public-reviews',
+      HARDCOVER_REVIEWS_QUERY,
+      { slugs: slug ? [slug] : [], isbns: !slug && isbn ? [isbn] : [] },
+      apiKey,
+    );
+    return body?.errors ? null : (body?.data?.books ?? null);
+  }
+
   async searchByIsbn(isbn: string, apiKey: string, signal?: AbortSignal): Promise<HardcoverBookWithEditions[]> {
     const body = await this.post<HardcoverBooksResponse>('search-by-isbn', SEARCH_BY_ISBN_QUERY, { isbn, releasedBy: releasedBy() }, apiKey, signal);
     if (body && !Array.isArray(body.data?.books)) markProviderFailed('hardcover.search-by-isbn: response without books');
@@ -188,7 +199,7 @@ export class HardcoverClient {
   }
 
   private async post<T>(
-    op: 'search-by-isbn' | 'search' | 'search-by-author' | 'lookup',
+    op: 'search-by-isbn' | 'search' | 'search-by-author' | 'lookup' | 'public-reviews',
     query: string,
     variables: Record<string, unknown>,
     apiKey: string,

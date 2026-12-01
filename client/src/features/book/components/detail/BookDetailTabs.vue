@@ -16,6 +16,7 @@ const activeTab = computed(() => {
 
 const tabs = computed<{ label: string; tab: BookDetailTab }[]>(() => {
   const result: { label: string; tab: BookDetailTab }[] = [{ label: t('book.detail.tabs.details'), tab: 'details' }]
+  result.push({ label: t('book.detail.tabs.reviews'), tab: 'reviews' })
   if (props.canEditMetadata) {
     result.push({ label: t('book.detail.tabs.editMetadata'), tab: 'edit' })
   }
@@ -36,6 +37,7 @@ function navigate(tab: BookDetailTab) {
     <button
       v-for="tabItem in tabs"
       :key="tabItem.tab"
+      :aria-current="activeTab === tabItem.tab ? 'page' : undefined"
       class="px-3.5 sm:px-3 h-full text-[15px] sm:text-sm font-semibold sm:font-medium border-b-2 transition-colors whitespace-nowrap"
       :class="activeTab === tabItem.tab ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'"
       @click="navigate(tabItem.tab)"
