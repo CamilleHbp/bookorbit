@@ -11,14 +11,21 @@ describe('public reader review matching', () => {
   it('requires an exact slug or an unambiguous edition identifier', () => {
     expect(matchHardcoverReviews([book], 'another-book', '9781234567890')).toEqual([]);
     expect(matchHardcoverReviews([book, { ...book, slug: 'other' }], null, '9781234567890')).toEqual([]);
-    expect(matchHardcoverReviews([book], null, '9781234567890')[0]).toMatchObject({ author: 'reader', text: 'I liked the dialogue.', rating: 4.5 });
+    expect(matchHardcoverReviews([book], null, '9781234567890')[0]).toMatchObject({
+      kind: 'review',
+      author: 'reader',
+      text: 'I liked the dialogue.',
+      rating: 4.5,
+    });
   });
 
   it('preserves attribution and limits long reviews to an excerpt', () => {
-    const long = { ...book, user_books: [{ ...book.user_books[0], review: 'A reader opinion. '.repeat(60) }] };
+    const long = { ...book, user_books: [{ ...book.user_books[0], review: 'A reader opinion. '.repeat(180) }] };
     const [review] = matchHardcoverReviews([long], book.slug, null);
     expect(review.kind).toBe('excerpt');
-    expect(review.text.split(/\s+/)).toHaveLength(25);
+    expect(review.text.length).toBeGreaterThan(750);
+    expect(review.text.length).toBeLessThan(1600);
+    expect(review.text).toContain('\n\n');
     expect(review.url).toContain('/test-title/reviews');
   });
 });

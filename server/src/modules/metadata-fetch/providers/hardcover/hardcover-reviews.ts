@@ -1,4 +1,4 @@
-import { load } from 'cheerio';
+import { presentReviewText, reviewTextFragment } from '../../../../common/utils/reader-review-text';
 import type { ReaderReview } from '@bookorbit/types';
 
 export const HARDCOVER_REVIEWS_QUERY = `
@@ -30,24 +30,16 @@ export function matchHardcoverReviews(books: HardcoverReviewedBook[], slug: stri
   return book.user_books.flatMap((review) => {
     const author = review.user?.username;
     if (!review.review || !author) return [];
-    const $ = load(review.review, null, false);
-    $('script,style,img,svg').remove();
-    $('br,p,li,div').before(' ');
-    const words = $.root()
-      .text()
-      .replace(/https?:\/\/\S+/g, '')
-      .trim()
-      .split(/\s+/u);
-    if (words.length < 3) return [];
-    const text = words.slice(0, 25).join(' ').slice(0, 500) + (words.length > 25 ? '…' : '');
+    const content = presentReviewText(review.review);
+    if (!content) return [];
+    const url = reviewTextFragment('https://hardcover.app/books/' + encodeURIComponent(book.slug) + '/reviews', content.text);
     return [
       {
         id: String(review.id),
         author,
         source: 'Hardcover',
-        url: 'https://hardcover.app/books/' + encodeURIComponent(book.slug) + '/reviews',
-        kind: 'excerpt' as const,
-        text,
+        url,
+        ...content,
         rating: review.rating || null,
       },
     ];
