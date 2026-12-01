@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpRight, Star } from '@lucide/vue'
-import type { BookDetail } from '@bookorbit/types'
+import type { BookDetail, ReaderReview } from '@bookorbit/types'
 import { useReaderReviews } from '@/features/book/composables/useReaderReviews'
 
 const props = defineProps<{ book: BookDetail }>()
@@ -14,6 +14,11 @@ const goodreadsUrl = computed(() => {
   const id = props.book.providerIds?.goodreads
   return id && /^\d+$/.test(id) ? 'https://www.goodreads.com/book/show/' + id + '#CommunityReviews' : null
 })
+const kindLabels: Record<ReaderReview['kind'], string> = {
+  review: 'book.detail.reviews.full',
+  summary: 'book.detail.reviews.summary',
+  excerpt: 'book.detail.reviews.excerpt',
+}
 function showMore() {
   limit.value += 8
 }
@@ -65,7 +70,7 @@ function showMore() {
           </div>
           <p dir="auto" class="mt-2 max-w-[68ch] whitespace-pre-line break-words text-base leading-7 text-foreground">{{ review.text }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-            <span>{{ t('book.detail.reviews.' + review.kind) }}</span>
+            <span>{{ t(kindLabels[review.kind]) }}</span>
             <span aria-hidden="true">·</span>
             <a
               :href="review.url"
@@ -73,7 +78,8 @@ function showMore() {
               rel="noopener noreferrer"
               :aria-label="t('book.detail.reviews.open', { author: review.author, source: review.source })"
               class="inline-flex items-center gap-0.5 rounded-xs py-1 font-medium underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring"
-              >{{ review.source }}<ArrowUpRight aria-hidden="true" class="size-3.5"
+              >{{ review.kind === 'review' ? review.source : t('book.detail.reviews.fullLink', { source: review.source })
+              }}<ArrowUpRight aria-hidden="true" class="size-3.5"
             /></a>
           </div>
         </li>

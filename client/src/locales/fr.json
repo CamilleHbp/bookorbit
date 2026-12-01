@@ -7796,7 +7796,9 @@
         "empty": "Aucun avis de lecteur pour le moment.",
         "goodreads": "Lire les avis sur Goodreads",
         "rating": "{rating} sur 5",
-        "excerpt": "Extrait",
+        "full": "Avis intégral",
+        "fullLink": "Avis complet sur {source}",
+        "excerpt": "Passages choisis",
         "summary": "Résumé",
         "open": "Lire l’avis de {author} sur {source}",
         "more": "Afficher plus d’avis"

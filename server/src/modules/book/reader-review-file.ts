@@ -10,7 +10,7 @@ function isReaderReview(value: unknown): value is ReaderReview {
   if (!value || typeof value !== 'object') return false;
   const r = value as Partial<ReaderReview>;
   if (![r.id, r.author, r.source, r.text].every((v) => typeof v === 'string' && v.trim().length > 0)) return false;
-  if (r.kind !== 'summary' && r.kind !== 'excerpt') return false;
+  if (r.kind !== 'summary' && r.kind !== 'excerpt' && r.kind !== 'review') return false;
   if (r.rating !== null && !(typeof r.rating === 'number' && r.rating > 0 && r.rating <= 5)) return false;
   const url = typeof r.url === 'string' ? URL.parse(r.url) : null;
   return url?.protocol === 'https:' && !url.username && !url.password;

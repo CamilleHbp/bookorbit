@@ -25,6 +25,7 @@ describe('ReaderReviewsTab', () => {
     expect(wrapper.findAll('li')).toHaveLength(8)
     expect(wrapper.find('img').exists()).toBe(false)
     expect(wrapper.get('a').attributes('href')).toBe(items[0].url)
+    expect(wrapper.get('a').text()).toBe('Full review on Example')
     await wrapper.get('button').trigger('click')
     expect(wrapper.findAll('li')).toHaveLength(10)
   })
