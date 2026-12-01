@@ -32,7 +32,7 @@ export function fictionLiveTarget(source) {
   if (!source) return null;
   const url = URL.parse(source);
   if (!url) return null;
-  const match = /^\/stories\/[^/]+\/([a-zA-Z0-9]+)\/?$/.exec(url.pathname);
+  const match = /^\/stories\/[^/]+\/([a-zA-Z0-9_-]+)\/?$/.exec(url.pathname);
   if (url.origin !== 'https://fiction.live' || !match) return null;
   const id = match[1];
   return {
