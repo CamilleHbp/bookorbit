@@ -1928,14 +1928,14 @@ watch(
               <PersonalRatingStars :rating="Math.round(readerStats.average * 2) / 2" :size="18" />
               {{ formatNumber(Number(readerStats.average.toFixed(1))) }}
             </span>
-            <span
-              tabindex="0"
+            <RouterLink
+              :to="{ name: 'book-detail', params: { bookId: book.id }, query: { tab: 'reviews' } }"
               :title="t('book.detail.reviews.count', { count: readerStats.count })"
               :aria-label="t('book.detail.reviews.count', { count: readerStats.count })"
-              class="inline-flex items-center gap-1 text-muted-foreground"
+              class="inline-flex min-h-8 items-center gap-1 rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             >
               <MessageSquare aria-hidden="true" class="size-3.5" />{{ formatNumber(readerStats.count) }}
-            </span>
+            </RouterLink>
           </div>
           <template v-if="isRatingLocked">
             <Tooltip>
