@@ -1879,6 +1879,12 @@ watch(
             <span v-if="localRating !== null" class="text-xs tabular-nums text-muted-foreground">{{ formatNumber(localRating) }}</span>
           </div>
 
+          <div v-if="communityRatingBadges.length" class="mx-2 flex flex-wrap items-baseline gap-x-2 border-l pl-3 text-xs">
+            <span class="text-muted-foreground">{{ t('book.detail.reviews.readerRatings') }}</span>
+            <span v-for="badge in communityRatingBadges" :key="badge.key" :title="badge.tooltip"
+              >{{ badge.label }} <strong class="tabular-nums">{{ badge.score }}/5</strong></span
+            >
+          </div>
           <template v-if="isRatingLocked">
             <Tooltip>
               <TooltipTrigger as-child>
