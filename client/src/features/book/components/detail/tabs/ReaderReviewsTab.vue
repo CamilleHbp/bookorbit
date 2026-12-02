@@ -7,7 +7,6 @@ import type { BookDetail, ReaderReview } from '@bookorbit/types'
 import { useReaderReviews } from '@/features/book/composables/useReaderReviews'
 
 import ReaderReviewEditor from './ReaderReviewEditor.vue'
-import { MAX_READER_REVIEWS } from '@bookorbit/types'
 import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 const { hasLibraryPermission } = useLibraryPermissions()
 const editable = computed(() => hasLibraryPermission('library_edit_metadata', props.book.libraryId, 'editor'))
@@ -39,12 +38,7 @@ function showMore() {
       <p v-if="state === 'ready' && reviews.length" class="text-sm tabular-nums text-muted-foreground">
         {{ t('book.detail.reviews.count', { count: reviews.length }) }}
       </p>
-      <ReaderReviewEditor
-        v-if="editable && state === 'ready' && reviews.length < MAX_READER_REVIEWS"
-        :key="book.id"
-        :book-id="book.id"
-        @saved="retry"
-      />
+      <ReaderReviewEditor v-if="editable && state === 'ready'" :key="book.id" :book-id="book.id" @saved="retry" />
     </header>
     <p v-if="state === 'loading'" role="status" class="py-6 text-sm text-muted-foreground">{{ t('book.detail.reviews.loading') }}</p>
     <div v-else-if="state === 'error'" class="space-y-3 py-6">

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { MAX_READER_REVIEWS, type ReaderReview } from '@bookorbit/types';
+import type { ReaderReview } from '@bookorbit/types';
 
 export function readerReviewPath(root: string, bookId: number) {
   return join(root, 'reader-reviews', String(bookId) + '.json');
@@ -26,5 +26,5 @@ export async function readReaderReviews(root: string, bookId: number): Promise<R
   }
   const parsed: unknown = JSON.parse(body);
   if (!Array.isArray(parsed)) throw new TypeError('Invalid reader review collection');
-  return parsed.filter(isReaderReview).slice(0, MAX_READER_REVIEWS);
+  return parsed.filter(isReaderReview);
 }

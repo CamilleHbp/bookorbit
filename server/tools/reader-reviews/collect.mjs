@@ -43,7 +43,7 @@ async function collect(book, target) {
       if (size > 4_000_000) throw new Error('Page too large');
       chunks.push(chunk);
     }
-    const items = target.read(Buffer.concat(chunks).toString('utf8')).slice(0, 50);
+    const items = target.read(Buffer.concat(chunks).toString('utf8'));
     const temp = path + '.' + randomUUID() + '.tmp';
     await writeFile(temp, JSON.stringify(items), { mode: 0o600 });
     await rename(temp, path);
