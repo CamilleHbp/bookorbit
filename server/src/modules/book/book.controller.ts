@@ -588,6 +588,12 @@ export class BookController {
   }
 
   @ResolvesMergedBook({ params: ['id'] })
+  @Get(':id/reader-review-stats')
+  getReaderReviewStats(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.getReaderReviewStats(id, user);
+  }
+
+  @ResolvesMergedBook({ params: ['id'] })
   @Get(':id/reader-reviews')
   getReaderReviews(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return this.bookService.getReaderReviews(id, user);

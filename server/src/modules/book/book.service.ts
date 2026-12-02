@@ -4215,6 +4215,12 @@ export class BookService {
     }
   }
 
+  async getReaderReviewStats(id: number, user: RequestUser): Promise<import('@bookorbit/types').ReaderReviewStats> {
+    const reviews = await this.getReaderReviews(id, user);
+    const ratings = reviews.flatMap((r) => (r.rating === null ? [] : [r.rating]));
+    return { count: reviews.length, average: ratings.length ? ratings.reduce((sum, n) => sum + n, 0) / ratings.length : null };
+  }
+
   async getReaderReviews(id: number, user: RequestUser) {
     await this.verifyBookAccess(id, user);
     const saved = await readReaderReviews(this.appDataPath, id);

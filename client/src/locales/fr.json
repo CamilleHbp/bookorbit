@@ -7797,6 +7797,7 @@
         "goodreads": "Lire les avis sur Goodreads",
         "rating": "{rating} sur 5",
         "full": "Avis intégral",
+        "spoilers": "Révélations",
         "readOriginal": "Lire l’avis original",
         "readerRatings": "Notes des lecteurs",
         "fullLink": "Avis complet sur {source}",

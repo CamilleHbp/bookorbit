@@ -479,6 +479,21 @@ describe('BookService', () => {
     expect(access).toHaveBeenCalledWith(9, user);
   });
 
+  it('counts unrated reader opinions without using them in the average', async () => {
+    const { service } = makeService();
+    const row = { id: '1', author: 'Reader', source: 'Example', url: 'https://example.org/review', text: 'Original', kind: 'review' as const };
+    const lookup = vi.spyOn(service, 'getReaderReviews').mockResolvedValue([
+      { ...row, rating: 3 },
+      { ...row, rating: 4.5 },
+      { ...row, rating: null },
+    ]);
+    const user = makeUser();
+    await expect(service.getReaderReviewStats(9, user)).resolves.toEqual({ count: 3, average: 3.75 });
+    expect(lookup).toHaveBeenCalledWith(9, user);
+    lookup.mockResolvedValue([{ ...row, rating: null }]);
+    await expect(service.getReaderReviewStats(9, user)).resolves.toEqual({ count: 1, average: null });
+  });
+
   describe('findLinkGroupMembers', () => {
     it('returns the members this user may see, as summaries without the group id', async () => {
       const { service } = makeService();

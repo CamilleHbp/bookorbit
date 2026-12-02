@@ -8,6 +8,8 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Users,
+  MessageSquare,
   Combine,
   Crown,
   Eye,
@@ -145,6 +147,25 @@ const MergeBooksSheet = defineAsyncComponent(() => import('@/features/book/compo
 const LinkBooksSheet = defineAsyncComponent(() => import('@/features/book/components/link/LinkBooksSheet.vue'))
 
 const props = defineProps<{ book: BookDetail }>()
+const readerStats = ref<import('@bookorbit/types').ReaderReviewStats | null>(null)
+watch(
+  () => props.book.id,
+  async (id, _, cleanup) => {
+    const request = new AbortController()
+    cleanup(() => request.abort())
+    readerStats.value = null
+    try {
+      const response = await api('/api/v1/books/' + id + '/reader-review-stats', { signal: request.signal })
+      if (!response.ok) return
+      const stats = await response.json()
+      if (!request.signal.aborted) readerStats.value = stats
+    } catch {
+      if (!request.signal.aborted) readerStats.value = null
+    }
+  },
+  { immediate: true },
+)
+
 const emit = defineEmits<{ saved: [BookDetail]; moved: []; merged: [BookMergedEvent]; 'links-changed': []; refetch: [] }>()
 const { t } = useI18n()
 const router = useRouter()
@@ -1879,11 +1900,26 @@ watch(
             <span v-if="localRating !== null" class="text-xs tabular-nums text-muted-foreground">{{ formatNumber(localRating) }}</span>
           </div>
 
-          <div v-if="communityRatingBadges.length" class="mx-2 flex flex-wrap items-baseline gap-x-2 border-l pl-3 text-xs">
-            <span class="text-muted-foreground">{{ t('book.detail.reviews.readerRatings') }}</span>
-            <span v-for="badge in communityRatingBadges" :key="badge.key" :title="badge.tooltip"
-              >{{ badge.label }} <strong class="tabular-nums">{{ badge.score }}/5</strong></span
+          <div v-if="readerStats?.count" class="ml-2 inline-flex items-center gap-2 border-l pl-3 text-xs tabular-nums">
+            <span
+              v-if="readerStats.average !== null"
+              tabindex="0"
+              :title="t('book.detail.reviews.readerRatings')"
+              :aria-label="t('book.detail.reviews.readerRatings') + ' ' + readerStats.average.toFixed(1)"
+              class="inline-flex items-center gap-1"
             >
+              <Users aria-hidden="true" class="size-3.5 text-muted-foreground" />
+              <PersonalRatingStars :rating="Math.round(readerStats.average * 2) / 2" :size="18" />
+              {{ formatNumber(Number(readerStats.average.toFixed(1))) }}
+            </span>
+            <span
+              tabindex="0"
+              :title="t('book.detail.reviews.count', { count: readerStats.count })"
+              :aria-label="t('book.detail.reviews.count', { count: readerStats.count })"
+              class="inline-flex items-center gap-1 text-muted-foreground"
+            >
+              <MessageSquare aria-hidden="true" class="size-3.5" />{{ formatNumber(readerStats.count) }}
+            </span>
           </div>
           <template v-if="isRatingLocked">
             <Tooltip>
