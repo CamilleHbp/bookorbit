@@ -19,13 +19,11 @@ describe('public reader review matching', () => {
     });
   });
 
-  it('preserves attribution and limits long reviews to an excerpt', () => {
+  it('preserves attribution and keeps the complete original review', () => {
     const long = { ...book, user_books: [{ ...book.user_books[0], review: 'A reader opinion. '.repeat(180) }] };
     const [review] = matchHardcoverReviews([long], book.slug, null);
-    expect(review.kind).toBe('excerpt');
-    expect(review.text.length).toBeGreaterThan(750);
-    expect(review.text.length).toBeLessThan(1600);
-    expect(review.text).toContain('\n\n');
+    expect(review.kind).toBe('review');
+    expect(review.text).toBe(long.user_books[0].review.trim());
     expect(review.url).toContain('/test-title/reviews');
   });
 });

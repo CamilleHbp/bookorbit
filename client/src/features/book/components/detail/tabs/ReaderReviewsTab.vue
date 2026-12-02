@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogTrigger, DialogClose } from 'reka-ui'
 import { ArrowUpRight, Star } from '@lucide/vue'
 import type { BookDetail, ReaderReview } from '@bookorbit/types'
 import { useReaderReviews } from '@/features/book/composables/useReaderReviews'
@@ -68,10 +69,31 @@ function showMore() {
               ><Star aria-hidden="true" class="size-3.5 text-muted-foreground" />{{ review.rating }} / 5</span
             >
           </div>
-          <p dir="auto" class="mt-2 max-w-[68ch] whitespace-pre-line break-words text-base leading-7 text-foreground">{{ review.text }}</p>
+          <DialogRoot v-if="review.kind === 'review'">
+            <DialogTrigger class="mt-2 block w-full rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring">
+              <span dir="auto" class="line-clamp-3 max-w-[68ch] whitespace-pre-line break-words leading-7">{{ review.text }}</span>
+              <span class="text-sm underline underline-offset-4">{{ t('book.detail.reviews.readOriginal') }}</span>
+            </DialogTrigger>
+            <DialogPortal>
+              <DialogOverlay class="fixed inset-0 z-50 bg-scrim" />
+              <DialogContent
+                class="fixed left-1/2 top-1/2 z-50 flex max-h-[85dvh] w-[min(42rem,92vw)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl border bg-background p-5 shadow-lg sm:p-7"
+              >
+                <DialogTitle class="text-xl font-semibold">{{ review.author }}</DialogTitle>
+                <DialogDescription class="text-sm text-muted-foreground">{{ book.title }} · {{ review.source }}</DialogDescription>
+                <p tabindex="0" dir="auto" class="overflow-auto whitespace-pre-line break-words leading-7">{{ review.text }}</p>
+                <footer class="flex items-center justify-between border-t pt-3">
+                  <a :href="review.url" target="_blank" rel="noopener noreferrer" class="underline">{{ review.source }}</a><DialogClose
+                    class="rounded-md border px-3 py-1"
+                    >{{ t('common.close') }}</DialogClose
+                  >
+                </footer>
+              </DialogContent>
+            </DialogPortal>
+          </DialogRoot>
           <div class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-            <span>{{ t(kindLabels[review.kind]) }}</span>
-            <span aria-hidden="true">·</span>
+            <span v-if="review.kind === 'review'">{{ t(kindLabels[review.kind]) }}</span>
+            <span v-if="review.kind === 'review'" aria-hidden="true">·</span>
             <a
               :href="review.url"
               target="_blank"
