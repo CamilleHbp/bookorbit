@@ -7853,6 +7853,8 @@
         "goodreads": "Read reviews on Goodreads",
         "rating": "{rating} out of 5",
         "full": "In full",
+        "readOriginal": "Read original review",
+        "readerRatings": "Reader ratings",
         "fullLink": "Full review on {source}",
         "excerpt": "Selected passages",
         "summary": "Summary",

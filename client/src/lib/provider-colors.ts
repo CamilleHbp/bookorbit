@@ -23,6 +23,7 @@ const PROVIDER_HEX: Record<string, string> = {
 const DEFAULT_COLOR = 'var(--muted-foreground)'
 
 export const PROVIDER_SHORT_LABELS: Record<string, string> = {
+  'reader-reviews': 'Review average',
   google: 'Google',
   amazon: 'Amazon',
   goodreads: 'Goodreads',
