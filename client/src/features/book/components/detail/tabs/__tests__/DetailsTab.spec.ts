@@ -232,6 +232,14 @@ describe('DetailsTab cover surface', () => {
     vi.unstubAllGlobals()
   })
 
+  it('links the reader review count to the same book’s Reviews tab', async () => {
+    mocks.api.mockImplementation(async (input) => response(String(input).endsWith('/reader-review-stats') ? { count: 72, average: null } : {}))
+    const wrapper = mountDetails(makeBook())
+    await flushPromises()
+    const link = wrapper.findAllComponents(RouterLinkStub).find((item) => item.text() === '72')
+    expect(link?.props('to')).toEqual({ name: 'book-detail', params: { bookId: 12 }, query: { tab: 'reviews' } })
+  })
+
   it('applies configured spine mode and renders fitted spine layer for details covers', async () => {
     bookSpineOverlay.value = 'strong'
 
