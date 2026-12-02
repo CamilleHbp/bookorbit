@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogTrigger, DialogClose } from 'reka-ui'
 import { ArrowUpRight, Star } from '@lucide/vue'
-import type { BookDetail, ReaderReview } from '@bookorbit/types'
+import type { BookDetail } from '@bookorbit/types'
 import { useReaderReviews } from '@/features/book/composables/useReaderReviews'
 
 import ReaderReviewEditor from './ReaderReviewEditor.vue'
@@ -19,11 +19,6 @@ const goodreadsUrl = computed(() => {
   const id = props.book.providerIds?.goodreads
   return id && /^\d+$/.test(id) ? 'https://www.goodreads.com/book/show/' + id + '#CommunityReviews' : null
 })
-const kindLabels: Record<ReaderReview['kind'], string> = {
-  review: 'book.detail.reviews.full',
-  summary: 'book.detail.reviews.summary',
-  excerpt: 'book.detail.reviews.excerpt',
-}
 function showMore() {
   limit.value += 8
 }
@@ -104,8 +99,6 @@ function showMore() {
           </DialogRoot>
           <p v-else-if="review.kind === 'excerpt'" dir="auto" class="mt-2 line-clamp-3 max-w-[68ch] leading-7">{{ review.text }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
-            <span v-if="review.kind === 'review'">{{ t(kindLabels[review.kind]) }}</span>
-            <span v-if="review.kind === 'review'" aria-hidden="true">·</span>
             <a
               :href="review.url"
               target="_blank"
