@@ -69,8 +69,8 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
     () => pending.delete(task),
     () => pending.delete(task),
   );
-  if (pending.size >= 3) await Promise.race(pending);
-  await delay(300);
+  if (pending.size >= 1) await Promise.race(pending);
+  await delay(1500);
 }
 await Promise.all(pending);
 console.log('[review-collection] [end]', { provider, attempted, saved, reviews, failures, blocked });
