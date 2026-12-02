@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { MAX_READER_REVIEWS, type ReaderReviewInput } from '@bookorbit/types';
+import type { ReaderReviewInput } from '@bookorbit/types';
 import { HardcoverReaderReviewsService } from '../metadata-fetch/hardcover-reader-reviews.service';
 import { readReaderReviews, readerReviewPath } from './reader-review-file';
 import { PathService } from '../path/path.service';
@@ -4297,7 +4297,6 @@ export class BookService {
       const reviews = [...(await this.getReaderReviews(id, user))];
       const current = reviewId === undefined ? undefined : reviews.find((r) => r.id === reviewId);
       if (reviewId !== undefined && !current) throw new NotFoundException('Review not found');
-      if (!current && reviews.length >= MAX_READER_REVIEWS) throw new ConflictException('Review limit reached');
       const url = new URL(input.url);
       const source = current && new URL(current.url).hostname === url.hostname ? current.source : url.hostname.replace(/^www\./, '');
       const review = {
