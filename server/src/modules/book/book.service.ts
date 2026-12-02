@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { MAX_READER_REVIEWS, type ReaderReviewInput } from '@bookorbit/types';
 import { HardcoverReaderReviewsService } from '../metadata-fetch/hardcover-reader-reviews.service';
 import { readReaderReviews, readerReviewPath } from './reader-review-file';
 import { PathService } from '../path/path.service';
@@ -4286,6 +4289,40 @@ export class BookService {
       );
       return { status: 'failed', code: 'failed', fieldsWritten: [], durationMs: 0, reason: 'unexpected error' };
     }
+  }
+
+  async saveReaderReview(id: number, user: RequestUser, input: ReaderReviewInput, reviewId?: string) {
+    await this.verifyBookAccess(id, user, 'editor');
+    return this.fileLocks.withLock(bookOperationLockKey(id), async () => {
+      const reviews = [...(await this.getReaderReviews(id, user))];
+      const current = reviewId === undefined ? undefined : reviews.find((r) => r.id === reviewId);
+      if (reviewId !== undefined && !current) throw new NotFoundException('Review not found');
+      if (!current && reviews.length >= MAX_READER_REVIEWS) throw new ConflictException('Review limit reached');
+      const url = new URL(input.url);
+      const source = current && new URL(current.url).hostname === url.hostname ? current.source : url.hostname.replace(/^www\./, '');
+      const review = {
+        ...current,
+        id: current?.id ?? randomUUID(),
+        author: input.author.trim(),
+        text: input.text.trim(),
+        url: url.href,
+        source,
+        rating: current?.rating ?? null,
+        kind: current?.kind ?? ('review' as const),
+      };
+      if (current) reviews[reviews.indexOf(current)] = review;
+      else reviews.unshift(review);
+      const path = readerReviewPath(this.appDataPath, id);
+      await mkdir(dirname(path), { recursive: true });
+      const temp = path + '.' + randomUUID();
+      try {
+        await writeFile(temp, JSON.stringify(reviews), { mode: 0o600 });
+        await rename(temp, path);
+      } finally {
+        await rm(temp, { force: true });
+      }
+      return review;
+    });
   }
 
   async getReaderReviewStats(id: number, user: RequestUser): Promise<import('@bookorbit/types').ReaderReviewStats> {

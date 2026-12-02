@@ -7844,6 +7844,12 @@
         "backToLibrary": "Back to {library}"
       },
       "reviews": {
+        "add": "Add review",
+        "edit": "Edit review",
+        "body": "Review text",
+        "link": "Original review link",
+        "author": "Reviewer",
+        "saveFailed": "Couldn’t save this review. Check the link and try again.",
         "count": "{count, plural, one {# reader review} other {# reader reviews}}",
         "heading": "Reader reviews",
         "loading": "Loading reviews…",

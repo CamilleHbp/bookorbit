@@ -1,3 +1,4 @@
+import { SaveReaderReviewDto } from './dto/save-reader-review.dto';
 import {
   BadRequestException,
   Body,
@@ -621,6 +622,23 @@ export class BookController {
   @Get(':id/reader-reviews')
   getReaderReviews(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return this.bookService.getReaderReviews(id, user);
+  }
+
+  @RequirePermission(Permission.LibraryEditMetadata)
+  @Post(':id/reader-reviews')
+  addReaderReview(@Param('id', ParseIntPipe) id: number, @Body() dto: SaveReaderReviewDto, @CurrentUser() user: RequestUser) {
+    return this.bookService.saveReaderReview(id, user, dto);
+  }
+
+  @RequirePermission(Permission.LibraryEditMetadata)
+  @Patch(':id/reader-reviews/:reviewId')
+  editReaderReview(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('reviewId') reviewId: string,
+    @Body() dto: SaveReaderReviewDto,
+    @CurrentUser() user: RequestUser,
+  ) {
+    return this.bookService.saveReaderReview(id, user, dto, reviewId);
   }
 
   @Get(':id/personal-note')
