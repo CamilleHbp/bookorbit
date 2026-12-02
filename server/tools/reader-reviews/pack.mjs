@@ -3,7 +3,6 @@
 import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { MAX_READER_REVIEWS } from '@bookorbit/types';
 
 const [staging, output] = process.argv.slice(2);
 if (!staging || !output) throw new Error('Usage: node pack.mjs STAGING_DIRECTORY OUTPUT_DIRECTORY');
@@ -28,7 +27,7 @@ for (const [book, files] of inputs) {
     }
   }
   if (!unique.size) continue;
-  const items = [...unique.values()].slice(0, MAX_READER_REVIEWS);
+  const items = [...unique.values()];
   const target = join(output, book + '.json');
   const temp = target + '.' + randomUUID() + '.tmp';
   await writeFile(temp, JSON.stringify(items), { mode: 0o600 });
