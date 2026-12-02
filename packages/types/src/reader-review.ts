@@ -15,3 +15,5 @@ export interface ReaderReviewStats {
   count: number;
   average: number | null;
 }
+
+export type ReaderReviewInput = Pick<ReaderReview, "author" | "text" | "url">;

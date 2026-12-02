@@ -5,6 +5,7 @@ import { i18n } from '@/i18n'
 import { api } from '@/lib/api'
 import ReaderReviewsTab from './ReaderReviewsTab.vue'
 
+vi.mock('@/features/library/composables/useLibraryPermissions', () => ({ useLibraryPermissions: () => ({ hasLibraryPermission: () => false }) }))
 vi.mock('@/lib/api', () => ({ api: vi.fn<typeof api>() }))
 
 describe('ReaderReviewsTab', () => {
