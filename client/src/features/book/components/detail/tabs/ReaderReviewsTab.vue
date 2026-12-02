@@ -71,7 +71,9 @@ function showMore() {
           </div>
           <DialogRoot v-if="review.kind === 'review'">
             <DialogTrigger class="mt-2 block w-full rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring">
-              <span dir="auto" class="line-clamp-3 max-w-[68ch] whitespace-pre-line break-words leading-7">{{ review.text }}</span>
+              <span dir="auto" class="line-clamp-3 max-w-[68ch] whitespace-pre-line break-words leading-7">{{
+                review.text.length > 360 ? review.text.slice(0, 360).trimEnd() + '…' : review.text
+              }}</span>
               <span class="text-sm underline underline-offset-4">{{ t('book.detail.reviews.readOriginal') }}</span>
             </DialogTrigger>
             <DialogPortal>
@@ -82,6 +84,10 @@ function showMore() {
                 <DialogTitle class="text-xl font-semibold">{{ review.author }}</DialogTitle>
                 <DialogDescription class="text-sm text-muted-foreground">{{ book.title }} · {{ review.source }}</DialogDescription>
                 <p tabindex="0" dir="auto" class="overflow-auto whitespace-pre-line break-words leading-7">{{ review.text }}</p>
+                <details v-if="review.spoilerText" class="overflow-auto">
+                  <summary>{{ t('book.detail.reviews.spoilers') }}</summary>
+                  <p dir="auto" class="whitespace-pre-line break-words leading-7">{{ review.spoilerText }}</p>
+                </details>
                 <footer class="flex items-center justify-between border-t pt-3">
                   <a :href="review.url" target="_blank" rel="noopener noreferrer" class="underline">{{ review.source }}</a><DialogClose
                     class="rounded-md border px-3 py-1"
@@ -91,6 +97,7 @@ function showMore() {
               </DialogContent>
             </DialogPortal>
           </DialogRoot>
+          <p v-else-if="review.kind === 'excerpt'" dir="auto" class="mt-2 line-clamp-3 max-w-[68ch] leading-7">{{ review.text }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <span v-if="review.kind === 'review'">{{ t(kindLabels[review.kind]) }}</span>
             <span v-if="review.kind === 'review'" aria-hidden="true">·</span>

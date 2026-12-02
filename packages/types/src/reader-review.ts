@@ -7,5 +7,11 @@ export interface ReaderReview {
   url: string;
   kind: "summary" | "excerpt" | "review";
   text: string;
+  spoilerText?: string;
   rating: number | null;
+}
+
+export interface ReaderReviewStats {
+  count: number;
+  average: number | null;
 }

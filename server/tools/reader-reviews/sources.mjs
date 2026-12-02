@@ -27,7 +27,12 @@ export function fictionLiveTarget(source) {
     read(body) {
       return JSON.parse(body)
         .filter((r) => r.sid === id && !r.trash)
-        .map((r) => row(r._id, 'Fiction.live', url.origin + url.pathname.replace(/\/$/, '') + '/reviews', r.u?.[0]?.n ?? 'Anon', r.b, r.score))
+        .map((r) => {
+          const review = row(r._id, 'Fiction.live', url.origin + url.pathname.replace(/\/$/, '') + '/reviews', r.u?.[0]?.n ?? 'Anon', r.b, r.score);
+          const spoiler = typeof r.spoiler === 'string' ? presentReviewText(r.spoiler) : null;
+          if (review && spoiler) review.spoilerText = spoiler.text;
+          return review;
+        })
         .filter(Boolean);
     },
   };
