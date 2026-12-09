@@ -73,12 +73,14 @@ RUN apk upgrade --no-cache && \
 COPY server/requirements/fanficfare-stream-epub.patch /tmp/fanficfare-stream-epub.patch
 COPY server/requirements/fanficfare-chapter-spool.patch /tmp/fanficfare-chapter-spool.patch
 COPY server/requirements/storiesonline-series.patch /tmp/storiesonline-series.patch
+COPY server/requirements/royalroad-redesign-badges.patch /tmp/royalroad-redesign-badges.patch
 RUN apk add --no-cache patch && \
     cd "$(/opt/bookorbit-python/bin/python -c 'from fanficfare import writers; print(writers.__path__[0])')" && \
     cd .. && dos2unix story.py epubutils.py adapters/base_adapter.py writers/writer_epub.py writers/base_writer.py && patch --fuzz=0 -p0 < /tmp/fanficfare-chapter-spool.patch && \
     cd writers && patch --fuzz=0 -p0 < /tmp/fanficfare-stream-epub.patch && \
     cd ../adapters && dos2unix adapter_storiesonlinenet.py && patch --fuzz=0 -p0 < /tmp/storiesonline-series.patch && \
-    rm /tmp/fanficfare-chapter-spool.patch /tmp/fanficfare-stream-epub.patch /tmp/storiesonline-series.patch && apk del patch
+    dos2unix adapter_royalroadcom.py && patch --fuzz=0 -p0 < /tmp/royalroad-redesign-badges.patch && \
+    rm /tmp/fanficfare-chapter-spool.patch /tmp/fanficfare-stream-epub.patch /tmp/storiesonline-series.patch /tmp/royalroad-redesign-badges.patch && apk del patch
 
 ENV NODE_ENV=production
 ENV PORT=3000

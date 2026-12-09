@@ -1,0 +1,11 @@
+--- adapter_royalroadcom.py
++++ adapter_royalroadcom.py
+@@ -272,6 +272,6 @@
+                 self.story.addToList('genre',genre)
+
+-        # logger.debug(soup.select('div#chapterHeroData span.bg-accent'))
+-        for label in [stripHTML(a) for a in soup.select('div#chapterHeroData span.bg-accent')]:
++        badges = soup.select('div#chapterHeroData span:is(.bg-accent, .bg-surface-alt)')
++        for label in [stripHTML(a) for a in badges]:
+             if 'COMPLETED' == label:
+                 self.story.setMetadata('status', 'Completed')
