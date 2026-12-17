@@ -25,6 +25,13 @@ Book/library management with Kobo support. pnpm monorepo: `server/` (NestJS 11 +
 - Use the shared HomeServer PostgreSQL service with BookOrbit's own database and role. Never add another PostgreSQL container. Run migration/integration tests in an isolated database, never destructive fixtures against live `bookorbit`.
 - Persistent files: `/srv/homeserver/data/bookorbit`. Inspect Compose and mounts before changing storage. Never recursively change shared storage ownership or permissions.
 
+### Import books from pCloud
+
+- Always run pCloud imports directly on `nf-showcases` over SSH using the server's existing `rclone` remote `pcloud:`. This applies even when the user gives a Mac path. Map `/Users/camille/pCloud Drive/eBooks/Warhammer Universe` to `pcloud:eBooks/Warhammer Universe`. Never use the macOS pCloud Drive mount for inventory, transfer, verification, or cleanup. It can freeze or disconnect during bulk reads.
+- Check access with `ssh nf-showcases 'rclone lsf "pcloud:eBooks/Warhammer Universe" --max-depth 1'`, substituting the requested folder. If access fails, diagnose the server connection and report any remaining blocker. Keep credentials on the server.
+- On the host, create a private staging directory under `/srv/homeserver/data/bookorbit/` outside `books/` and `imports/`. Set `source_dir` to the quoted remote path, `stage` to the staging directory, and `manifest` to a file listing selected paths relative to the source, one per line. Run `rclone copy "$source_dir" "$stage" --files-from-raw "$manifest"`, then `rclone check "$source_dir" "$stage" --files-from-raw "$manifest" --one-way`. Reuse the same staging directory for retries. Reconcile the checked paths with the manifest and leave failed or missing files untouched.
+- Verify the imported books, metadata, and requested collections in BookOrbit before any source cleanup. Only when the user requests removal, use server-side `rclone move` with a separate manifest restricted to verified originals and a fresh recovery folder outside the source tree. Verify the moved files against staging before clearing temporary copies. Never sync or move the entire source tree.
+
 ## Access and scale
 
 - User-owned data requires a `userId` FK and user-scoped queries. Controllers pass `@CurrentUser()` to services; services check ownership and throw `ForbiddenException`. Superuser bypasses follow `SmartScopeService`.
