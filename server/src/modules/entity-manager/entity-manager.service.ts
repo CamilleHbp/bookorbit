@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional, NotFoundException } from '@nestjs/common';
 
+import { UserPreferencesService } from '../user-preferences/user-preferences.service';
 import type {
   BrowseEntitiesResponse,
   DeleteResult,
@@ -58,6 +59,7 @@ export class EntityManagerService {
     publisherStrategy: PublisherStrategy,
     languageStrategy: LanguageStrategy,
     seriesStrategy: SeriesStrategy,
+    @Optional() private readonly userPreferences?: UserPreferencesService,
   ) {
     this.strategies = new Map<EntityType, EntityStrategy>([
       ['author', authorStrategy],
@@ -95,7 +97,9 @@ export class EntityManagerService {
       if (libraryId && !allLibraryIds.includes(libraryId)) throw new BadRequestException('Library not accessible');
 
       const libraryIds = libraryId ? [libraryId] : allLibraryIds;
+      const titleOrder = await this.userPreferences?.getTitleOrderMode(user.id);
       const bookScope: EntityBookScope = {
+        ...(titleOrder ? { titleOrder } : {}),
         libraryIds,
         contentFilters: user.isSuperuser ? undefined : user.contentFilters,
       };
@@ -213,7 +217,9 @@ export class EntityManagerService {
     const strategy = this.getStrategy(entityType);
     const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
 
+    const titleOrder = entityType === 'series' ? await this.userPreferences?.getTitleOrderMode(user.id) : undefined;
     const result = await strategy.browse({
+      ...(titleOrder ? { titleOrder } : {}),
       libraryIds,
       search: params.search,
       page: params.page ?? 1,
@@ -242,7 +248,7 @@ export class EntityManagerService {
 
     try {
       const strategy = this.getStrategy(entityType);
-      const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      const libraryIds = await this.libraryService.findEditableLibraryIds(user);
       const result = await strategy.merge({ targetId, sourceIds, userId: user.id, libraryIds });
 
       const nonInlineSourceIds: number[] = [];
@@ -291,7 +297,7 @@ export class EntityManagerService {
 
     try {
       const strategy = this.getStrategy(entityType);
-      const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      const libraryIds = await this.libraryService.findEditableLibraryIds(user);
       const result = await strategy.rename({ entityId, newName, userId: user.id, libraryIds });
 
       if (writeFiles) {
@@ -333,7 +339,7 @@ export class EntityManagerService {
 
     try {
       const strategy = this.getStrategy(entityType);
-      const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      const libraryIds = await this.libraryService.findEditableLibraryIds(user);
       const effectiveMode = !strategy.isInline && mode === 'soft' && (await strategy.getBookCount(entityId)) === 0 ? 'hard' : mode;
       const result = await strategy.deleteEntity({ entityId, mode: effectiveMode, libraryIds });
 
@@ -400,7 +406,7 @@ export class EntityManagerService {
         throw new BadRequestException('Split requires at least 2 new names');
       }
 
-      const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+      const libraryIds = await this.libraryService.findEditableLibraryIds(user);
       const result = await strategy.split({ entityId, newNames, libraryIds });
 
       await this.repo.deleteDismissedPairsForEntity(entityType, entityId);
@@ -507,7 +513,9 @@ export class EntityManagerService {
     if (!entity) throw new NotFoundException(`${entityType} not found`);
 
     const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
+    const titleOrder = await this.userPreferences?.getTitleOrderMode(user.id);
     const bookScope: EntityBookScope = {
+      ...(titleOrder ? { titleOrder } : {}),
       libraryIds,
       contentFilters: user.isSuperuser ? undefined : user.contentFilters,
     };

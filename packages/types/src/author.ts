@@ -1,5 +1,10 @@
 import type { BooksPage } from "./book";
+import type { MetadataCandidateCacheInfo } from "./metadata-cache";
 import type { MergeStrategy } from "./metadata-preferences";
+
+export const AUTHOR_GENDERS = ["female", "male", "non_binary"] as const;
+
+export type AuthorGender = (typeof AUTHOR_GENDERS)[number];
 
 export type AuthorSummary = {
   id: number;
@@ -8,6 +13,8 @@ export type AuthorSummary = {
   description?: string | null;
   imageUrl?: string | null;
   bookCount: number;
+  /** Books counted once per work: linked editions count as one. Absent from servers without `book-editions`. */
+  workCount?: number;
   lastAddedAt: string | null;
   /**
    * A book of theirs that has cover art, most recently added first. Only 19% of a
@@ -15,6 +22,8 @@ export type AuthorSummary = {
    * before it falls back to a monogram. Null when none of their books has a cover.
    */
   coverBookId?: number | null;
+  /** Cover version of `coverBookId`, as a book card's `coverVersion`. Absent from servers without `cover-versions`. */
+  coverVersion?: string | null;
 };
 
 /** One bucket of the authors A-Z rail. `letter` is "#" for anything non-alphabetic. */
@@ -25,6 +34,7 @@ export type AuthorLetterCount = {
 
 export type AuthorDetail = AuthorSummary & {
   description: string | null;
+  gender: AuthorGender | null;
   birthDate: string | null;
   birthYear: number | null;
   deathDate: string | null;
@@ -34,6 +44,8 @@ export type AuthorDetail = AuthorSummary & {
   influences: string[];
   metadataProvider: AuthorMetadataProviderKey | null;
   metadataProviderId: string | null;
+  /** True when a user chose the provider match; refreshes then look that id up instead of searching by name. */
+  metadataProviderPinned: boolean;
 };
 
 export type AuthorsPage = {
@@ -81,6 +93,9 @@ export type AuthorMetadataCandidate = {
   genres?: string[];
   influences?: string[];
 };
+
+/** An author candidate as a search response or stream sends it; `cache` only when the cache answered. */
+export type AuthorMetadataSearchCandidateEvent = AuthorMetadataCandidate & { cache?: MetadataCandidateCacheInfo };
 
 export type AuthorMetadataProviderInfo = {
   key: AuthorMetadataProviderKey;

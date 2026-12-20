@@ -35,7 +35,10 @@ const baseBook: HardcoverBookWithEditions = {
       { tag: 'Fiction', count: 8 },
     ],
   },
-  featured_book_series: { series: { name: 'The Kingkiller Chronicle', books_count: 3 }, position: 1 },
+  featured_book_series: {
+    series: { name: 'The Kingkiller Chronicle', primary_books_count: 3, latest_released: [{ position: 2 }] },
+    position: 1,
+  },
   rating: 4.42,
   ratings_count: 12345,
   pages: 662,
@@ -74,6 +77,7 @@ describe('mapSearchDocument', () => {
       pageCount: 662,
       publishedDate: '2007-03-27',
       publishedYear: 2007,
+      originalPublishedYear: 2007,
       isbn13: '9780756404079',
       isbn10: '0756404079',
       genres: ['Fantasy', 'Fiction'],
@@ -294,12 +298,13 @@ describe('mapBookWithEditions', () => {
       pageCount: 662,
       publishedDate: '2007-03-27',
       publishedYear: 2007,
+      originalPublishedYear: 2007,
       isbn10: '0756404079',
       isbn13: '9780756404079',
       genres: ['Fantasy', 'Fiction'],
       seriesName: 'The Kingkiller Chronicle',
       seriesIndex: '1',
-      seriesTotalBooks: 3,
+      seriesTotalBooks: 2,
       communityRating: 4.42,
       communityRatingCount: 12345,
       coverUrl: 'https://assets.hardcover.app/edition-cover.jpg',
@@ -308,28 +313,72 @@ describe('mapBookWithEditions', () => {
     });
   });
 
+  it("takes the first published year from the book, apart from the edition's own year", () => {
+    const book: HardcoverBookWithEditions = {
+      ...baseBook,
+      release_year: 1954,
+      release_date: '1954-07-29',
+      editions: [{ ...baseBook.editions![0], release_year: 2020, release_date: '2020-09-01' }],
+    };
+
+    const [result] = mapBookWithEditions(book);
+
+    expect(result).toMatchObject({ publishedYear: 2020, publishedDate: '2020-09-01', originalPublishedYear: 1954 });
+  });
+
+  it("falls back to the book's release date for the first published year, and drops an out-of-range one", () => {
+    const fromDate: HardcoverBookWithEditions = { ...baseBook, release_year: undefined, release_date: '1954-07-29' };
+    const outOfRange: HardcoverBookWithEditions = { ...baseBook, release_year: 19, release_date: undefined };
+
+    expect(mapBookWithEditions(fromDate)[0]?.originalPublishedYear).toBe(1954);
+    expect(mapBookWithEditions(outOfRange)[0]?.originalPublishedYear).toBeUndefined();
+  });
+
   it('returns empty array when editions is absent', () => {
     const book: HardcoverBookWithEditions = { ...baseBook, editions: undefined };
     expect(mapBookWithEditions(book)).toEqual([]);
   });
 
   describe('series total books', () => {
-    function withBooksCount(booksCount: unknown): HardcoverBookWithEditions {
+    function withSeries(series: { primary_books_count?: unknown; latest_released?: unknown }): HardcoverBookWithEditions {
       return {
         ...baseBook,
         featured_book_series: {
-          series: { name: 'The Kingkiller Chronicle', books_count: booksCount as number | undefined },
+          series: { name: 'Red Rising Saga', ...series } as NonNullable<HardcoverBookWithEditions['featured_book_series']>['series'],
           position: 1,
         },
       };
     }
 
-    it('maps the series book count Hardcover already returns', () => {
-      expect(mapBookWithEditions(withBooksCount(7))[0].seriesTotalBooks).toBe(7);
+    function totalFor(series: { primary_books_count?: unknown; latest_released?: unknown }): number | undefined {
+      return mapBookWithEditions(withSeries(series))[0].seriesTotalBooks;
+    }
+
+    it('is the number of the last released main book, not every entry Hardcover lists', () => {
+      expect(totalFor({ primary_books_count: 7, latest_released: [{ position: 6 }] })).toBe(6);
     });
 
-    it('is undefined when Hardcover omits the count', () => {
-      expect(mapBookWithEditions(withBooksCount(undefined))[0].seriesTotalBooks).toBeUndefined();
+    it('names the book a released split part or novella follows', () => {
+      expect(totalFor({ primary_books_count: 10, latest_released: [{ position: 5.2 }] })).toBe(5);
+    });
+
+    it('caps a stray high number at the count of main books', () => {
+      expect(totalFor({ primary_books_count: 14, latest_released: [{ position: 36 }] })).toBe(14);
+    });
+
+    it('uses the released number alone when Hardcover has no main book count', () => {
+      expect(totalFor({ primary_books_count: null, latest_released: [{ position: 4 }] })).toBe(4);
+      expect(totalFor({ primary_books_count: 0, latest_released: [{ position: 4 }] })).toBe(4);
+    });
+
+    it('is undefined when no numbered book has been released', () => {
+      expect(totalFor({ primary_books_count: 3, latest_released: [] })).toBeUndefined();
+      expect(totalFor({ primary_books_count: 3 })).toBeUndefined();
+      expect(totalFor({ primary_books_count: 3, latest_released: [{ position: null }] })).toBeUndefined();
+    });
+
+    it('is undefined when only a prequel numbered below one has been released', () => {
+      expect(totalFor({ primary_books_count: 3, latest_released: [{ position: 0.5 }] })).toBeUndefined();
     });
 
     it('is undefined when the series itself is absent', () => {
@@ -337,10 +386,11 @@ describe('mapBookWithEditions', () => {
       expect(mapBookWithEditions(book)[0].seriesTotalBooks).toBeUndefined();
     });
 
-    it('rejects an out-of-range count rather than trusting the payload', () => {
-      expect(mapBookWithEditions(withBooksCount(0))[0].seriesTotalBooks).toBeUndefined();
-      expect(mapBookWithEditions(withBooksCount(-4))[0].seriesTotalBooks).toBeUndefined();
-      expect(mapBookWithEditions(withBooksCount(10_001))[0].seriesTotalBooks).toBeUndefined();
+    it('rejects an unusable number rather than trusting the payload', () => {
+      expect(totalFor({ latest_released: [{ position: -4 }] })).toBeUndefined();
+      expect(totalFor({ latest_released: [{ position: 10_001 }] })).toBeUndefined();
+      expect(totalFor({ latest_released: [{ position: '6' }] })).toBeUndefined();
+      expect(totalFor({ latest_released: [{ position: Number.NaN }] })).toBeUndefined();
     });
   });
 

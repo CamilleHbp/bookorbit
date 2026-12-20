@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useLocalStorage } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { useFoliate, type RelocateDetail } from './epub/composables/useFoliate'
-import type { SelectionDetail } from './epub/composables/useFoliateSelection'
-import { useReaderProgress } from './shared/composables/useReaderProgress'
+import { getSelectionAnchor, type SelectionDetail } from './epub/composables/useFoliateSelection'
+import { useReaderProgress, type NewerPosition } from './shared/composables/useReaderProgress'
 import { useReadingSession } from './shared/composables/useReadingSession'
 import { useReaderPageTitle } from './shared/composables/useReaderPageTitle'
 import { useReaderState } from './epub/composables/useReaderState'
@@ -17,6 +18,7 @@ import { useFullscreen } from './shared/composables/useFullscreen'
 import { useBookmarks } from './epub/composables/useBookmarks'
 import { useAnnotations } from './epub/composables/useAnnotations'
 import { useReaderAnnotationActions } from './epub/composables/useReaderAnnotationActions'
+import { useReaderMarksRefresh } from './epub/composables/useReaderMarksRefresh'
 import { useToc } from './epub/composables/useToc'
 import { useSearch, type FoliateView } from './epub/composables/useSearch'
 import { useReaderSelection } from './epub/composables/useReaderSelection'
@@ -30,7 +32,8 @@ import { useTtsPosition } from '@/features/tts/composables/useTtsPosition'
 import { useTtsKeyboard } from '@/features/tts/composables/useTtsKeyboard'
 import { getProviders, getVoices } from '@/features/tts/api/tts.api'
 import { useMediaOverlay } from './media-overlay/composables/useMediaOverlay'
-import { resolveMediaOverlayResume, type MediaOverlayResumePosition } from './media-overlay/lib/media-overlay-resume'
+import { useMediaOverlayPlaylist } from './media-overlay/composables/useMediaOverlayPlaylist'
+import { mediaOverlayFragmentSeconds, resolveMediaOverlayResume, type MediaOverlayResumePosition } from './media-overlay/lib/media-overlay-resume'
 import { injectMediaOverlayHighlightCss, MEDIA_OVERLAY_DEFAULT_ACTIVE_CLASS } from './media-overlay/lib/media-overlay-highlight'
 import { startMediaOverlayWithFallback } from './media-overlay/lib/media-overlay-start'
 import { mediaOverlayEntriesOverlapping } from './media-overlay/lib/media-overlay-range'
@@ -39,6 +42,7 @@ import ReaderHeader from './epub/components/ReaderHeader.vue'
 import ReaderFooter from './epub/components/ReaderFooter.vue'
 import ReaderSidebar from './epub/components/ReaderSidebar.vue'
 import ReaderSettingsPanel from './epub/components/ReaderSettingsPanel.vue'
+import NewerPositionDialog from './epub/components/NewerPositionDialog.vue'
 import SelectionPopup from './epub/components/SelectionPopup.vue'
 import ReaderSearchPanel from './epub/components/ReaderSearchPanel.vue'
 import NoteDialog from './shared/components/NoteDialog.vue'
@@ -46,18 +50,23 @@ import DictionaryPopover from './epub/components/DictionaryPopover.vue'
 import TranslationPopover from './epub/components/TranslationPopover.vue'
 import TranslationSheet from './epub/components/TranslationSheet.vue'
 import KeyboardShortcutsModal from './epub/components/KeyboardShortcutsModal.vue'
+import PdfLoading from './pdf-v4/components/PdfLoading.vue'
 import CbzReaderView from './cbz/CbzReaderView.vue'
-import AudiobookReaderView from './audiobook/AudiobookReaderView.vue'
+import AudiobookPlayerView from '@/features/audio-player/components/AudiobookPlayerView.vue'
 import type { ReaderState } from './epub/composables/useReaderState'
 import type { FoliateLocationContext, FoliateRenderer } from './epub/composables/useFoliate'
-import type { BookDetail, EpubMediaOverlayPlaylist, EpubReaderSettings } from '@bookorbit/types'
+import type { EpubReaderSettings } from '@bookorbit/types'
 import { findMatchingCfiRange } from './epub/utils'
 import { getFormatGroup } from '@bookorbit/types'
 import { resolveReaderResumeTarget } from '@/lib/reading-checkpoint'
-import { api } from '@/lib/api'
+import { useAuth } from '@/features/auth/composables/useAuth'
 import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 
-const PdfV4ReaderView = defineAsyncComponent(() => import('./pdf-v4/PdfV4ReaderView.vue'))
+const PdfV4ReaderView = defineAsyncComponent({
+  loader: () => import('./pdf-v4/PdfV4ReaderView.vue'),
+  loadingComponent: PdfLoading,
+  delay: 0,
+})
 
 const { t } = useI18n()
 const route = useRoute()
@@ -66,11 +75,15 @@ const { coverUrl } = useCoverVersions()
 const bookId = Number(route.params.bookId)
 const fileId = Number(route.params.fileId)
 const fileFormat = (route.query.format as string) || 'epub'
-useReaderPageTitle(bookId)
+const bookMeta = useReaderPageTitle(bookId)
 const normalizedFileFormat = fileFormat.toLowerCase()
 const isAudioFormat = getFormatGroup(fileFormat) === 'audio'
 const isPdfFormat = fileFormat === 'pdf'
-const isComicFormat = fileFormat === 'cbz' || fileFormat === 'cbr' || fileFormat === 'cb7'
+const isDjvuFormat = normalizedFileFormat === 'djvu'
+const isComicFormat = fileFormat === 'cbz' || fileFormat === 'cbr' || fileFormat === 'cb7' || isDjvuFormat
+// PDF, comic and audiobook files open in their own readers, which own their lifecycle and their keys.
+const isSpecializedReader = isAudioFormat || isPdfFormat || isComicFormat
+const pageImageSource = isDjvuFormat ? 'djvu' : 'cbz'
 const isPeekMode = computed(() => {
   const mode = route.query.mode
   return (Array.isArray(mode) ? mode[0] : mode) === 'peek'
@@ -135,11 +148,24 @@ const { onActivity, elapsedMinutes } = useReadingSession(
 
 const progress = useReaderProgress(bookId, fileId, elapsedMinutes, 0, {
   trackingEnabled,
+  narrationSeconds: narrationSecondsAt,
+  onNarrationMovedBack: handleNarrationMovedBack,
 })
 const { cfi, chapterTitle, sectionIndex, totalSections, fraction, locationTotal, footerMode, cycleFooterMode, updateHeadsFeet } = progress
 
-const visibility = useVisibility()
+const { user } = useAuth()
+const toolbarPinnedByDefault = useLocalStorage(
+  computed(() => `reader:epub:toolbar-pinned-by-default:${user.value?.id}`),
+  false,
+  { writeDefaults: false },
+)
+const visibility = useVisibility(!isSpecializedReader && toolbarPinnedByDefault.value)
 const { headerVisible, footerVisible, isPinned, handleMiddleTap, togglePinned, hideOverlays, setVisibilityLock } = visibility
+const showReaderHeader = computed(() => headerVisible.value && !showTapZones.value)
+
+function setToolbarPinnedByDefault(pinned: boolean) {
+  toolbarPinnedByDefault.value = pinned
+}
 const { toggleFullscreen } = useFullscreen()
 
 useWakeLock()
@@ -154,7 +180,37 @@ const search = useSearch()
 const { results: searchResults, isSearching, search: doSearch, clear: clearSearch } = search
 
 const selection = useReaderSelection()
-const { isSidebarPinned, toggleSidebarPinned, shouldCloseAfterNavigation } = useReaderSidebarPin(fileId)
+const { canPinSidebar, isSidebarPinned, toggleSidebarPinned, shouldCloseAfterNavigation } = useReaderSidebarPin(fileId)
+
+function toggleSidebar() {
+  showSidebar.value = !showSidebar.value
+}
+
+function closeSidebar() {
+  showSidebar.value = false
+}
+
+function goBack() {
+  router.back()
+}
+
+function toggleSearch() {
+  showSearch.value = !showSearch.value
+}
+
+function toggleTapZones() {
+  showTapZones.value = !showTapZones.value
+}
+
+async function toggleBookmark() {
+  const wasBookmarked = bookmarks.isCurrentCfiBookmarked.value
+  const saved = await bookmarks.toggle(bookId, cfi.value ?? '', chapterTitle.value, fileId)
+  if (!saved) toast.error(t(wasBookmarked ? 'reader.toast.bookmarkDeleteFailed' : 'reader.toast.bookmarkSaveFailed'))
+}
+
+function handleToggleBookmark() {
+  void toggleBookmark()
+}
 
 function closeAnyPanel() {
   if (showTapZones.value) {
@@ -162,7 +218,7 @@ function closeAnyPanel() {
   } else if (showSearch.value) {
     closeSearch()
   } else if (showSidebar.value) {
-    showSidebar.value = false
+    closeSidebar()
   } else if (showSettings.value) {
     showSettings.value = false
   } else {
@@ -170,22 +226,19 @@ function closeAnyPanel() {
   }
 }
 
-const { showHelpModal } = useReaderKeyboardShortcuts({
-  toggleSidebar: () => {
-    showSidebar.value = !showSidebar.value
+const { showHelpModal } = useReaderKeyboardShortcuts(
+  {
+    toggleSidebar,
+    toggleSearch,
+    toggleBookmark: handleToggleBookmark,
+    toggleFullscreen,
+    cycleFooterMode,
+    closePanel: closeAnyPanel,
+    goToStart: () => navigateToFraction(0),
+    goToEnd: () => navigateToFraction(1),
   },
-  toggleSearch: () => {
-    showSearch.value = !showSearch.value
-  },
-  toggleBookmark: () => {
-    bookmarks.toggle(bookId, cfi.value ?? '', chapterTitle.value)
-  },
-  toggleFullscreen,
-  cycleFooterMode,
-  closePanel: closeAnyPanel,
-  goToStart: () => navigateToFraction(0),
-  goToEnd: () => navigateToFraction(1),
-})
+  { enabled: !isSpecializedReader },
+)
 
 function toggleHelpModal() {
   showHelpModal.value = !showHelpModal.value
@@ -221,29 +274,27 @@ const translationText = ref('')
 const translationPosition = ref({ x: 0, y: 0, showBelow: false })
 const isMobile = typeof window !== 'undefined' && ('ontouchstart' in window || navigator.maxTouchPoints > 0)
 
+function getLookupPosition() {
+  const { x, top, bottom } = selection.getAnchor.value?.() ?? getSelectionAnchor()
+  const showBelow = top < 120
+  return { x: Math.max(100, Math.min(x, window.innerWidth - 150)), y: showBelow ? bottom + 10 : top - 50, showBelow }
+}
+
 function handleDefine() {
   dictionaryWord.value = selection.text.value
-  dictionaryPosition.value = {
-    x: selection.position.value.x,
-    y: selection.position.value.y,
-    showBelow: selection.showBelow.value,
-  }
+  dictionaryPosition.value = getLookupPosition()
   selection.dismiss()
   showDictionary.value = true
 }
 
 function handleTranslate() {
   translationText.value = selection.text.value
-  translationPosition.value = {
-    x: selection.position.value.x,
-    y: selection.position.value.y,
-    showBelow: selection.showBelow.value,
-  }
+  translationPosition.value = getLookupPosition()
   selection.dismiss()
   showTranslation.value = true
 }
 
-const bookMeta = ref<BookDetail | null>(null)
+const initialNavigationPending = ref(true)
 
 const {
   foliateReady,
@@ -262,12 +313,16 @@ const { setExpanded: setMiniPlayerExpanded, setReaderFooterVisible } = useTtsMin
 const { loadBookPreferences, loadUserPreferences, defaultProviderId, defaultVoiceId, defaultSpeed } = useTtsPreferences()
 const ttsPosition = useTtsPosition()
 const mediaOverlay = useMediaOverlay()
+const { allowsNarration, load: loadMediaOverlayPlaylist } = useMediaOverlayPlaylist(bookId, fileId)
 let mediaOverlayStartId = 0
 
-const isMediaOverlayAvailable = computed(() => isTtsAvailable && hasMediaOverlay.value)
+const isMediaOverlayAvailable = computed(() => isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === true)
 const isTtsActive = computed(() => isActive.value && currentBook.value?.bookFileId === fileId)
 const isNavigationLocked = computed(
-  () => (isTtsActive.value && playbackState.value === 'playing') || (mediaOverlay.isActive.value && mediaOverlay.isPlaying.value),
+  () =>
+    initialNavigationPending.value ||
+    (isTtsActive.value && playbackState.value === 'playing') ||
+    (mediaOverlay.isActive.value && mediaOverlay.isPlaying.value),
 )
 
 useTtsKeyboard(() => mediaOverlay.isActive.value, {
@@ -281,28 +336,14 @@ const isOverlayFooterVisible = computed(() => footerVisible.value && !showTapZon
 const showTtsResumePrompt = ref(false)
 const clearingSavedTtsPosition = ref(false)
 const pendingTtsChapterNavigation = ref<number | null>(null)
-const isTtsRelocating = ref(false)
 const lastNavigationBlockedToastAt = ref(0)
-let initialOpenCompleted = false
-let pendingManualNavigationClearsMediaOverlay = false
-let pendingManualNavigationClearTimer: ReturnType<typeof setTimeout> | null = null
-let mediaOverlayPlaylistPromise: Promise<EpubMediaOverlayPlaylist | null> | null = null
+// A paused narration can still finish loading its page. Keep its relocations separate from
+// reading progress until the reader explicitly navigates, rather than relying on playback state.
+let relocationSource: 'text' | 'narration' = 'text'
 
-function withTtsRelocation(fn: () => void | Promise<void>) {
-  isTtsRelocating.value = true
-  const res = fn()
-  if (res instanceof Promise) {
-    void res.finally(() => {
-      setTimeout(() => {
-        isTtsRelocating.value = false
-      }, 150)
-    })
-  } else {
-    setTimeout(() => {
-      isTtsRelocating.value = false
-    }, 150)
-  }
-}
+watch(mediaOverlay.isPlaying, (playing) => {
+  if (playing) relocationSource = 'narration'
+})
 
 function ensureTtsAvailable(): boolean {
   if (isTtsAvailable) return true
@@ -385,9 +426,7 @@ watch([isTtsActive, foliateReady, sectionIndex], () => {
     pendingTtsChapterNavigation.value = null
     return
   }
-  withTtsRelocation(() => {
-    syncFoliateHighlightToCurrentBlock()
-  })
+  syncFoliateHighlightToCurrentBlock()
 })
 
 watch([foliateReady, isTtsActive, sectionIndex, () => ttsPosition.savedPosition.value?.cfi], ([ready, active, , savedCfi], previous) => {
@@ -400,24 +439,22 @@ watch([foliateReady, isTtsActive, sectionIndex, () => ttsPosition.savedPosition.
 })
 
 // Keep the Foliate overlay in lockstep with TTS block changes.
-watch([currentChapterIndex, currentBlockIndex], ([chapterIdx]) => {
+watch([currentChapterIndex, currentBlockIndex], async ([chapterIdx]) => {
   if (!isTtsActive.value || !foliateReady.value) return
 
-  withTtsRelocation(async () => {
-    // Keep the visual reader chapter aligned with the TTS chapter before
-    // highlighting; otherwise chapter rollover can jump backwards. The highlight
-    // for the new chapter is applied by the foliateReady/sectionIndex watcher
-    // once navigation settles and the new document's block ranges are ready.
-    if (sectionIndex.value !== chapterIdx) {
-      if (pendingTtsChapterNavigation.value !== chapterIdx) {
-        pendingTtsChapterNavigation.value = chapterIdx
-        await goToSection(chapterIdx)
-      }
-      return
+  // Keep the visual reader chapter aligned with the TTS chapter before
+  // highlighting; otherwise chapter rollover can jump backwards. The highlight
+  // for the new chapter is applied by the foliateReady/sectionIndex watcher
+  // once navigation settles and the new document's block ranges are ready.
+  if (sectionIndex.value !== chapterIdx) {
+    if (pendingTtsChapterNavigation.value !== chapterIdx) {
+      pendingTtsChapterNavigation.value = chapterIdx
+      await goToSection(chapterIdx)
     }
-    pendingTtsChapterNavigation.value = null
-    syncFoliateHighlightToCurrentBlock()
-  })
+    return
+  }
+  pendingTtsChapterNavigation.value = null
+  syncFoliateHighlightToCurrentBlock()
 })
 
 /**
@@ -491,7 +528,11 @@ async function handleStartTts() {
 
 // The headphones button drives embedded narration when the book has media
 // overlays, otherwise it falls back to synthesized TTS.
-function handleStartListen() {
+async function handleStartListen() {
+  if (isTtsAvailable && hasMediaOverlay.value && allowsNarration.value === null) {
+    primeAudioContext()
+    await loadMediaOverlayPlaylist()
+  }
   if (isMediaOverlayAvailable.value) {
     void handleStartMediaOverlay()
     return
@@ -539,15 +580,6 @@ function getCurrentNarrationPos(): MediaOverlayResumePosition | null {
   return null
 }
 
-async function loadMediaOverlayPlaylist(): Promise<EpubMediaOverlayPlaylist | null> {
-  if (!mediaOverlayPlaylistPromise) {
-    mediaOverlayPlaylistPromise = api(`/api/v1/epub/${bookId}/media-overlay?fileId=${fileId}`)
-      .then((res) => (res.ok ? (res.json() as Promise<EpubMediaOverlayPlaylist>) : null))
-      .catch(() => null)
-  }
-  return mediaOverlayPlaylistPromise
-}
-
 async function resolveSavedNarrationPos(): Promise<MediaOverlayResumePosition | null> {
   const current = getCurrentNarrationPos()
   if (current) return current
@@ -579,14 +611,12 @@ async function resolveSavedNarrationPos(): Promise<MediaOverlayResumePosition | 
 }
 
 // Persist the exact narrated sentence so playback can resume there after reload.
-watch(
-  () => mediaOverlay.currentFragment.value,
-  (fragment) => {
-    if (!mediaOverlay.isActive.value || !fragment) return
-    saveNarrationPos(sectionIndex.value, fragment)
-    progress.setMediaOverlayProgress(fragment, sectionIndex.value)
-  },
-)
+watch([mediaOverlay.currentFragment, mediaOverlay.currentSectionIndex], ([fragment, narratedSection]) => {
+  if (!mediaOverlay.isActive.value || !fragment || narratedSection === null) return
+  relocationSource = 'narration'
+  saveNarrationPos(narratedSection, fragment)
+  progress.setMediaOverlayProgress(fragment, narratedSection)
+})
 
 // When narration is stopped (mini player closed), foliate clears its highlight.
 // Re-mark the last sentence so the resume point stays visible.
@@ -611,6 +641,8 @@ async function beginNarration(sectionIdx: number, matches: ((item: { text: strin
   if (!book) return
 
   clearResumeNarrationHighlight()
+
+  relocationSource = 'narration'
 
   await mediaOverlay.start(
     mo,
@@ -644,6 +676,10 @@ async function handleReadFromHere() {
   if (!ensureTtsAvailable()) return
   const range = selection.selectionRange.value
 
+  if (hasMediaOverlay.value && allowsNarration.value === null) {
+    primeAudioContext()
+    await loadMediaOverlayPlaylist()
+  }
   // Embedded narration takes precedence: play the pre-recorded audio from the
   // selected sentence rather than synthesizing TTS.
   if (isMediaOverlayAvailable.value) {
@@ -746,15 +782,7 @@ async function handlePlayFromCurrentPage() {
 }
 
 function onRelocateHandler(detail: RelocateDetail) {
-  progress.onRelocate(detail)
-  if (initialOpenCompleted && !mediaOverlay.isActive.value && !isTtsRelocating.value && pendingManualNavigationClearsMediaOverlay) {
-    progress.clearMediaOverlayProgress()
-    pendingManualNavigationClearsMediaOverlay = false
-    if (pendingManualNavigationClearTimer) {
-      clearTimeout(pendingManualNavigationClearTimer)
-      pendingManualNavigationClearTimer = null
-    }
-  }
+  progress.onRelocate(detail, relocationSource)
   onActivity()
   bookmarks.setCfi(detail?.cfi ?? null)
   toc.setActiveHref(detail?.tocItem?.href ?? '')
@@ -770,13 +798,97 @@ function onApplyStylesHandler(renderer: FoliateRenderer) {
   }
 }
 
+// A reader left open while another device reads on would save its old page over the newer one at
+// its next turn. Coming back to the tab asks the server first, and the reader chooses, as on iOS.
+const NEWER_POSITION_CHECK_INTERVAL_MS = 5000
+let lastNewerPositionCheckAt = 0
+const newerPosition = ref<NewerPosition | null>(null)
+const newerPositionLocalPercentage = ref(0)
+
+async function offerNewerPosition() {
+  if (document.visibilityState !== 'visible' || initialNavigationPending.value || newerPosition.value) return
+  if (mediaOverlay.isPlaying.value || isTtsActive.value) return
+  const now = Date.now()
+  if (now - lastNewerPositionCheckAt < NEWER_POSITION_CHECK_INTERVAL_MS) return
+  lastNewerPositionCheckAt = now
+  const newer = await progress.checkForNewerPosition().catch(() => null)
+  if (!newer || newerPosition.value) return
+  newerPositionLocalPercentage.value = progress.percentage.value
+  newerPosition.value = newer
+}
+
+async function narrationSecondsAt(fragment: string, section: number | null): Promise<number | null> {
+  const playlist = await loadMediaOverlayPlaylist()
+  return playlist ? mediaOverlayFragmentSeconds(playlist, fragment, section) : null
+}
+
+let resumeNarrationAfterStay = false
+let askedOverNarration = false
+
+/** A narration save held back because another device sent narration well behind it: pause and ask. */
+function handleNarrationMovedBack(newer: NewerPosition) {
+  if (newerPosition.value) return
+  askedOverNarration = true
+  if (mediaOverlay.isPlaying.value) {
+    mediaOverlay.pause()
+    resumeNarrationAfterStay = true
+  }
+  newerPositionLocalPercentage.value = progress.percentage.value
+  newerPosition.value = newer
+}
+
+function handleFollowNewerPosition() {
+  const newer = newerPosition.value
+  newerPosition.value = null
+  resumeNarrationAfterStay = false
+  askedOverNarration = false
+  if (newer) void goToNewerPosition(newer)
+}
+
+function handleStayAtCurrentPosition() {
+  const newer = newerPosition.value
+  newerPosition.value = null
+  if (newer) void progress.keepCurrentPosition(newer, askedOverNarration ? 'narration' : 'text')
+  if (resumeNarrationAfterStay) mediaOverlay.resume()
+  resumeNarrationAfterStay = false
+  askedOverNarration = false
+}
+
+async function goToNewerPosition(newer: NewerPosition) {
+  relocationSource = 'text'
+  await progress.adoptNewerPosition(newer, async () => {
+    // A paused narration resumes from its own sentence, so it gives way to the one adopted.
+    if (mediaOverlay.isActive.value) mediaOverlay.stop()
+    try {
+      if (progress.cfi.value) await goTo(progress.cfi.value)
+      else await goToFraction(newer.percentage / 100)
+    } catch {
+      toast.error(t('reader.toast.newerPositionError'))
+    }
+  })
+  const narration = getCurrentNarrationPos()
+  if (narration) saveNarrationPos(narration.section, narration.fragment)
+}
+
+function handleReaderReturn() {
+  void offerNewerPosition()
+  if (document.visibilityState === 'visible') void refreshMarks()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleReaderReturn)
+  window.addEventListener('focus', handleReaderReturn)
+})
+
 function onMiddleTapHandler() {
   handleMiddleTap()
 }
 
 function canRunManualNavigation(): boolean {
+  if (initialNavigationPending.value) return false
+
   if (!isNavigationLocked.value) {
-    markManualNavigation()
+    relocationSource = 'text'
     return true
   }
 
@@ -787,15 +899,6 @@ function canRunManualNavigation(): boolean {
   }
 
   return false
-}
-
-function markManualNavigation() {
-  pendingManualNavigationClearsMediaOverlay = true
-  if (pendingManualNavigationClearTimer) clearTimeout(pendingManualNavigationClearTimer)
-  pendingManualNavigationClearTimer = setTimeout(() => {
-    pendingManualNavigationClearsMediaOverlay = false
-    pendingManualNavigationClearTimer = null
-  }, 2_500)
 }
 
 function handleBlockedPageInteraction() {
@@ -828,7 +931,17 @@ const {
   getMediaActiveClass,
 } = useFoliate(() => containerRef.value, onRelocateHandler, onApplyStylesHandler, onMiddleTapHandler, onChapterLoadHandler, canRunManualNavigation)
 
-const { handleHighlight, handleOpenNoteDialog, handleSaveNote } = useReaderAnnotationActions({
+watch(hasMediaOverlay, (available) => {
+  if (available && isTtsAvailable) void loadMediaOverlayPlaylist()
+})
+
+const {
+  isSaving: isSavingAnnotation,
+  handleHighlight,
+  handleOpenNoteDialog,
+  handleSaveNote,
+  handleDeleteAnnotation: deleteReaderAnnotation,
+} = useReaderAnnotationActions({
   bookId,
   fileId,
   chapterTitle,
@@ -836,6 +949,19 @@ const { handleHighlight, handleOpenNoteDialog, handleSaveNote } = useReaderAnnot
   selection,
   addAnnotation,
   redrawAnnotation,
+  deleteAnnotation,
+})
+
+const marksDrawn = ref(false)
+const { refreshMarks } = useReaderMarksRefresh({
+  bookId,
+  fileId,
+  annotations,
+  bookmarks,
+  canRefresh: () => marksDrawn.value && !isSavingAnnotation.value && !initialNavigationPending.value,
+  addAnnotation,
+  redrawAnnotation,
+  deleteAnnotation,
 })
 
 function handleTextSelected(detail: SelectionDetail) {
@@ -843,10 +969,10 @@ function handleTextSelected(detail: SelectionDetail) {
   selection.show(detail, match?.id ?? null)
 }
 
-function handleAnnotationClick(cfi: string, popupPosition: { x: number; y: number; showBelow: boolean }) {
+function handleAnnotationClick(cfi: string, getAnchor: SelectionDetail['getAnchor']) {
   const ann = annotations.annotations.value.find((a) => a.cfi === cfi)
   if (!ann) return
-  selection.show({ text: ann.text, cfi, range: null, popupPosition }, ann.id)
+  selection.show({ text: ann.text, cfi, range: null, getAnchor }, ann.id)
 }
 
 setTextSelectedHandler(handleTextSelected)
@@ -856,18 +982,9 @@ setAnnotationClickHandler(handleAnnotationClick)
 onUnmounted(clearFoliateSource)
 
 onMounted(async () => {
-  // Specialized readers own their own progress/settings/loading lifecycle.
-  if (isAudioFormat || isPdfFormat || isComicFormat) return
+  if (isSpecializedReader) return
 
-  void Promise.all([
-    api(`/api/v1/books/${bookId}`)
-      .then((r) => r.json() as Promise<BookDetail>)
-      .then((b) => {
-        bookMeta.value = b
-      })
-      .catch(() => {}),
-    ...(isTtsAvailable ? [loadUserPreferences().catch(() => {})] : []),
-  ])
+  if (isTtsAvailable) void loadUserPreferences().catch(() => {})
 
   await customFonts.fetchAllFonts()
   await refreshFontFaces()
@@ -899,13 +1016,12 @@ onMounted(async () => {
     fixedLayoutSpread: state.value.fixedLayoutSpread,
     mediaOverlayFragment: savedNarration?.fragment,
     mediaOverlaySectionIndex: savedNarration?.section,
-    preferMediaOverlay: savedNarration != null,
   })
-  initialOpenCompleted = true
   setChapters(getChapters())
   sectionFractions.value = getSectionFractions()
-  await bookmarks.load(bookId)
-  await annotations.load(bookId)
+  await bookmarks.load(bookId, fileId)
+  await annotations.load(bookId, fileId)
+  if (bookmarks.loadError.value || annotations.loadError.value) toast.error(t('reader.toast.marksLoadFailed'))
   const drawableAnnotations = annotations.annotations.value.filter((a): a is typeof a & { cfi: string } => a.cfi != null)
   if (drawableAnnotations.length > 0) {
     addAnnotations(
@@ -916,6 +1032,7 @@ onMounted(async () => {
       })),
     )
   }
+  marksDrawn.value = true
   void hydrateSidebarLocationMeta()
 
   if (deepLinkCfi) {
@@ -925,6 +1042,8 @@ onMounted(async () => {
       toast.error(t('reader.toast.linkedHighlightError'))
     }
   }
+
+  initialNavigationPending.value = error.value !== null
 
   const resumedPercentage = resumeTarget.checkpointPercentage ?? (hadProgress ? progress.percentage.value : null)
   if (resumedPercentage !== null) {
@@ -1059,24 +1178,20 @@ watch(() => [customFonts.fonts.value, customFonts.serverFonts.value], refreshFon
 watch(() => state.value.fontFamily, refreshFontFaces)
 
 function handleDeleteAnnotation(id: number) {
-  const ann = annotations.annotations.value.find((a) => a.id === id)
-  if (ann) {
-    if (ann.cfi) deleteAnnotation(ann.cfi)
-    annotations.remove(bookId, id)
-  }
+  void deleteReaderAnnotation(id)
   selection.dismiss()
 }
 
 function handleSidebarDeleteAnnotation(id: number) {
-  const ann = annotations.annotations.value.find((a) => a.id === id)
-  if (ann) {
-    if (ann.cfi) deleteAnnotation(ann.cfi)
-    annotations.remove(bookId, id)
-  }
+  void deleteReaderAnnotation(id)
 }
 
-function handleSidebarDeleteBookmark(id: number) {
-  bookmarks.remove(bookId, id)
+async function handleSidebarDeleteBookmark(id: number) {
+  if (!(await bookmarks.remove(bookId, id))) toast.error(t('reader.toast.bookmarkDeleteFailed'))
+}
+
+async function handleSidebarEditBookmark(id: number, title: string, note: string | null) {
+  if (!(await bookmarks.update(bookId, id, { title, note }))) toast.error(t('reader.toast.bookmarkUpdateFailed'))
 }
 
 function getSidebarCfiTargets(): string[] {
@@ -1170,13 +1285,21 @@ function navigateToSection(targetSection: number) {
   return goToSection(targetSection)
 }
 
+function navigatePreviousSection() {
+  navigateToSection(sectionIndex.value - 1)
+}
+
+function navigateNextSection() {
+  navigateToSection(sectionIndex.value + 1)
+}
+
 function navigateSearch(cfiTarget: string) {
   navigateToTarget(cfiTarget)
 }
 
 function closeSidebarAfterNavigation() {
   if (shouldCloseAfterNavigation()) {
-    showSidebar.value = false
+    closeSidebar()
   }
 }
 
@@ -1216,6 +1339,10 @@ watch(showSidebar, (open) => {
   }
 })
 
+watch(isSidebarPinned, (pinned, wasPinned) => {
+  if (wasPinned && !pinned && !canPinSidebar.value) closeSidebar()
+})
+
 watch(
   () => [bookmarks.bookmarks.value.map((bm) => bm.cfi).join('|'), annotations.annotations.value.map((ann) => ann.cfi).join('|')],
   () => {
@@ -1226,8 +1353,9 @@ watch(
 )
 
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', handleReaderReturn)
+  window.removeEventListener('focus', handleReaderReturn)
   mediaOverlayStartId++
-  if (pendingManualNavigationClearTimer) clearTimeout(pendingManualNavigationClearTimer)
   setReaderFooterVisible(false)
   mediaOverlay.stop()
 })
@@ -1235,60 +1363,59 @@ onUnmounted(() => {
 
 <template>
   <PdfV4ReaderView v-if="isPdfFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
-  <CbzReaderView v-else-if="isComicFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
-  <AudiobookReaderView v-else-if="isAudioFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
+  <CbzReaderView v-else-if="isComicFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" :source="pageImageSource" />
+  <AudiobookPlayerView v-else-if="isAudioFormat" :book-id="bookId" :file-id="fileId" :peek-mode="isPeekMode" />
   <div
     v-else
-    class="fixed inset-0 overflow-hidden"
+    class="fixed inset-0 flex overflow-hidden"
     :style="
       shouldApplyStyles ? { background: activeMode.bg, colorScheme: isDark ? 'dark' : 'light' } : { background: '#ffffff', colorScheme: 'light' }
     "
   >
-    <ReaderHeader
-      :chapterTitle="chapterTitle"
-      :isBookmarked="bookmarks.isCurrentCfiBookmarked.value"
-      :settings-open="showSettings"
-      :footerMode="footerMode"
-      :peek-mode="isPeekMode"
-      :isTtsActive="isTtsActive || (mediaOverlay.isActive.value && mediaOverlay.isPlaying.value)"
-      :isTtsAvailable="isTtsAvailable"
-      :isMediaOverlay="isMediaOverlayAvailable"
-      :isPinned="isPinned"
-      :showTapZones="showTapZones"
-      class="transition-all duration-300"
-      :class="headerVisible && !showTapZones ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-full pointer-events-none'"
-      @back="router.back()"
-      @toggleSidebar="showSidebar = !showSidebar"
-      @toggleSearch="showSearch = !showSearch"
-      @toggleBookmark="bookmarks.toggle(bookId, cfi ?? '', chapterTitle)"
-      @update:settings-open="setSettingsOpen"
-      @toggleFullscreen="toggleFullscreen"
-      @toggleHelp="toggleHelpModal"
-      @cycleFooterMode="cycleFooterMode"
-      @startReading="startTrackedReading"
-      @startTts="handleStartListen"
-      @togglePin="togglePinned"
-      @toggleTapZones="showTapZones = !showTapZones"
-    >
-      <template #settingsPanel>
-        <ReaderSettingsPanel
-          :state="state"
-          :customFonts="customFonts"
-          :is-fixed-layout="isFixedLayout"
-          :can-reset="bookSettings.isCustomized.value"
-          @update="applyUpdate"
-          @reset="resetSettings"
-        />
-      </template>
-    </ReaderHeader>
+    <div class="relative isolate flex min-w-0 flex-1 flex-col">
+      <ReaderHeader
+        :chapterTitle="chapterTitle"
+        :isBookmarked="bookmarks.isCurrentCfiBookmarked.value"
+        :settings-open="showSettings"
+        :footerMode="footerMode"
+        :peek-mode="isPeekMode"
+        :isTtsActive="isTtsActive || (mediaOverlay.isActive.value && mediaOverlay.isPlaying.value)"
+        :isTtsAvailable="isTtsAvailable"
+        :isMediaOverlay="isMediaOverlayAvailable"
+        :isPinned="isPinned"
+        :showTapZones="showTapZones"
+        class="transition-all duration-300 motion-reduce:transition-none"
+        :class="showReaderHeader ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-full pointer-events-none'"
+        :inert="!showReaderHeader"
+        @back="goBack"
+        @toggleSidebar="toggleSidebar"
+        @toggleSearch="toggleSearch"
+        @toggleBookmark="handleToggleBookmark"
+        @update:settings-open="setSettingsOpen"
+        @toggleFullscreen="toggleFullscreen"
+        @toggleHelp="toggleHelpModal"
+        @cycleFooterMode="cycleFooterMode"
+        @startReading="startTrackedReading"
+        @startTts="handleStartListen"
+        @togglePin="togglePinned"
+        @toggleTapZones="toggleTapZones"
+      >
+        <template #settingsPanel>
+          <ReaderSettingsPanel
+            :state="state"
+            :customFonts="customFonts"
+            :is-fixed-layout="isFixedLayout"
+            :can-reset="bookSettings.isCustomized.value"
+            :toolbar-pinned-by-default="toolbarPinnedByDefault"
+            :toolbar-pinned="isPinned"
+            @update="applyUpdate"
+            @reset="resetSettings"
+            @update:toolbar-pinned-by-default="setToolbarPinnedByDefault"
+            @toggle-toolbar-pin="togglePinned"
+          />
+        </template>
+      </ReaderHeader>
 
-    <Transition name="bookmark-fade">
-      <div v-if="bookmarks.isCurrentCfiBookmarked.value" class="absolute left-8 z-30 pointer-events-none" aria-hidden="true">
-        <div class="w-7 h-14 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
-      </div>
-    </Transition>
-
-    <div class="absolute inset-0">
       <div v-if="loading" class="absolute inset-0 flex items-center justify-center z-10 bg-background">
         <div class="flex flex-col items-center gap-3">
           <div class="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
@@ -1307,7 +1434,14 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div ref="containerRef" class="absolute inset-0" />
+      <div class="relative min-h-0 flex-1" :class="{ 'mt-3': isPinned }">
+        <div ref="containerRef" class="absolute inset-0" />
+        <Transition name="bookmark-fade">
+          <div v-if="bookmarks.isCurrentCfiBookmarked.value" class="pointer-events-none absolute start-8 top-0 z-30" aria-hidden="true">
+            <div class="h-14 w-7 bg-primary" style="clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%)" />
+          </div>
+        </Transition>
+      </div>
       <div
         v-if="isNavigationLocked"
         class="absolute inset-0 z-[40] touch-none"
@@ -1556,23 +1690,23 @@ onUnmounted(() => {
           </div>
         </div>
       </Transition>
-    </div>
 
-    <ReaderFooter
-      :fraction="fraction"
-      :sectionIndex="sectionIndex"
-      :totalSections="totalSections"
-      :sectionFractions="sectionFractions"
-      :chapterStartFraction="chapterStartFraction"
-      :chapterEndFraction="chapterEndFraction"
-      :locationTotal="locationTotal"
-      :navigationLocked="isNavigationLocked"
-      class="transition-all duration-300"
-      :class="footerVisible && !showTapZones ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-full pointer-events-none'"
-      @prevSection="navigateToSection(sectionIndex - 1)"
-      @nextSection="navigateToSection(sectionIndex + 1)"
-      @seek="navigateToFraction($event)"
-    />
+      <ReaderFooter
+        :fraction="fraction"
+        :sectionIndex="sectionIndex"
+        :totalSections="totalSections"
+        :sectionFractions="sectionFractions"
+        :chapterStartFraction="chapterStartFraction"
+        :chapterEndFraction="chapterEndFraction"
+        :locationTotal="locationTotal"
+        :navigationLocked="isNavigationLocked"
+        class="transition-all duration-300 motion-reduce:transition-none"
+        :class="footerVisible && !showTapZones ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-full pointer-events-none'"
+        @prevSection="navigatePreviousSection"
+        @nextSection="navigateNextSection"
+        @seek="navigateToFraction"
+      />
+    </div>
 
     <ReaderSidebar
       v-if="showSidebar"
@@ -1583,15 +1717,17 @@ onUnmounted(() => {
       :locationMetaByCfi="sidebarLocationMetaByCfi"
       :activeHref="activeHref"
       :expandedHrefs="expandedHrefs"
+      :canPin="canPinSidebar"
       :pinned="isSidebarPinned"
       :navigationLocked="isNavigationLocked"
-      @close="showSidebar = false"
+      @close="closeSidebar"
       @togglePinned="toggleSidebarPinned"
       @navigateChapter="navigateChapterFromSidebar"
       @navigateBookmark="navigateFromSidebar"
       @navigateAnnotation="navigateFromSidebar"
       @navigateAnnotationChapter="navigateAnnotationChapterFromSidebar"
       @deleteBookmark="handleSidebarDeleteBookmark"
+      @editBookmark="handleSidebarEditBookmark"
       @deleteAnnotation="handleSidebarDeleteAnnotation"
       @toggleExpand="toggleExpand"
     />
@@ -1612,6 +1748,7 @@ onUnmounted(() => {
       v-if="selection.showNoteDialog.value"
       :selectedText="selection.text.value"
       :modelValue="selection.noteText.value"
+      :saving="isSavingAnnotation"
       @update:modelValue="selection.noteText.value = $event"
       @save="handleSaveNote"
       @cancel="selection.showNoteDialog.value = false"
@@ -1619,8 +1756,7 @@ onUnmounted(() => {
 
     <SelectionPopup
       :visible="selection.visible.value"
-      :position="selection.position.value"
-      :showBelow="selection.showBelow.value"
+      :getAnchor="selection.getAnchor.value"
       :selectedText="selection.text.value"
       :overlappingAnnotationId="selection.overlappingAnnotationId.value"
       :isTtsAvailable="isTtsAvailable"
@@ -1649,6 +1785,14 @@ onUnmounted(() => {
         </div>
       </Transition>
     </Teleport>
+
+    <NewerPositionDialog
+      :open="newerPosition !== null"
+      :remotePercentage="newerPosition?.percentage ?? 0"
+      :localPercentage="newerPositionLocalPercentage"
+      @follow="handleFollowNewerPosition"
+      @stay="handleStayAtCurrentPosition"
+    />
 
     <DictionaryPopover
       v-if="showDictionary"

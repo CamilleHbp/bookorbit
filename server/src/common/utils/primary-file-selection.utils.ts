@@ -1,4 +1,11 @@
-import { bookFormatKey, formatKeyRank, isContentBookFile, normalizeFormatPriority, READ_ALONG_FORMAT_PRIORITY } from '@bookorbit/types';
+import {
+  bookFormatKey,
+  DEFAULT_FORMAT_PRIORITY,
+  formatKeyRank,
+  isContentBookFile,
+  normalizeFormatPriority,
+  READ_ALONG_FORMAT_PRIORITY,
+} from '@bookorbit/types';
 
 export type PrimaryFileCandidate = {
   id: number;
@@ -7,13 +14,14 @@ export type PrimaryFileCandidate = {
   mediaOverlayAvailable?: boolean | null;
 };
 
-function isReadAlong(file: PrimaryFileCandidate): boolean {
+/** An EPUB with synced narration. Primary selection and file write-back both ask this one question. */
+export function isReadAlongBookFile(file: Pick<PrimaryFileCandidate, 'format' | 'mediaOverlayAvailable'>): boolean {
   return file.format?.toLowerCase() === 'epub' && file.mediaOverlayAvailable === true;
 }
 
 function matchesPriorityEntry(file: PrimaryFileCandidate, entry: string, readAlongRankedApart: boolean): boolean {
-  if (entry === READ_ALONG_FORMAT_PRIORITY) return isReadAlong(file);
-  if (entry === 'epub' && readAlongRankedApart) return file.format?.toLowerCase() === 'epub' && !isReadAlong(file);
+  if (entry === READ_ALONG_FORMAT_PRIORITY) return isReadAlongBookFile(file);
+  if (entry === 'epub' && readAlongRankedApart) return file.format?.toLowerCase() === 'epub' && !isReadAlongBookFile(file);
   return file.format?.toLowerCase() === entry;
 }
 
@@ -99,4 +107,32 @@ export function rankFileRowsByBook<T extends PrimaryFileCandidate & { bookId: nu
     const context = contextByBook.get(bookId);
     return rankFilesByFormatPriority(bookRows, context?.formatPriority, context?.primaryFileId);
   });
+}
+
+export interface MovedPrimaryCandidate {
+  id: number;
+  role: string;
+  format: string | null;
+  sizeBytes: number | null;
+  sortOrder: number | null;
+  mediaOverlayAvailable: boolean;
+}
+
+/**
+ * The file a moved or merged book's primary becomes in its library, the way a scan of that library
+ * would choose: among the content files whose format it allows, the one its format
+ * priority ranks first, keeping the current primary on a tie. Null leaves the current primary in
+ * place, which is what happens when nothing it allows has any bytes. The planner names files and
+ * reports formats by this, and the move commits it, so the two cannot disagree.
+ */
+export function selectMovedPrimary<T extends MovedPrimaryCandidate>(
+  files: readonly T[],
+  currentPrimaryId: number | null,
+  target: { formatPriority: readonly string[] | null; allowedFormats: readonly string[] },
+): T | null {
+  const allowed = target.allowedFormats.length > 0 ? new Set(target.allowedFormats.map((format) => format.toLowerCase())) : null;
+  const candidates = files
+    .filter((file) => file.role === 'content' && (!allowed || (file.format !== null && allowed.has(file.format.toLowerCase()))))
+    .sort((a, b) => (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER) || a.id - b.id);
+  return selectPrimaryFileKeepingCurrent(candidates, currentPrimaryId, target.formatPriority ?? DEFAULT_FORMAT_PRIORITY);
 }

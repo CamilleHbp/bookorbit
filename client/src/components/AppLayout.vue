@@ -1,16 +1,25 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { SidebarProvider, SidebarInset } from '@/components/ui/sidebar'
 import AppSidebar from '@/components/AppSidebar.vue'
-import AppHeader from '@/components/AppHeader.vue'
+import MobileShellBar from '@/components/MobileShellBar.vue'
+import NowPlayingSlot from '@/features/audio-player/components/NowPlayingSlot.vue'
+import DatabaseCollationWarning from '@/components/DatabaseCollationWarning.vue'
+import CommandPalette from '@/features/command-palette/components/CommandPalette.vue'
 import BookMetadataFetchWidget from '@/features/book-metadata-fetch/components/BookMetadataFetchWidget.vue'
-import { useThemeStore, BACKGROUND_OPTIONS } from '@/stores/theme'
+import { useAppStyleScope } from '@/composables/useAppStyleScope'
+import { useShellGlowAnchor } from '@/composables/useShellGlowAnchor'
+import { useShellServices } from '@/composables/useShellServices'
+import { useThemeStore } from '@/stores/theme'
 
 const route = useRoute()
 const themeStore = useThemeStore()
+useAppStyleScope()
+useShellServices()
 
-const backgroundClass = computed(() => BACKGROUND_OPTIONS.find((b) => b.id === themeStore.background)?.cssClass ?? '')
+const shellGlow = ref<HTMLElement | null>(null)
+useShellGlowAnchor(shellGlow)
 
 const BOOK_ROUTE_NAMES = new Set(['book-detail'])
 
@@ -30,13 +39,15 @@ const GRID_VIEW_NAMES = [
   'AuthorsView',
   'SeriesView',
   'SeriesDetailView',
+  'MagazinesView',
+  'MagazineDetailView',
+  'TaxonomyIndexView',
+  'TaxonomyView',
   'AuthorDetailView',
   'LibrariesView',
-  'PodcastLibrariesView',
-  'PodcastCollectionView',
-  'PodcastScopeView',
   'SmartScopesView',
   'CollectionsView',
+  'StatisticsBooksView',
 ]
 
 const viewKey = computed(() => {
@@ -45,24 +56,25 @@ const viewKey = computed(() => {
   if (REQUEST_ROUTE_NAMES.has(name)) return 'requests'
   if (name.startsWith('settings-')) return 'settings'
   if (name.startsWith('tools-')) return 'tools'
+  // The books behind a Library Stats number differ only by the query, so each address is its own page.
+  if (name === 'statistics-books') return route.fullPath
   return route.path
 })
 </script>
 
 <template>
-  <SidebarProvider class="app-shell glow-wrapper min-h-svh" :class="backgroundClass">
+  <SidebarProvider class="app-shell min-h-svh" :class="themeStore.appliedBackgroundClass">
     <AppSidebar />
     <SidebarInset class="app-shell-inset flex flex-col h-svh overflow-hidden relative bg-transparent pb-(--shell-gap)">
-      <!-- 1. Global App Header: Fixed at the top, independent of views -->
-      <AppHeader />
+      <div ref="shellGlow" aria-hidden="true" class="shell-glow" />
+      <!-- No global header: the sidebar holds the shell controls. Phones get a slim bar only on
+           pages that do not open with their own title row. -->
+      <MobileShellBar />
+      <DatabaseCollationWarning />
 
-      <!--
-        2. Independent View Area: Everything below the header scrolls here. The bottom padding is the
-        floating podcast player's measured height, so scrolled-to-bottom content clears it without a
-        document-level scrollbar.
-      -->
+      <!-- Independent View Area: every page scrolls here, without a document-level scrollbar. -->
       <div
-        class="app-shell-scroll px-(--shell-content-gutter) pt-(--shell-gap) pb-[var(--podcast-mini-player-clearance,0px)] flex-1 overflow-y-auto overflow-x-hidden relative scroll-smooth bg-transparent"
+        class="app-shell-scroll ps-(--shell-content-gutter) pe-(--shell-gap) pt-(--shell-gap) flex-1 overflow-y-auto overflow-x-hidden relative scroll-smooth bg-transparent"
       >
         <router-view v-slot="{ Component }">
           <Transition name="page" mode="out-in">
@@ -72,8 +84,10 @@ const viewKey = computed(() => {
           </Transition>
         </router-view>
       </div>
+      <NowPlayingSlot />
     </SidebarInset>
-    <BookMetadataFetchWidget />
+    <BookMetadataFetchWidget :hide-book-card="route.name === 'settings-metadata-auto-fetch'" />
+    <CommandPalette />
   </SidebarProvider>
 </template>
 

@@ -7,7 +7,7 @@ import { Clock, KeyRound, Link, LinkIcon, MapPin, Save, Trash2, Trophy, Upload }
 import { toast } from 'vue-sonner'
 import UserAvatar from '@/components/UserAvatar.vue'
 import { api } from '@/lib/api'
-import { generatePkce } from '@/features/auth/composables/useOidc'
+import { generateNonce, generatePkce } from '@/features/auth/composables/useOidc'
 import { useAuth } from '@/features/auth/composables/useAuth'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { MAX_PROFILE_AVATAR_BYTES, useProfileAvatar } from '@/features/auth/composables/useProfileAvatar'
@@ -15,6 +15,7 @@ import { useChangePasswordDialog } from '@/composables/useChangePasswordDialog'
 import SettingsPageHeader from './SettingsPageHeader.vue'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import AchievementResetSetting from './components/AchievementResetSetting.vue'
 import { useOnboardingTour } from '@/features/onboarding/composables/useOnboardingTour'
 import { useLoginOptions } from '@/features/auth/composables/useLoginOptions'
 
@@ -279,7 +280,7 @@ async function initiateOidcLink(provider: OidcProviderPublic) {
       throw new Error(((err as Record<string, unknown>).message as string) ?? t('settings.account.connectedAccounts.linkStateFailed'))
     }
     const { state, authorizationEndpoint, clientId, scopes } = await stateRes.json()
-    const nonce = crypto.randomUUID()
+    const nonce = generateNonce()
     const { codeVerifier, codeChallenge } = await generatePkce()
     const params = new URLSearchParams({
       response_type: 'code',
@@ -457,10 +458,7 @@ function closeUnlinkDialog() {
       <h2 id="account-preferences-heading" class="settings-group-label">{{ t('settings.account.groups.preferences') }}</h2>
 
       <div class="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-xs">
-        <div
-          v-if="loginOptions?.passwordLoginEnabled"
-          class="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5 md:py-5"
-        >
+        <div class="flex flex-col gap-3 px-4 py-4 md:flex-row md:items-center md:justify-between md:px-5 md:py-5">
           <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
             <Clock :size="16" class="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <div class="min-w-0">
@@ -489,6 +487,8 @@ function closeUnlinkDialog() {
             @update:model-value="handleAchievementsToggle"
           />
         </div>
+
+        <AchievementResetSetting v-if="achievementsEnabled" :time-zone="savedTimezone" :disabled="accountEditBlocked" />
 
         <div class="hidden items-center justify-between gap-4 px-4 py-4 md:flex md:px-5 md:py-5">
           <div class="flex min-w-0 max-w-2xl items-start gap-2.5">
@@ -542,7 +542,7 @@ function closeUnlinkDialog() {
               :key="identity.id"
               class="flex items-center gap-3 rounded-md border border-border bg-muted/30 px-3 py-2"
             >
-              <img v-if="identity.providerIconUrl" :src="identity.providerIconUrl" alt="" class="size-5 shrink-0 rounded object-contain" />
+              <img v-if="identity.providerIconUrl" :src="identity.providerIconUrl" alt="" class="size-5 shrink-0 rounded-xs object-contain" />
               <div class="min-w-0 flex-1">
                 <p class="settings-label truncate">{{ identity.providerName }}</p>
                 <p class="settings-hint truncate">{{ identity.oidcSubject }}</p>

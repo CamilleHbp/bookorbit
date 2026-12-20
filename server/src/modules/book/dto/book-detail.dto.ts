@@ -1,21 +1,29 @@
 import type {
   AudiobookChapter,
+  AudiobookChapterSource,
   BookFileWriteStatus,
+  BookIssue,
   BookSeriesMembership,
   BookMetadataLockField,
   BookCommunityRating,
+  CawpileRating,
   CustomMetadataBookValue,
+  LinkedBookSummary,
   ComicMetadataFields,
   BookCoverSlot,
+  CoverAspectRatio,
   CoverMedium,
   NarratorRef,
   ProviderIds,
   ReadAloudProgressSync,
   UserBookStatus,
   EpubMediaOverlayCapability,
+  SortTextSource,
 } from '@bookorbit/types';
 
 export class BookFileDto {
+  fileHash?: string | null;
+  contentVersion?: string;
   id: number;
   format: string | null;
   role: string;
@@ -32,6 +40,8 @@ export class AudioMetadataDto {
   durationSeconds: number | null;
   abridged: boolean;
   chapters: AudiobookChapter[] | null;
+  chaptersSource: AudiobookChapterSource | null;
+  chaptersUpdatedAt: string | null;
 }
 
 export class BookDetailDto {
@@ -43,6 +53,11 @@ export class BookDetailDto {
   addedAt: Date;
   updatedAt: Date | null;
   title: string | null;
+  /** What Library Order files the book under, equal to the title when nothing moves. */
+  sortTitle: string | null;
+  sortTitleSource: SortTextSource;
+  /** The language whose article rules generated an automatic `sortTitle`, when that language has rules. */
+  sortTitleLanguage: string | null;
   subtitle: string | null;
   description: string | null;
   isbn10: string | null;
@@ -50,6 +65,8 @@ export class BookDetailDto {
   publisher: string | null;
   publishedDate: string | null;
   publishedYear: number | null;
+  editionName: string | null;
+  originalPublishedYear: number | null;
   language: string | null;
   pageCount: number | null;
   seriesId: number | null;
@@ -57,6 +74,8 @@ export class BookDetailDto {
   seriesIndex: string | null;
   seriesMemberships: BookSeriesMembership[];
   rating: number | null;
+  /** The caller's CAWPILE scores beside `rating`; null when none. */
+  cawpile?: CawpileRating | null;
   personalNote: string | null;
   personalNoteUpdatedAt: Date | null;
   communityRatings: BookCommunityRating[];
@@ -64,12 +83,18 @@ export class BookDetailDto {
   coverSource: 'extracted' | 'custom' | null;
   coverMedia: CoverMedium[];
   covers: Record<CoverMedium, BookCoverSlot | null>;
+  /** The frame of the cover the book shows by default: square when that is its audiobook art. */
+  coverAspectRatio: CoverAspectRatio;
   coverVersion: string;
   hardcoverEditionId: string | null;
   providerIds: ProviderIds;
+  /** Record links for external providers' ids. See `BookDetail.providerLinks`. */
+  providerLinks?: Partial<Record<string, string>>;
   authors: { id: number; name: string; sortName: string | null }[];
   genres: string[];
   tags: string[];
+  genreRefs: { id: number; name: string }[];
+  tagRefs: { id: number; name: string }[];
   files: BookFileDto[];
   lastWrittenAt: Date | null;
   metadataScore: number | null;
@@ -81,5 +106,12 @@ export class BookDetailDto {
   customMetadata: CustomMetadataBookValue[];
   lockedFields: BookMetadataLockField[];
   collections: { id: number; name: string }[];
+  libraryReadOnly?: boolean;
   fileWriteStatus: BookFileWriteStatus;
+  linkedBooks: LinkedBookSummary[];
+  linkGroupId: number | null;
+  linkIsLead: boolean;
+  linkSelf: LinkedBookSummary | null;
+  /** The issue this book is, when it is in a magazine. */
+  issue?: BookIssue;
 }

@@ -1,11 +1,12 @@
+import { RegexMetadataPreviewDto, RegexMetadataValidationDto } from './dto/regex-metadata.dto';
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Query, Res } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 
 import { Permission, AuditAction, AuditResource } from '@bookorbit/types';
-import type { BookQuery, BulkRenameProgressEvent, JumpBucketsQuery, LibraryFileSyncProgressEvent } from '@bookorbit/types';
+import type { BookQuery, BulkRenameProgressEvent, JumpBucketsQuery, LibraryBookFacets, LibraryFileSyncProgressEvent } from '@bookorbit/types';
+import { KeyReadSafe } from '../../common/decorators/api-key-policy.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
-import { RequireLibraryAccess } from '../../common/decorators/require-library-access.decorator';
-import { RequireLibraryType } from '../../common/decorators/require-library-type.decorator';
+import { KeyLibraryScoped, RequireLibraryAccess } from '../../common/decorators/require-library-access.decorator';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { Auditable } from '../../common/decorators/auditable.decorator';
 import type { RequestUser } from '../../common/types/request-user';
@@ -48,6 +49,22 @@ export class LibraryController {
     return this.libraryService.getOverview(user);
   }
 
+  @Post('regex-metadata/validate')
+  @KeyReadSafe()
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission(Permission.ManageLibraries)
+  validateRegexMetadata(@Body() dto: RegexMetadataValidationDto) {
+    return this.libraryService.validateRegexMetadata(dto);
+  }
+
+  @Post('regex-metadata/preview')
+  @KeyReadSafe()
+  @HttpCode(HttpStatus.OK)
+  @RequirePermission(Permission.ManageLibraries)
+  previewRegexMetadata(@Body() dto: RegexMetadataPreviewDto) {
+    return this.libraryService.previewRegexMetadata(dto);
+  }
+
   @Get(':id')
   @RequireLibraryAccess('viewer')
   findOne(@Param('id', ParseIntPipe) id: number) {
@@ -55,15 +72,26 @@ export class LibraryController {
   }
 
   @Post(':id/books')
+  @KeyReadSafe()
   @RequireLibraryAccess('viewer')
-  @RequireLibraryType('books')
   queryBooks(@Param('id', ParseIntPipe) libraryId: number, @Body(BookQueryPipe) query: BookQuery, @CurrentUser() user: RequestUser) {
     return this.bookService.queryForLibrary(user, libraryId, query);
   }
 
-  @Post(':id/books/jump-buckets')
+  @Post(':id/books/facets')
+  @KeyReadSafe()
   @RequireLibraryAccess('viewer')
-  @RequireLibraryType('books')
+  getBookFacets(
+    @Param('id', ParseIntPipe) libraryId: number,
+    @Body(BookQueryPipe) query: BookQuery,
+    @CurrentUser() user: RequestUser,
+  ): Promise<LibraryBookFacets> {
+    return this.bookService.facetsForLibrary(user, libraryId, query);
+  }
+
+  @Post(':id/books/jump-buckets')
+  @KeyReadSafe()
+  @RequireLibraryAccess('viewer')
   queryJumpBuckets(
     @Param('id', ParseIntPipe) libraryId: number,
     @Body(JumpBucketsQueryPipe) query: JumpBucketsQuery,
@@ -85,6 +113,7 @@ export class LibraryController {
   }
 
   @Patch(':id')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryUpdate,
@@ -98,6 +127,7 @@ export class LibraryController {
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryDelete,
@@ -124,7 +154,6 @@ export class LibraryController {
 
   @Get(':id/stats')
   @RequireLibraryAccess('viewer')
-  @RequireLibraryType('books')
   getStats(@Param('id', ParseIntPipe) id: number) {
     return this.libraryService.getStats(id);
   }
@@ -152,7 +181,6 @@ export class LibraryController {
 
   @Post(':id/write-metadata-to-files')
   @RequireLibraryAccess('editor')
-  @RequireLibraryType('books')
   @RequirePermission(Permission.LibraryEditMetadata)
   @Auditable({
     action: AuditAction.LibraryWriteMetadataToFiles,
@@ -227,12 +255,14 @@ export class LibraryController {
   // ── Library access management ─────────────────────────────────────────────
 
   @Get(':libraryId/access')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   getAccess(@Param('libraryId', ParseIntPipe) libraryId: number) {
     return this.libraryService.getAccess(libraryId);
   }
 
   @Post(':libraryId/access')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryAccessGrant,
@@ -245,6 +275,7 @@ export class LibraryController {
   }
 
   @Patch(':libraryId/access/:userId')
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryAccessUpdate,
@@ -262,6 +293,7 @@ export class LibraryController {
 
   @Delete(':libraryId/access/:userId')
   @HttpCode(HttpStatus.NO_CONTENT)
+  @KeyLibraryScoped()
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryAccessRevoke,
@@ -277,7 +309,6 @@ export class LibraryController {
 
   @Get(':id/bulk-rename/preview')
   @RequireLibraryAccess('editor')
-  @RequireLibraryType('books')
   @RequirePermission(Permission.ManageLibraries)
   getBulkRenamePreview(@Param('id', ParseIntPipe) libraryId: number, @Query() query: BulkRenamePreviewQueryDto) {
     return this.bulkRenameService.getPreview(libraryId, query.page, query.pageSize, query.status, query.search);
@@ -285,7 +316,6 @@ export class LibraryController {
 
   @Get(':id/bulk-rename/status')
   @RequireLibraryAccess('editor')
-  @RequireLibraryType('books')
   @RequirePermission(Permission.ManageLibraries)
   getBulkRenameStatus(@Param('id', ParseIntPipe) libraryId: number) {
     return { running: this.bulkRenameService.isRunning(libraryId) };
@@ -293,7 +323,6 @@ export class LibraryController {
 
   @Post(':id/bulk-rename/execute')
   @RequireLibraryAccess('editor')
-  @RequireLibraryType('books')
   @RequirePermission(Permission.ManageLibraries)
   @Auditable({
     action: AuditAction.LibraryBulkRename,

@@ -2,18 +2,22 @@ import {
   BadRequestException,
   Body,
   Controller,
+  DefaultValuePipe,
   Delete,
+  ForbiddenException,
   Get,
+  Header,
   Headers,
   HttpCode,
   HttpStatus,
   Logger,
   NotFoundException,
   Param,
-  ParseIntPipe,
   ParseBoolPipe,
+  ParseIntPipe,
   Patch,
   Post,
+  Put,
   Query,
   Res,
 } from '@nestjs/common';
@@ -21,18 +25,26 @@ import { ZipArchive } from 'archiver';
 import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
 import type { FastifyReply } from 'fastify';
+import { RouteConfig } from '@nestjs/platform-fastify';
+import { KeyReadSafe } from '../../common/decorators/api-key-policy.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { SaveCawpileDto } from '../../common/dto/save-cawpile.dto';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator';
 import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
+import { sendFileResponse } from '../../common/utils/file-range-response.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { Auditable } from '../../common/decorators/auditable.decorator';
 import { ForbidPermission } from '../../common/decorators/forbid-permission.decorator';
+import { ResolvesMergedBook } from '../../common/decorators/resolves-merged-book.decorator';
 import { imageContentTypeFromPath } from '../../common/image-content-type';
 import type { RequestUser } from '../../common/types/request-user';
+import { BulkRunsService } from '../bulk-runs/bulk-runs.service';
 import { FileWriteService } from '../file-write/file-write.service';
 import { BookService } from './book.service';
+import { openDeliveryStream } from './delivery-stream';
 import { BookQueryPipe } from './pipes/book-query.pipe';
 import { BulkBookIdsDto } from './dto/bulk-book-ids.dto';
+import { BulkRefreshMetadataDto } from './dto/bulk-refresh-metadata.dto';
 import { BulkSetStatusDto } from './dto/bulk-set-status.dto';
 import { BulkSetRatingDto } from './dto/bulk-set-rating.dto';
 import { BulkSetMetadataDto } from './dto/bulk-set-metadata.dto';
@@ -49,15 +61,16 @@ import { UpdateBookMetadataDto } from './dto/update-book-metadata.dto';
 import { UpdateSensitiveCoverDto } from './dto/update-sensitive-cover.dto';
 import { blurSensitiveCover } from './utils/sensitive-cover-blur';
 import { UpdateBookAddedAtDto } from './dto/update-book-added-at.dto';
-import { CoverReadQueryDto } from './dto/cover-read-query.dto';
-import { CoverMediumQueryDto } from '../cover/dto/cover-medium-query.dto';
+import { CoverImageQueryDto, ThumbnailQueryDto } from './dto/cover-read-query.dto';
+import { ReExtractCoverQueryDto } from './dto/re-extract-cover-query.dto';
 import { UpdatePersonalNoteDto } from './dto/update-personal-note.dto';
+import { UpdatePersonalRatingDto } from './dto/update-personal-rating.dto';
 import { SearchBooksDto } from './dto/search-books.dto';
 import { UpdateBookFileDto } from './dto/update-book-file.dto';
 import { SetStatusDto } from '../user-book-status/dto/set-status.dto';
 import { Permission, AuditAction, AuditResource } from '@bookorbit/types';
 import type { BookDeletionAuditMeta } from '@bookorbit/types';
-import type { BookQuery } from '@bookorbit/types';
+import type { BookIsbnCandidates, BookQuery } from '@bookorbit/types';
 import { UpdateBookMetadataLocksDto } from '../book-metadata-lock/dto/update-book-metadata-locks.dto';
 import { UpdateReadAloudSyncSettingsDto } from './dto/update-read-aloud-sync-settings.dto';
 
@@ -78,6 +91,7 @@ const BOOK_MIME_TYPES: Record<string, string> = {
   epub: 'application/epub+zip',
   kepub: 'application/epub+zip',
   pdf: 'application/pdf',
+  djvu: 'image/vnd.djvu',
   mobi: 'application/x-mobipocket-ebook',
   azw: 'application/vnd.amazon.ebook',
   azw3: 'application/vnd.amazon.ebook',
@@ -102,6 +116,7 @@ export class BookController {
   constructor(
     private readonly bookService: BookService,
     private readonly fileWriteService: FileWriteService,
+    private readonly bulkRuns: BulkRunsService,
   ) {}
 
   @Post('embed-all')
@@ -138,7 +153,7 @@ export class BookController {
     },
   })
   async deleteBooks(@Body() dto: DeleteBooksDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
     return this.bookService.deleteBooks(ids, user);
   }
 
@@ -149,81 +164,92 @@ export class BookController {
   }
 
   @Post('query')
-  globalQuery(@Body(BookQueryPipe) query: BookQuery, @CurrentUser() user: RequestUser) {
-    return this.bookService.globalQuery(user, query);
+  @KeyReadSafe()
+  globalQuery(
+    @Body(BookQueryPipe) query: BookQuery,
+    @CurrentUser() user: RequestUser,
+    @Query('matchAllTerms', new DefaultValuePipe(false), ParseBoolPipe) matchAllTerms: boolean,
+  ) {
+    return this.bookService.globalQuery(user, query, matchAllTerms);
   }
 
   @Post('bulk-refresh-metadata')
   @RequirePermission(Permission.LibraryEditMetadata)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
-  @Auditable({
-    action: AuditAction.BookBulkMetadataRefresh,
-    resource: AuditResource.Book,
-    description: (req) => {
-      const count = (req.body as { bookIds?: number[] })?.bookIds?.length ?? 0;
-      return `Bulk refreshed metadata for ${count} book${count !== 1 ? 's' : ''}`;
-    },
-  })
-  async bulkRefreshMetadata(@Body() dto: BulkBookIdsDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
-    const stream = this.createSseStream(reply);
-    try {
-      const result = await this.bookService.bulkRefreshMetadata(
-        ids,
-        user,
-        (event) => {
-          stream.send(event);
-        },
-        { isCancelled: stream.isClosed },
-      );
-      if (!stream.isClosed()) {
-        stream.send({ done: true, ...result });
-      }
-    } finally {
-      stream.close();
-    }
+  async bulkRefreshMetadata(@Body() dto: BulkRefreshMetadataDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
+    await this.bulkRuns.startAndStream(reply, {
+      kind: 'book-refresh-metadata',
+      subjectIds: ids,
+      options: dto.ignoreCache === true ? { ignoreCache: true } : {},
+      actor: user,
+      audit: {
+        action: AuditAction.BookBulkMetadataRefresh,
+        resource: AuditResource.Book,
+        description: (count) => `Bulk refreshed metadata for ${count} book${count !== 1 ? 's' : ''}`,
+      },
+    });
   }
 
   @Post('bulk-re-extract-cover')
   @RequirePermission(Permission.LibraryEditMetadata)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
-  @Auditable({
-    action: AuditAction.BookBulkCoverReextract,
-    resource: AuditResource.Book,
-    description: (req) => {
-      const count = (req.body as { bookIds?: number[] })?.bookIds?.length ?? 0;
-      return `Bulk re-extracted covers for ${count} book${count !== 1 ? 's' : ''}`;
-    },
-  })
   async bulkReExtractCover(@Body() dto: BulkBookIdsDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
-    const stream = this.createSseStream(reply);
-    try {
-      const result = await this.bookService.bulkReExtractCover(
-        ids,
-        user,
-        (bookId) => {
-          stream.send({ bookId });
-        },
-        { isCancelled: stream.isClosed },
-      );
-      if (!stream.isClosed()) {
-        stream.send({ done: true, ...result });
-      }
-    } finally {
-      stream.close();
-    }
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
+    await this.bulkRuns.startAndStream(reply, {
+      kind: 'book-re-extract-cover',
+      subjectIds: ids,
+      actor: user,
+      audit: {
+        action: AuditAction.BookBulkCoverReextract,
+        resource: AuditResource.Book,
+        description: (count) => `Bulk re-extracted covers for ${count} book${count !== 1 ? 's' : ''}`,
+      },
+    });
+  }
+
+  @Post('bulk-reset-sort-title')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
+  async bulkResetSortTitle(@Body() dto: BulkBookIdsDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
+    await this.bulkRuns.startAndStream(reply, {
+      kind: 'book-reset-sort-title',
+      subjectIds: ids,
+      actor: user,
+      audit: {
+        action: AuditAction.BookBulkResetSortTitle,
+        resource: AuditResource.Book,
+        description: (count) => `Bulk reset sort titles for ${count} book${count !== 1 ? 's' : ''}`,
+      },
+    });
+  }
+
+  @Post('bulk-embed-audio-cover')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
+  async bulkEmbedAudioCover(@Body() dto: BulkBookIdsDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
+    const ids = await this.bookService.resolveSelectionToIds(dto, user, 'editor');
+    await this.bulkRuns.startAndStream(reply, {
+      kind: 'book-embed-audio-cover',
+      subjectIds: ids,
+      actor: user,
+      audit: {
+        action: AuditAction.BookBulkEmbedAudioCover,
+        resource: AuditResource.Book,
+        description: (count) => `Bulk embedded audiobook covers for ${count} book${count !== 1 ? 's' : ''}`,
+      },
+    });
   }
 
   @Post(':id/re-extract-cover')
   @RequirePermission(Permission.LibraryEditMetadata)
-  reExtractCover(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser, @Query() query?: CoverMediumQueryDto) {
-    return query?.medium
-      ? this.bookService.bulkReExtractCover([id], user, undefined, { medium: query.medium })
-      : this.bookService.bulkReExtractCover([id], user);
+  reExtractCover(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser, @Query() query?: ReExtractCoverQueryDto) {
+    return this.bookService.reExtractCover(id, user, query?.medium, query?.replaceCustom === 'true');
   }
 
   @Post('export')
+  @KeyReadSafe()
   @RequirePermission(Permission.LibraryDownload)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk downloads')
   async exportBooks(@Body() dto: ExportBooksDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
@@ -246,6 +272,7 @@ export class BookController {
   }
 
   @Post('metadata-export/preflight')
+  @KeyReadSafe()
   @RequirePermission(Permission.LibraryDownload)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk downloads')
   metadataExportPreflight(@Body() dto: MetadataExportDto, @CurrentUser() user: RequestUser) {
@@ -253,6 +280,7 @@ export class BookController {
   }
 
   @Post('metadata-export/download')
+  @KeyReadSafe()
   @RequirePermission(Permission.LibraryDownload)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk downloads')
   async downloadMetadataExport(@Body() dto: MetadataExportDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
@@ -347,17 +375,19 @@ export class BookController {
     await this.bookService.updateSensitiveCover(id, dto.sensitiveCover, user);
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
   @Get(':id/cover')
+  @RouteConfig({ compress: false })
   async getCover(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: RequestUser,
     @Res() reply: FastifyReply,
-    @Query() query: CoverReadQueryDto = {},
+    @Query() query: CoverImageQueryDto = {},
     @Headers('if-none-match') ifNoneMatch?: string,
     @Query('hideSensitive', new ParseBoolPipe({ optional: true })) hideSensitive?: boolean,
   ) {
     const sensitive = hideSensitive && (await this.bookService.shouldHideSensitiveCover(id, user));
-    const coverPath = await this.bookService.getCoverPath(id, user, { medium: query.medium, strict: query.strict });
+    const coverPath = await this.bookService.getCoverPath(id, user, { medium: query.medium, strict: query.strict, size: query.size });
     if (!coverPath) throw new NotFoundException(`No cover for book ${id}`);
     if (sensitive) {
       const blurred = await blurSensitiveCover(coverPath);
@@ -381,17 +411,23 @@ export class BookController {
     reply.send(createReadStream(coverPath));
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
   @Get(':id/thumbnail')
+  @RouteConfig({ compress: false })
   async getThumbnail(
     @Param('id', ParseIntPipe) id: number,
     @CurrentUser() user: RequestUser,
     @Res() reply: FastifyReply,
-    @Query() query: CoverReadQueryDto = {},
+    @Query() query: ThumbnailQueryDto = {},
     @Headers('if-none-match') ifNoneMatch?: string,
     @Query('hideSensitive', new ParseBoolPipe({ optional: true })) hideSensitive?: boolean,
   ) {
     const sensitive = hideSensitive && (await this.bookService.shouldHideSensitiveCover(id, user));
-    const thumbnailPath = await this.bookService.getThumbnailPath(id, user, { medium: query.medium, strict: query.strict });
+    const thumbnailPath = await this.bookService.getThumbnailPath(id, user, {
+      medium: query.medium,
+      strict: query.strict,
+      preferredMediaKind: query.preferredMediaKind,
+    });
     if (!thumbnailPath) throw new NotFoundException(`No thumbnail for book ${id}`);
     if (sensitive) {
       const blurred = await blurSensitiveCover(thumbnailPath);
@@ -418,52 +454,39 @@ export class BookController {
   // These MUST come before `:id/*` routes to avoid NestJS matching 'files' as :id.
 
   @Get('files/:fileId/serve')
+  @RouteConfig({ compress: false })
   async serveFile(
     @Param('fileId', ParseIntPipe) fileId: number,
     @CurrentUser() user: RequestUser,
     @Headers('range') rangeHeader: string | undefined,
     @Res() reply: FastifyReply,
+    @Headers('if-range') ifRange?: string,
+    @Headers('if-none-match') ifNoneMatch?: string,
   ) {
-    const { path, size, format, originalFilename } = await this.bookService.getFileInfo(fileId, user);
-    if (resolveAudioMimeType(format)) throw new NotFoundException('File route not found');
-    const mimeType = resolveBookMimeType(format);
-    const filename = originalFilename;
+    const file = await this.bookService.getFileInfo(fileId, user);
+    if (resolveAudioMimeType(file.format)) throw new NotFoundException('File route not found');
 
-    reply.header('Accept-Ranges', 'bytes');
-    reply.header('Content-Disposition', contentDispositionHeader('inline', filename, 'download'));
-    reply.type(mimeType);
-
-    if (rangeHeader) {
-      const match = /bytes=(\d+)-(\d*)/.exec(rangeHeader);
-      if (match) {
-        const start = parseInt(match[1], 10);
-        const end = match[2] ? parseInt(match[2], 10) : size - 1;
-        if (start >= size || end < start || end >= size) {
-          reply.status(416);
-          reply.header('Content-Range', `bytes */${size}`);
-          reply.send();
-          return;
-        }
-        reply.status(206);
-        reply.header('Content-Range', `bytes ${start}-${end}/${size}`);
-        reply.header('Content-Length', end - start + 1);
-        reply.send(createReadStream(path, { start, end }));
-        return;
-      }
-    }
-
-    reply.header('Content-Length', size);
-    reply.send(createReadStream(path));
+    reply.header('Content-Disposition', contentDispositionHeader('inline', file.originalFilename, 'download'));
+    reply.type(resolveBookMimeType(file.format));
+    sendFileResponse(reply, { id: fileId, path: file.path, size: file.size, mtimeMs: file.mtimeMs }, { range: rangeHeader, ifRange, ifNoneMatch });
   }
 
   @Get('files/:fileId/download')
   @RequirePermission(Permission.LibraryDownload)
-  async downloadFile(@Param('fileId', ParseIntPipe) fileId: number, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
+  @RouteConfig({ compress: false })
+  async downloadFile(
+    @Param('fileId', ParseIntPipe) fileId: number,
+    @CurrentUser() user: RequestUser,
+    @Res() reply: FastifyReply,
+    @Headers('range') rangeHeader?: string,
+    @Headers('if-range') ifRange?: string,
+    @Headers('if-none-match') ifNoneMatch?: string,
+  ) {
     const event = 'book.download_file';
     const startedAt = Date.now();
     this.logger.log(`[${event}] [start] fileId=${fileId} userId=${user.id} - download file started`);
     try {
-      const { path, size, format, bookId, mediaOverlayAvailable } = await this.bookService.getFileInfo(fileId, user);
+      const { path, size, mtimeMs, format, bookId, mediaOverlayAvailable } = await this.bookService.getFileInfo(fileId, user);
       const mimeType = resolveBookMimeType(format);
       const filename = await this.bookService.resolveDownloadFilename({
         bookId,
@@ -472,11 +495,9 @@ export class BookController {
         mediaOverlayAvailable,
       });
 
-      reply.header('Accept-Ranges', 'bytes');
       reply.header('Content-Disposition', contentDispositionHeader('attachment', filename, 'download'));
       reply.type(mimeType);
-      reply.header('Content-Length', size);
-      reply.send(createReadStream(path));
+      sendFileResponse(reply, { id: fileId, path, size, mtimeMs }, { range: rangeHeader, ifRange, ifNoneMatch });
       this.logger.log(
         `[${event}] [end] fileId=${fileId} userId=${user.id} durationMs=${Date.now() - startedAt} sizeBytes=${size} - download file completed`,
       );
@@ -492,12 +513,13 @@ export class BookController {
 
   @Get('files/:fileId/audioless-epub/download')
   @RequirePermission(Permission.LibraryDownload)
+  @RouteConfig({ compress: false })
   async downloadAudiolessEpub(@Param('fileId', ParseIntPipe) fileId: number, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
     const event = 'book.download_audioless_epub';
     const startedAt = Date.now();
     this.logger.log(`[${event}] [start] fileId=${fileId} userId=${user.id} - audioless EPUB download started`);
-    let removedEntries = 0;
-    let sanitizedEntries = 0;
+    let removedEntries: number | null = 0;
+    let sanitizedEntries: number | null = 0;
     let sizeBytes = 0;
     let clientDisconnected = false;
     const handleDisconnect = () => {
@@ -511,21 +533,25 @@ export class BookController {
       removedEntries = result.removedEntries;
       sanitizedEntries = result.sanitizedEntries;
       sizeBytes = result.size;
-      const stream = createReadStream(result.path);
+      const stream = result.artifact ? await openDeliveryStream(result.artifact) : createReadStream(result.path);
+      reply.raw.once('close', () => stream.destroy());
       stream.once('close', () => {
         void result.cleanup();
       });
+      if (clientDisconnected || reply.raw.destroyed) {
+        stream.destroy();
+        return;
+      }
 
       reply.raw.setHeader('Content-Type', 'application/epub+zip');
       reply.raw.setHeader('Content-Disposition', contentDispositionHeader('attachment', result.filename, 'download'));
       reply.raw.setHeader('Content-Length', result.size);
-      reply.send(stream);
-
-      if (!clientDisconnected) {
+      stream.once('end', () => {
         this.logger.log(
           `[${event}] [end] fileId=${fileId} userId=${user.id} durationMs=${Date.now() - startedAt} sizeBytes=${sizeBytes} removedEntries=${removedEntries} sanitizedEntries=${sanitizedEntries} hash=${result.koreaderHash.slice(0, 8)} - audioless EPUB download completed`,
         );
-      }
+      });
+      reply.send(stream);
     } catch (err) {
       if (clientDisconnected) {
         this.logger.log(
@@ -601,6 +627,7 @@ export class BookController {
     await this.bookService.deleteFile(fileId, user);
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
   @Get(':id/audio-progress')
   async getAudioProgress(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return (await this.bookService.getAudioProgress(user.id, id, user)) ?? null;
@@ -612,9 +639,35 @@ export class BookController {
     await this.bookService.saveAudioProgress(user.id, id, dto, user);
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
+  @Get(':id/personal-note')
+  @Header('Cache-Control', 'private, no-store')
+  getPersonalNote(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.getPersonalNote(id, user);
+  }
+
+  @ResolvesMergedBook({ params: ['id'] })
   @Patch(':id/personal-note')
   updatePersonalNote(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePersonalNoteDto, @CurrentUser() user: RequestUser) {
     return this.bookService.updatePersonalNote(id, dto, user);
+  }
+
+  @ResolvesMergedBook({ params: ['id'] })
+  @Patch(':id/personal-rating')
+  updatePersonalRating(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePersonalRatingDto, @CurrentUser() user: RequestUser) {
+    return this.bookService.updatePersonalRating(id, dto.rating, user);
+  }
+
+  @ResolvesMergedBook({ params: ['id'] })
+  @Put(':id/cawpile')
+  saveCawpile(@Param('id', ParseIntPipe) id: number, @Body() dto: SaveCawpileDto, @CurrentUser() user: RequestUser) {
+    return this.bookService.saveCawpile(id, dto, user);
+  }
+
+  @ResolvesMergedBook({ params: ['id'] })
+  @Delete(':id/cawpile')
+  removeCawpile(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.removeCawpile(id, user);
   }
 
   @Patch(':id/metadata')
@@ -686,6 +739,8 @@ export class BookController {
     resource: AuditResource.Book,
     getResourceId: (req) => parseInt(req.params['id'], 10),
     description: (req) => `Refreshed metadata for book #${req.params['id']}`,
+    // A preview writes nothing, so recording it would fill the log with refreshes that never happened.
+    when: (req) => (req.query as { preview?: string } | undefined)?.preview !== 'true',
   })
   refreshMetadata(@Param('id', ParseIntPipe) id: number, @Query('preview') preview: string | undefined, @CurrentUser() user: RequestUser) {
     return this.bookService.refreshMetadata(id, preview === 'true', user);
@@ -695,6 +750,12 @@ export class BookController {
   @RequirePermission(Permission.LibraryEditMetadata)
   getMetadataFromFile(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return this.bookService.getMetadataFromFile(id, user);
+  }
+
+  @Get(':id/isbn-candidates')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  getIsbnCandidates(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser): Promise<BookIsbnCandidates> {
+    return this.bookService.getIsbnCandidates(id, user);
   }
 
   @Post(':id/write-and-rename')
@@ -707,6 +768,18 @@ export class BookController {
   })
   writeAndRename(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return this.bookService.writeAndRename(id, user);
+  }
+
+  @Post(':id/embed-audio-cover')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  @Auditable({
+    action: AuditAction.BookEmbedAudioCover,
+    resource: AuditResource.Book,
+    getResourceId: (req) => parseInt(req.params['id'], 10),
+    description: (req) => `Embedded audiobook cover in read-along EPUB of book #${req.params['id']}`,
+  })
+  embedAudioCover(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.embedAudioCover(id, user);
   }
 
   @Get(':id/write-log')
@@ -728,11 +801,17 @@ export class BookController {
     return this.bookService.getBookProgress(user.id, id, user);
   }
 
+  @Get(':id/read-aloud-sync')
+  getReadAloudSync(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    return this.bookService.getReadAloudSync(id, user);
+  }
+
   @Patch(':id/read-aloud-sync')
   updateReadAloudSync(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateReadAloudSyncSettingsDto, @CurrentUser() user: RequestUser) {
     return this.bookService.updateReadAloudSyncMode(id, dto.mode, user);
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
   @Patch(':id/status')
   setReadStatus(@Param('id', ParseIntPipe) id: number, @Body() dto: SetStatusDto, @CurrentUser() user: RequestUser) {
     return this.bookService.setReadStatus(id, dto, user);
@@ -752,12 +831,11 @@ export class BookController {
   })
   async bulkSetStatus(@Body() dto: BulkSetStatusDto, @CurrentUser() user: RequestUser) {
     const ids = await this.bookService.resolveSelectionToIds(dto, user);
-    return this.bookService.bulkSetStatus(ids, dto.status, user);
+    return this.bookService.bulkSetStatus(ids, dto, user);
   }
 
   @Post('bulk-set-rating')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @RequirePermission(Permission.LibraryEditMetadata)
   @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
   @Auditable({
     action: AuditAction.BookBulkSetRating,
@@ -769,8 +847,13 @@ export class BookController {
     },
   })
   async bulkSetRating(@Body() dto: BulkSetRatingDto, @CurrentUser() user: RequestUser) {
-    const ids = await this.bookService.resolveSelectionToIds(dto, user);
-    return this.bookService.bulkSetRating(ids, dto.rating ?? null, user);
+    const ids = dto.bookIds && !dto.query ? dto.bookIds : await this.bookService.resolveSelectionToIds(dto, user);
+    try {
+      await this.bookService.bulkSetRating(ids, dto.rating ?? null, user);
+    } catch (error) {
+      if (error instanceof ForbiddenException) throw new NotFoundException('One or more books were not found');
+      throw error;
+    }
   }
 
   @Post('bulk-set-metadata')
@@ -846,45 +929,8 @@ export class BookController {
   }
 
   @Get(':id')
-  getDetail(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
-    return this.bookService.getDetail(id, user);
-  }
-
-  private createSseStream(reply: FastifyReply): {
-    send: (event: object) => void;
-    isClosed: () => boolean;
-    close: () => void;
-  } {
-    let disconnected = false;
-    const markDisconnected = () => {
-      disconnected = true;
-    };
-
-    reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    reply.raw.on('close', markDisconnected);
-    reply.raw.on('aborted', markDisconnected);
-
-    const isClosed = () => disconnected || reply.raw.destroyed || reply.raw.writableEnded;
-    const send = (event: object) => {
-      if (isClosed()) {
-        throw new Error('SSE stream closed');
-      }
-      reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-    };
-
-    const close = () => {
-      reply.raw.off('close', markDisconnected);
-      reply.raw.off('aborted', markDisconnected);
-      if (!isClosed()) {
-        reply.raw.end();
-      }
-    };
-
-    return { send, isClosed, close };
+  getDetail(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser, @Query('deferReadAloudSync') deferReadAloudSync?: string) {
+    return this.bookService.getDetail(id, user, { deferReadAloudSync: deferReadAloudSync === 'true' });
   }
 
   private parseBookIdsQuery(raw: string | undefined): number[] {

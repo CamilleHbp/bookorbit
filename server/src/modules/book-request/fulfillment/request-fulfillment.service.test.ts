@@ -4,7 +4,7 @@ import { NotificationType, UNSETTLED_BOOK_REQUEST_DOWNLOAD_STATUSES, WORKER_WRIT
 import type { RequestUser } from '../../../common/types/request-user';
 import type { BookRequestDownloadRow, BookRequestRow } from '../../../db/schema';
 import { newznabClientKey } from '../indexers/adapters/newznab.adapter';
-import { IndexerSearchException } from '../indexers/indexer-adapter';
+import { IndexerRetryExhaustedException, IndexerSearchException } from '../indexers/indexer-adapter';
 import { RequestFulfillmentService } from './request-fulfillment.service';
 
 const INFO_HASH = 'c9e15763f722f23e98a29decdfae341b98d53056';
@@ -42,6 +42,7 @@ function joined(overrides: Partial<BookRequestRow> = {}) {
     requesterUsername: 'bob',
     requesterName: 'Bob',
     decidedByUsername: null,
+    decidedByName: null,
     targetLibraryName: 'Books',
   };
 }
@@ -81,7 +82,7 @@ function makeService(
     ...overrides.clients,
   };
   const adapter = { add: vi.fn().mockResolvedValue({ clientKey: INFO_HASH }) };
-  const registry = { require: vi.fn().mockReturnValue(adapter) };
+  const registry = { find: vi.fn().mockReturnValue(undefined), require: vi.fn().mockReturnValue(adapter) };
   const direct = { add: vi.fn().mockResolvedValue({ clientKey: INFO_HASH }) };
   const indexers = {
     resolveConfig: vi.fn().mockResolvedValue({ id: 9, name: 'tracker', adapterType: 'torznab' }),
@@ -118,6 +119,7 @@ function makeService(
     notifier as never,
     gateway as never,
     events as never,
+    { canSee: vi.fn().mockResolvedValue(false) } as never,
   );
 
   return {
@@ -139,8 +141,14 @@ function makeService(
 }
 
 describe('RequestFulfillmentService.grab', () => {
+  it('withholds the saved library name from a moderator without library access', async () => {
+    const { service } = makeService();
+    const result = await service.grab(7, { magnet: MAGNET }, user());
+    expect(result).toMatchObject({ targetLibraryId: 2, targetLibraryName: null });
+  });
+
   it('records the attempt before calling the client, so an add never outlives its row', async () => {
-    const { service, downloads, adapter } = makeService();
+    const { service, downloads, adapter, events } = makeService();
 
     await service.grab(7, { magnet: MAGNET }, user());
 
@@ -148,6 +156,8 @@ describe('RequestFulfillmentService.grab', () => {
       expect.objectContaining({ requestId: 7, source: 'magnet', clientKey: INFO_HASH, status: 'queued', releaseTitle: 'Dune' }),
     );
     expect(downloads.create.mock.invocationCallOrder[0]).toBeLessThan(adapter.add.mock.invocationCallOrder[0]);
+    expect(events.emit).toHaveBeenCalledWith('book-request.download.queued');
+    expect(events.emit.mock.invocationCallOrder[0]).toBeGreaterThan(downloads.create.mock.invocationCallOrder[0]);
   });
 
   it('marks who grabbed it, because only an unattended attempt may be retried unattended', async () => {
@@ -168,6 +178,34 @@ describe('RequestFulfillmentService.grab', () => {
     const { service, adapter } = makeService();
     await service.grab(7, { magnet: `  ${MAGNET}\n` }, user());
     expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ magnet: MAGNET, clientKey: INFO_HASH }), expect.anything());
+  });
+
+  it('files a hand-pasted magnet under the default category, since nothing says it is a comic', async () => {
+    const { service, adapter } = makeService({
+      clients: {
+        resolveConfig: vi
+          .fn()
+          .mockResolvedValue({ id: 4, adapterType: 'qbittorrent', category: 'bookorbit', audiobookCategory: null, comicCategory: 'comics' }),
+      },
+    });
+
+    await service.grab(7, { magnet: MAGNET }, user());
+
+    expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit' }), expect.anything());
+  });
+
+  it('files a hand-uploaded .torrent of comic archives under the comic category, from its file list', async () => {
+    const { service, adapter } = makeService({
+      clients: {
+        resolveConfig: vi
+          .fn()
+          .mockResolvedValue({ id: 4, adapterType: 'qbittorrent', category: 'bookorbit', audiobookCategory: null, comicCategory: 'comics' }),
+      },
+    });
+
+    await service.grab(7, { torrentFileBase64: torrentBytes('saga-01.cbz').toString('base64'), torrentFileName: 'saga.torrent' }, user());
+
+    expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'comics' }), expect.anything());
   });
 
   /** The size of what the release carries; a magnet does not state one, so it stays null. */
@@ -228,7 +266,7 @@ describe('RequestFulfillmentService.grab', () => {
 
     await expect(service.grab(7, { magnet: MAGNET }, user())).rejects.toMatchObject({
       status: 503,
-      response: { errorCode: 'GRAB_CLIENT_UNAVAILABLE' },
+      response: { errorCode: 'GRAB_CLIENT_UNAVAILABLE', errorMeta: { client: 'qbit' } },
     });
 
     expect(adapter.add).toHaveBeenCalledTimes(1);
@@ -330,6 +368,25 @@ describe('RequestFulfillmentService.grab', () => {
     expect(downloads.create).not.toHaveBeenCalled();
   });
 
+  /**
+   * A client that stages its own files lands them under a root BookOrbit owns, so it has no import
+   * root to declare and is saved without mappings by design. The rule that lets it be saved without
+   * one has to let it grab without one too, or the saved config can never be used.
+   */
+  it('grabs through a staging client that has no path mapping', async () => {
+    const { service, downloads, registry } = makeService({
+      clients: {
+        findOne: vi.fn().mockResolvedValue({ id: 4, name: 'torbox', adapterType: 'torbox', enabled: true, pathMappings: [] }),
+        resolveConfig: vi.fn().mockResolvedValue({ id: 4, adapterType: 'torbox' }),
+      },
+    });
+    registry.find.mockReturnValue({ stage: vi.fn() });
+
+    await service.grab(7, { downloadClientId: 4, magnet: MAGNET }, user());
+
+    expect(downloads.create).toHaveBeenCalledWith(expect.objectContaining({ downloadClientId: 4 }));
+  });
+
   it('404s an unknown request', async () => {
     const { service } = makeService({ requests: { findById: vi.fn().mockResolvedValue(undefined) } });
     await expect(service.grab(7, { magnet: MAGNET }, user())).rejects.toThrow(NotFoundException);
@@ -372,6 +429,111 @@ describe('RequestFulfillmentService.grab from a picked release', () => {
         source: 'torrent_file',
       }),
     );
+  });
+
+  describe('category', () => {
+    const categories = {
+      id: 4,
+      adapterType: 'qbittorrent',
+      category: 'bookorbit',
+      audiobookCategory: 'bookorbit-audio',
+      comicCategory: 'bookorbit-comics',
+    };
+
+    function grabbing(release: object, torrent: Buffer, request: Partial<BookRequestRow> = {}, config: object = categories) {
+      return makeService({
+        requests: { findById: vi.fn().mockResolvedValue(joined(request)) },
+        clients: { resolveConfig: vi.fn().mockResolvedValue(config) },
+        releases: { find: vi.fn().mockReturnValue(release) },
+        indexerAdapter: { fetchTorrentFile: vi.fn().mockResolvedValue(torrent) },
+      });
+    }
+
+    it('files an audiobook request under the audiobook category', async () => {
+      const { service, adapter } = grabbing({ ...RELEASE, title: 'Dune [M4B]', format: 'm4b' }, torrentBytes('dune.m4b'), { mediaKind: 'audiobook' });
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit-audio' }), expect.anything());
+    });
+
+    it('files a comic archive on an ebook request under the comic category', async () => {
+      const { service, adapter } = grabbing({ ...RELEASE, title: 'Saga 01 [CBZ]', format: 'cbz' }, torrentBytes('saga-01.cbz'), {
+        mediaKind: 'ebook',
+      });
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit-comics' }), expect.anything());
+    });
+
+    it('trusts the files over the stated format: a CBZ-titled release of EPUBs is not a comic', async () => {
+      const { service, adapter } = grabbing({ ...RELEASE, title: 'Saga 01 [CBZ]', format: 'cbz' }, torrentBytes('saga-01.epub'), {
+        mediaKind: 'ebook',
+      });
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit' }), expect.anything());
+    });
+
+    it('keeps a release mixing comics and ebooks under the default category', async () => {
+      const { service, adapter } = grabbing({ ...RELEASE, format: 'cbz' }, multiFileTorrent(['Saga 01.cbz', 'Saga Companion.epub']), {
+        mediaKind: 'ebook',
+      });
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit' }), expect.anything());
+    });
+
+    it('files any other ebook release under the default category', async () => {
+      const { service, adapter } = grabbing(RELEASE, torrentBytes(), { mediaKind: 'ebook' });
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit' }), expect.anything());
+    });
+
+    it('falls back to the default category for a medium with no override', async () => {
+      const { service, adapter } = grabbing(
+        { ...RELEASE, title: 'Dune [M4B]', format: 'm4b' },
+        torrentBytes('dune.m4b'),
+        { mediaKind: 'audiobook' },
+        {
+          ...categories,
+          audiobookCategory: null,
+        },
+      );
+
+      await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+      expect(adapter.add).toHaveBeenCalledWith(expect.objectContaining({ category: 'bookorbit' }), expect.anything());
+    });
+  });
+
+  it('keeps the release page and the request to review it on the attempt', async () => {
+    const { service, downloads } = makeService({
+      releases: { find: vi.fn().mockReturnValue({ ...RELEASE, infoUrl: 'https://tracker.example.com/details/1' }) },
+      indexerAdapter: { fetchTorrentFile: vi.fn().mockResolvedValue(torrentBytes()) },
+    });
+
+    await service.grab(7, { indexerId: 9, releaseGuid: 'r-1', holdForReview: true }, user());
+
+    expect(downloads.create).toHaveBeenCalledWith(
+      expect.objectContaining({ releaseInfoUrl: 'https://tracker.example.com/details/1', holdForReview: true }),
+    );
+  });
+
+  it('files a grab on its score unless the sender asked to review it', async () => {
+    const { service, downloads } = makeService({
+      releases: { find: vi.fn().mockReturnValue(RELEASE) },
+      indexerAdapter: { fetchTorrentFile: vi.fn().mockResolvedValue(torrentBytes()) },
+    });
+
+    await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+    expect(downloads.create).toHaveBeenCalledWith(expect.objectContaining({ releaseInfoUrl: null, holdForReview: false }));
   });
 
   it('hands a magnet redirect from a Torznab download endpoint to the torrent client', async () => {
@@ -466,6 +628,24 @@ describe('RequestFulfillmentService.grab from a picked release', () => {
       expect.objectContaining({ nzbFile: nzb, nzbFileName: 'Dune - Frank Herbert [EPUB].nzb', clientKey }),
       expect.anything(),
     );
+  });
+
+  it.each([true, false])('does not restart an exhausted NZB retry budget (automated=%s)', async (automated) => {
+    const exhausted = new IndexerRetryExhaustedException('throttled', 'The indexer is still rate limiting us');
+    const fetchNzbFile = vi.fn().mockRejectedValue(exhausted);
+    const { service, downloads, adapter } = makeService({
+      releases: { find: vi.fn().mockReturnValue(RELEASE) },
+      indexers: { resolveConfig: vi.fn().mockResolvedValue({ id: 9, name: 'usenet', adapterType: 'newznab' }) },
+      indexerAdapter: { fetchNzbFile },
+    });
+
+    await expect(service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, automated ? null : user())).rejects.toMatchObject({
+      response: { errorCode: 'GRAB_SOURCE_UNAVAILABLE', statusCode: 503 },
+      cause: exhausted,
+    });
+    expect(fetchNzbFile).toHaveBeenCalledTimes(1);
+    expect(downloads.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: 'nzb_file', status: 'failed', automated }));
+    expect(adapter.add).not.toHaveBeenCalled();
   });
 
   it('inspects the torrent without creating an attempt and reuses it for the following grab', async () => {
@@ -758,6 +938,47 @@ describe('RequestFulfillmentService.grab from a picked release', () => {
     const payload = adapter.add.mock.calls[0]?.[0];
     expect(payload).not.toHaveProperty('seedRatioGoal');
     expect(payload).toHaveProperty('seedTimeMinutes', 90);
+  });
+
+  it.each([
+    { transport: 'torrent', inspected: false },
+    { transport: 'torrent', inspected: true },
+    { transport: 'magnet', inspected: false },
+    { transport: 'magnet', inspected: true },
+  ])('omits both tracker limits for a disabled source ($transport, inspected=$inspected)', async ({ transport, inspected }) => {
+    const fetchTorrentFile = vi.fn().mockResolvedValue(torrentBytes());
+    const resolveSeedPolicy = vi.fn().mockResolvedValue({
+      id: 9,
+      adapterType: 'torznab',
+      seedsBack: true,
+      applyTrackerSeedGoals: true,
+      seedRatioGoal: null,
+      seedTimeMinutes: null,
+    });
+    const { service, adapter } = makeService({
+      releases: {
+        find: vi.fn().mockReturnValue({ ...RELEASE, seedRatioGoal: 1, seedTimeMinutes: 4320, ...(transport === 'magnet' ? { magnet: MAGNET } : {}) }),
+      },
+      indexers: { resolveSeedPolicy },
+      indexerAdapter: { fetchTorrentFile },
+    });
+
+    if (inspected) await service.inspectRelease(7, { indexerId: 9, releaseGuid: 'r-1' });
+    resolveSeedPolicy.mockResolvedValue({
+      id: 9,
+      adapterType: 'torznab',
+      seedsBack: true,
+      applyTrackerSeedGoals: false,
+      seedRatioGoal: null,
+      seedTimeMinutes: null,
+    });
+    await service.grab(7, { indexerId: 9, releaseGuid: 'r-1' }, user());
+
+    expect(resolveSeedPolicy).toHaveBeenCalledExactlyOnceWith(9);
+    expect(adapter.add).toHaveBeenCalledTimes(1);
+    expect(adapter.add.mock.calls[0]?.[0]).not.toHaveProperty('seedRatioGoal');
+    expect(adapter.add.mock.calls[0]?.[0]).not.toHaveProperty('seedTimeMinutes');
+    expect(fetchTorrentFile).toHaveBeenCalledTimes(transport === 'torrent' ? 1 : 0);
   });
 
   it('uses current policy after an inspection cache hit without fetching bytes again', async () => {
@@ -1106,7 +1327,29 @@ describe('RequestFulfillmentService.failDownload', () => {
     expect(notifier.notifyResponsible).toHaveBeenCalledWith(
       { id: 7, selfServe: false },
       NotificationType.BookRequestFailed,
-      expect.objectContaining({ meta: { requestId: 7, downloadId: 11 } }),
+      expect.objectContaining({ actionUrl: '/requests/7?tab=all', meta: expect.objectContaining({ requestId: 7, downloadId: 11 }) }),
+    );
+  });
+
+  /** The prose is still written, so a client that does not know the code keeps showing it. */
+  it('records a classified failure with its code and parameters beside the reason', async () => {
+    const { service, requests, notifier } = makeService();
+
+    await service.failDownload({ id: 11, requestId: 7 } as BookRequestDownloadRow, 'The downloaded content is not readable at /data/torrents/Dune', {
+      code: 'DOWNLOAD_UNREADABLE',
+      meta: { path: '/data/torrents/Dune' },
+    });
+
+    expect(requests.updateIf).toHaveBeenCalledWith(7, WORKER_WRITABLE_BOOK_REQUEST_STATUSES, {
+      status: 'failed',
+      statusReason: 'The downloaded content is not readable at /data/torrents/Dune',
+      failureCode: 'DOWNLOAD_UNREADABLE',
+      failureMeta: { path: '/data/torrents/Dune' },
+    });
+    expect(notifier.notifyResponsible).toHaveBeenCalledWith(
+      expect.anything(),
+      NotificationType.BookRequestFailed,
+      expect.objectContaining({ meta: expect.objectContaining({ code: 'DOWNLOAD_UNREADABLE', codeMeta: { path: '/data/torrents/Dune' } }) }),
     );
   });
 

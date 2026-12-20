@@ -1,7 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
-import { ANNOTATION_POSITION_FORMATS, ANNOTATION_STYLES, type AnnotationPositionFormat } from '../annotation.constants';
+import { ANNOTATION_BULK_ACTIONS, type AnnotationBulkAction } from '@bookorbit/types';
+
+import { ANNOTATION_RETRYABLE_POSITION_FORMATS, ANNOTATION_STYLES, type AnnotationPositionFormat } from '../annotation.constants';
 
 export class AnnotationHubQueryDto {
   @IsOptional()
@@ -125,8 +127,8 @@ export class AnnotationBulkDto {
   @Min(1, { each: true })
   ids!: number[];
 
-  @IsIn(['trash', 'restore', 'restyle'])
-  action!: 'trash' | 'restore' | 'restyle';
+  @IsIn(ANNOTATION_BULK_ACTIONS)
+  action!: AnnotationBulkAction;
 
   @IsOptional()
   @IsString()
@@ -140,6 +142,6 @@ export class AnnotationBulkDto {
 }
 
 export class AnnotationPositionRetryDto {
-  @IsIn(ANNOTATION_POSITION_FORMATS)
+  @IsIn(ANNOTATION_RETRYABLE_POSITION_FORMATS)
   format!: AnnotationPositionFormat;
 }

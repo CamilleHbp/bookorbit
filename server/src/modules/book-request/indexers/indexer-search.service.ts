@@ -1,5 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { canonicalizeBookRequestIsbn, compareByTier, MAX_BOOK_REQUEST_SEARCH_ISBNS, releaseProfileIsActive } from '@bookorbit/types';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  canonicalizeBookRequestIsbn,
+  compareByTier,
+  isBookRequestMediaKind,
+  MAX_BOOK_REQUEST_SEARCH_ISBNS,
+  releaseProfileIsActive,
+} from '@bookorbit/types';
 import type {
   BookRequestMediaKind,
   IndexerSearchQuery,
@@ -15,10 +21,12 @@ import { sanitizeLogValue } from '../../../common/utils/log-sanitize.utils';
 import { withDeadline } from '../../../common/utils/with-deadline.utils';
 import type { BookRequestRow } from '../../../db/schema';
 import { RequestAutomationSettingsService } from '../fulfillment/request-automation-settings.service';
+import { RETIRED_MEDIUM_REFUSAL } from '../retired-media';
 import { IndexerSearchException, type ReleaseCandidate, type ReleaseQuery, type ResolvedIndexerConfig } from './indexer-adapter';
 import { IndexerConfigService } from './indexer-config.service';
 import { IndexerOperationLock } from './indexer-operation-lock';
 import { IndexerRegistry } from './indexer-registry';
+import { indexerSecrets, withSafeInfoUrl } from './release-info-url';
 import { rejectRelease, scoreRelease, toReleaseItem, type ScoredRelease, type ScoringRequest } from './release-scoring';
 import { buildSearchText } from './search-text';
 
@@ -68,6 +76,9 @@ export class IndexerSearchService {
   ) {}
 
   async search(request: BookRequestRow, options: IndexerSearchOptions = {}): Promise<ReleaseSearchResult> {
+    const mediaKind = request.mediaKind;
+    if (!isBookRequestMediaKind(mediaKind)) throw new BadRequestException(RETIRED_MEDIUM_REFUSAL);
+
     const searchKey = JSON.stringify({ overrides: options.overrides ?? null, indexerMode: options.indexerMode ?? 'all' });
     const cacheKey = `${request.id}:${searchKey}`;
     const cached = this.cache.get(cacheKey);
@@ -80,8 +91,8 @@ export class IndexerSearchService {
     // source switched off" need opposite fixes.
     const [configs, sources] = await Promise.all([this.indexers.resolveEnabledConfigs(), this.indexers.countSources()]);
     const { profiles } = await this.automationSettings.get();
-    const tiers = profiles[request.mediaKind] ?? [];
-    const { scoringRequest, availableIsbns } = prepareScoringRequest(request, tiers, options.overrides);
+    const tiers = profiles[mediaKind] ?? [];
+    const { scoringRequest, availableIsbns } = prepareScoringRequest({ ...request, mediaKind }, tiers, options.overrides);
     const query = toQuery(scoringRequest);
 
     // A source that does not carry the requested medium is left out of the search rather than
@@ -186,12 +197,14 @@ export class IndexerSearchService {
       item: toReleaseItem(entry.scored, entry.indexerName, scoringRequest),
       managerPriority: entry.managerPriority,
     }));
-    // An unreported seeder count sorts below a stated one rather than above every zero.
+    // An unreported seeder count sorts below a stated one rather than above every zero. Completed
+    // downloads come last: a copy many people finished is the safer of two otherwise equal ones.
     items.sort(
       (a, b) =>
         compareByTier(a.item.tier, b.item.tier) ||
         b.item.score - a.item.score ||
         (b.item.seeders ?? -1) - (a.item.seeders ?? -1) ||
+        (b.item.grabs ?? -1) - (a.item.grabs ?? -1) ||
         (a.managerPriority ?? Number.MAX_SAFE_INTEGER) - (b.managerPriority ?? Number.MAX_SAFE_INTEGER),
     );
     const releases = items.slice(0, MAX_MERGED_RELEASES).map(({ item }) => item);
@@ -417,7 +430,10 @@ export class IndexerSearchService {
           () => new IndexerSearchException('timeout', `${config.name} did not answer in time`),
         );
       }
-      return { config, releases, query: indexerQuery };
+      // Vetted here rather than in each adapter, so a plugin is held to the same rule as the
+      // built-ins and a candidate refreshed for a grab is held to it a second time.
+      const secrets = indexerSecrets(config);
+      return { config, releases: releases.map((release) => withSafeInfoUrl(release, secrets)), query: indexerQuery };
     } catch (error) {
       const failure: IndexerSearchFailure = error instanceof IndexerSearchException ? error.failure : 'error';
       const message = error instanceof Error ? error.message : String(error);
@@ -481,17 +497,20 @@ function toQuery(request: ScoringRequest): ReleaseQuery {
 }
 
 function prepareScoringRequest(
-  request: BookRequestRow,
+  request: BookRequestRow & { mediaKind: BookRequestMediaKind },
   tiers: readonly ReleaseTier[],
   overrides?: ReleaseSearchOverrides,
 ): { scoringRequest: ScoringRequest; availableIsbns: string[] } {
   const requestIdentifiers = bookRequestSearchIsbns(request);
   const activeIsbn = overrides?.isbn !== undefined ? overrides.isbn : (requestIdentifiers[0] ?? null);
   const availableIsbns = activeIsbn && !requestIdentifiers.includes(activeIsbn) ? [activeIsbn, ...requestIdentifiers] : requestIdentifiers;
+  const usesRequestTitle = overrides?.title === undefined;
   return {
     scoringRequest: {
       title: overrides?.title ?? request.title,
       authors: overrides?.authors ?? request.authors ?? [],
+      seriesName: usesRequestTitle ? request.seriesName : null,
+      seriesIndex: usesRequestTitle ? request.seriesIndex : null,
       isbn13: activeIsbn,
       isbn10: null,
       isbns: activeIsbn ? [activeIsbn] : [],

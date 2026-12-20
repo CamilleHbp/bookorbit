@@ -348,7 +348,35 @@ describe('AudiolessEpubService', () => {
     expect(stripped.removedEntries).toBe(4);
   });
 
-  it('rewrites entry names that escape the archive root', async () => {
+  describe('narration the manifest never lists', () => {
+    // A producer can pack audiobook tracks it did not align next to the ones it did, so the manifest
+    // declares audio and the media-type scan alone would leave the rest behind as if it were text.
+    const unmapped = (): Entry[] => [
+      ...readaloudEntries(),
+      { name: 'OEBPS/audio/00-intro.mp3', content: Buffer.alloc(2048, 3) },
+      { name: 'OEBPS/Audio/99-Interview.M4B', content: Buffer.alloc(2048, 4) },
+      { name: 'OEBPS/smil/orphan.smil', content: smilFor(1) },
+      { name: 'OEBPS/images/unlisted.jpg', content: Buffer.from('jpegbytes') },
+    ];
+
+    it('removes unlisted audio and SMIL entries but leaves other unlisted files alone', async () => {
+      const stripped = await strip(service, await fixture('unmapped-tracks', unmapped()));
+
+      expect(stripped.names.some((name) => /\.(mp3|m4b|smil)$/i.test(name))).toBe(false);
+      expect(stripped.names).toContain('OEBPS/images/unlisted.jpg');
+      expect(stripped.removedEntries).toBe(7);
+    });
+
+    it('does not count unlisted tracks toward the output limit', async () => {
+      const path = await fixture('unmapped-limit', unmapped());
+
+      const stripped = await strip(makeService({ maxOutputBytes: 3072 }), path);
+
+      expect(stripped.removedEntries).toBe(7);
+    });
+  });
+
+  it('rejects entry names that escape the archive root', async () => {
     const path = join(dir, 'unsafe-paths.epub');
     await buildRawZip(path, [
       ...readaloudEntries(),
@@ -359,11 +387,7 @@ describe('AudiolessEpubService', () => {
     const source = await unzipper.Open.file(path);
     expect(source.files.map((file) => file.path)).toEqual(expect.arrayContaining(['../../evil.txt', '/absolute.txt']));
 
-    const stripped = await strip(service, path);
-
-    expect(stripped.names.some((name) => name.startsWith('/') || name.includes('..'))).toBe(false);
-    expect(stripped.names).toEqual(expect.arrayContaining(['evil.txt', 'absolute.txt', 'escape.xhtml']));
-    expect(stripped.sanitizedEntries).toBe(3);
+    await expect(service.createArchive(path)).rejects.toThrow('Unsafe archive entry');
   });
 
   it('passes through an EPUB that has no media overlay', async () => {
@@ -423,7 +447,7 @@ describe('AudiolessEpubService', () => {
       const padded = READALOUD_OPF.replace('</metadata>', `<meta property="pad">${'x'.repeat(4096)}</meta></metadata>`);
       const path = await fixture('huge-opf', readaloudEntries({ opf: padded }));
 
-      await expect(makeService({ maxMetadataBytes: 1024 }).createArchive(path)).rejects.toThrow(/OPF is \d+ bytes/);
+      await expect(makeService({ maxMetadataBytes: 1024 }).createArchive(path)).rejects.toThrow(/EPUB resource exceeds inspection limit/);
     });
 
     it('rejects a container.xml larger than the metadata limit', async () => {
@@ -431,7 +455,7 @@ describe('AudiolessEpubService', () => {
       const entries = readaloudEntries().map((entry) => (entry.name === 'META-INF/container.xml' ? { ...entry, content: padded } : entry));
       const path = await fixture('huge-container', entries);
 
-      await expect(makeService({ maxMetadataBytes: 1024 }).createArchive(path)).rejects.toThrow(/container\.xml is \d+ bytes/);
+      await expect(makeService({ maxMetadataBytes: 1024 }).createArchive(path)).rejects.toThrow(/EPUB resource exceeds inspection limit/);
     });
 
     it('rejects when the retained text would exceed the output limit', async () => {

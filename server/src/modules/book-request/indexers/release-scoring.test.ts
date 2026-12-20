@@ -5,6 +5,8 @@ function request(overrides: Partial<ScoringRequest> = {}): ScoringRequest {
   return {
     title: 'Dune',
     authors: ['Frank Herbert'],
+    seriesName: null,
+    seriesIndex: null,
     isbn13: null,
     isbn10: null,
     isbns: [],
@@ -42,9 +44,41 @@ describe('rejectRelease', () => {
     expect(rejectRelease(release({ format: 'epub' }), request({ mediaKind: 'audiobook' }))).toContain('not a audiobook format');
   });
 
-  it('accepts pdf for both ebooks and comics', () => {
+  it('accepts pdf as an ebook format', () => {
     expect(rejectRelease(release({ format: 'pdf' }), request({ mediaKind: 'ebook' }))).toBeNull();
-    expect(rejectRelease(release({ format: 'pdf' }), request({ mediaKind: 'comic' }))).toBeNull();
+  });
+
+  it.each(['cbz', 'cbr', 'cb7', 'cbx'])('accepts %s for non-audio requests but rejects it for audiobooks', (format) => {
+    const candidate = release({ format, title: `Saga [${format.toUpperCase()}]` });
+    expect(rejectRelease(candidate, request())).toBeNull();
+    expect(rejectRelease(candidate, request({ mediaKind: 'audiobook' }))).toContain('not a audiobook format');
+  });
+
+  it('recognizes comic archives from scene names when the provider omits the format', () => {
+    const candidate = release({ title: 'Saga - Brian K Vaughan [CBZ]', format: undefined });
+    const criteria = request({ title: 'Saga', authors: ['Brian K Vaughan'], preferredFormats: ['cbz'] });
+    expect(rejectRelease(candidate, criteria)).toBeNull();
+    expect(toReleaseItem(scoreRelease(candidate, criteria), 'example', criteria)).toMatchObject({ format: 'cbz', formats: ['cbz'] });
+  });
+
+  it('accepts mixed book and comic formats while keeping audio-only releases out', () => {
+    expect(rejectRelease(release({ format: 'CBR PDF' }), request())).toBeNull();
+    expect(rejectRelease(release({ format: 'CBZ EPUB' }), request())).toBeNull();
+    expect(rejectRelease(release({ format: 'm4b mp3', title: 'Saga' }), request())).toContain('not a ebook format');
+  });
+
+  it('matches a comic format preference and release profile for a non-audio request', () => {
+    const criteria = request({
+      title: 'Saga',
+      authors: ['Brian K Vaughan'],
+      preferredFormats: ['cbz'],
+      tiers: [{ id: 'comic', name: 'Comic archives', conditions: { formats: ['cbz', 'cbr'] } }],
+    });
+    const candidate = release({ format: 'cbz', title: 'Saga - Brian K Vaughan [CBZ]' });
+    expect(rejectRelease(candidate, criteria)).toBeNull();
+    const scored = scoreRelease(candidate, criteria);
+    expect(pointsFor(scored, 'preferredFormat')).toBeGreaterThan(0);
+    expect(toReleaseItem(scored, 'example', criteria)).toMatchObject({ tier: 0, formats: ['cbz'] });
   });
 
   it('compares only the language subtag, so eng and en agree', () => {
@@ -183,6 +217,89 @@ describe('scoreRelease', () => {
     const scored = scoreRelease(
       release({ title: 'George Orwell - 1984 (Retail EPUB)', seeders: null }),
       request({ title: '1984', authors: ['George Orwell'] }),
+    );
+
+    expect(pointsFor(scored, 'authorMatch')).toBe(61);
+  });
+
+  it('removes the match points from a different volume of the requested series', () => {
+    const asked = request({ title: 'Example Title', authors: ['Author Name'], seriesName: 'Example Title', seriesIndex: 1 });
+    const wrongVolume = scoreRelease(release({ title: 'Example Title 3 - Author Name [M4B]', format: 'm4b' }), asked);
+    const requestedVolume = scoreRelease(release({ title: 'Example Title 1 - Author Name [M4B]', format: 'm4b' }), asked);
+    const unnumbered = scoreRelease(release({ title: 'Example Title - Author Name [M4B]', format: 'm4b' }), asked);
+
+    expect(pointsFor(wrongVolume, 'titleMatch')).toBe(0);
+    expect(wrongVolume.score).toBeLessThan(50);
+    expect(pointsFor(requestedVolume, 'authorMatch')).toBe(61);
+    expect(pointsFor(unnumbered, 'authorMatch')).toBe(61);
+  });
+
+  /** A tracker that states the series outright is believed over a number guessed out of the name. */
+  describe('a series position the source states', () => {
+    const asked = request({ title: 'Be Still My Vampire Heart', authors: ['Kerrelyn Sparks'], seriesName: 'Love at Stake', seriesIndex: 3 });
+    const title = 'Kerrelyn Sparks - Be Still My Vampire Heart [M4B]';
+
+    it('removes the match points from a stated different volume', () => {
+      const scored = scoreRelease(release({ title, format: 'm4b', series: [{ name: 'Love at Stake', position: '4' }] }), asked);
+      expect(pointsFor(scored, 'titleMatch')).toBe(0);
+    });
+
+    it('keeps them for the stated requested volume, however the source pads it', () => {
+      const scored = scoreRelease(release({ title, format: 'm4b', series: [{ name: 'love at stake', position: '03' }] }), asked);
+      expect(pointsFor(scored, 'authorMatch')).toBe(61);
+    });
+
+    it('keeps them for a pack whose stated range holds the requested book, whatever its name suggests', () => {
+      const pack = release({
+        title: 'Love at Stake Book 1-16 - Kerrelyn Sparks [M4B]',
+        format: 'm4b',
+        series: [{ name: 'Love at Stake', position: '1-16, 13.5' }],
+      });
+      const unstated = release({ title: 'Love at Stake Book 1-16 - Kerrelyn Sparks [M4B]', format: 'm4b' });
+      const packAsked = request({ ...asked, title: 'Love at Stake' });
+
+      expect(pointsFor(scoreRelease(pack, packAsked), 'titleMatch') ?? pointsFor(scoreRelease(pack, packAsked), 'authorMatch')).toBeGreaterThan(0);
+      expect(pointsFor(scoreRelease(unstated, packAsked), 'titleMatch')).toBe(0);
+    });
+
+    it('removes them from a pack whose stated range leaves the requested book out', () => {
+      const scored = scoreRelease(release({ title, format: 'm4b', series: [{ name: 'Love at Stake', position: '5-8' }] }), asked);
+      expect(pointsFor(scored, 'titleMatch')).toBe(0);
+    });
+
+    /**
+     * Seen live on 2026-12-01: "Threshing Day" is The Empyrean 3.5, the request form stored it as 3,
+     * and the tracker's stated 3.5 marked the right release as another volume.
+     */
+    it('keeps them for a half-numbered book the request could only store as a whole number', () => {
+      const novella = request({ title: 'Threshing Day', authors: ['Rebecca Yarros'], seriesName: 'The Empyrean', seriesIndex: 3 });
+      const stated = (position: string) =>
+        scoreRelease(
+          release({ title: 'Rebecca Yarros - Threshing Day [M4B]', format: 'm4b', series: [{ name: 'The Empyrean', position }] }),
+          novella,
+        );
+
+      expect(pointsFor(stated('3.5'), 'authorMatch')).toBe(61);
+      expect(pointsFor(stated('1-2, 3.5'), 'authorMatch')).toBe(61);
+      expect(pointsFor(stated('3.5-5'), 'authorMatch')).toBe(61);
+      expect(pointsFor(stated('2.5'), 'titleMatch')).toBe(0);
+      expect(pointsFor(stated('4'), 'titleMatch')).toBe(0);
+      expect(pointsFor(stated('1-2'), 'titleMatch')).toBe(0);
+    });
+
+    it('ignores a position stated for another series, or one it cannot read', () => {
+      const otherSeries = scoreRelease(release({ title, format: 'm4b', series: [{ name: 'Vampire Universe', position: '9' }] }), asked);
+      const unreadable = scoreRelease(release({ title, format: 'm4b', series: [{ name: 'Love at Stake', position: 'omnibus' }] }), asked);
+
+      expect(pointsFor(otherSeries, 'authorMatch')).toBe(61);
+      expect(pointsFor(unreadable, 'authorMatch')).toBe(61);
+    });
+  });
+
+  it('does not mistake a publication year after the series name for a volume', () => {
+    const scored = scoreRelease(
+      release({ title: 'Example Title 2020 - Author Name [EPUB]' }),
+      request({ title: 'Example Title', authors: ['Author Name'], seriesName: 'Example Title', seriesIndex: 1 }),
     );
 
     expect(pointsFor(scored, 'authorMatch')).toBe(61);
@@ -336,6 +453,31 @@ describe('scoreRelease', () => {
   });
 
   /** Freeleech is five of the hundred, so the same release without it tops out five short. */
+  describe('abridged', () => {
+    const asked = request({ mediaKind: 'audiobook', preferredFormats: ['m4b'] });
+    const perfect = { title: 'Frank Herbert - Dune [M4B]', format: 'm4b', sizeBytes: 900 * 1024 * 1024, seeders: 200, freeleech: true };
+
+    it('penalises a release the source calls abridged, enough to fall below the default automatic floor', () => {
+      const scored = scoreRelease(release({ ...perfect, abridged: true }), asked);
+      expect(pointsFor(scored, 'abridged')).toBe(-25);
+      expect(scored.score).toBeLessThan(80);
+    });
+
+    it('reads it from the release name where the source has no field for it', () => {
+      expect(pointsFor(scoreRelease(release({ ...perfect, title: 'Frank Herbert - Dune (Abridged) [M4B]' }), asked), 'abridged')).toBe(-25);
+    });
+
+    it('leaves an unabridged release, or one that says neither, alone', () => {
+      expect(pointsFor(scoreRelease(release({ ...perfect, abridged: false }), asked), 'abridged')).toBeUndefined();
+      expect(pointsFor(scoreRelease(release({ ...perfect, title: 'Frank Herbert - Dune (Unabridged) [M4B]' }), asked), 'abridged')).toBeUndefined();
+      expect(pointsFor(scoreRelease(release(perfect), asked), 'abridged')).toBeUndefined();
+    });
+
+    it('believes the source over the name', () => {
+      expect(pointsFor(scoreRelease(release({ ...perfect, title: 'Dune (Abridged)', abridged: false }), asked), 'abridged')).toBeUndefined();
+    });
+  });
+
   it('caps an otherwise perfect release at 95 when it is not freeleech', () => {
     const scored = scoreRelease(
       release({ title: 'Dune - Frank Herbert 9780441013593 [EPUB]', seeders: 900, freeleech: false, format: 'epub' }),
@@ -360,6 +502,47 @@ describe('toReleaseItem', () => {
 
     expect(item.formats).toEqual(['epub', 'azw3', 'mobi']);
     expect(item.format).toBe('epub');
+  });
+
+  /** Shown and filtered on by the picker, never scored: who reads a recording says nothing about its match. */
+  it('carries the narrators an indexer names without scoring them, and an empty list where it names none', () => {
+    const named = release({ title: 'J.R.R. Tolkien - The Hobbit', narrators: ['Andy Serkis', 'Rob Inglis'] });
+    const unnamed = release({ title: 'J.R.R. Tolkien - The Hobbit' });
+
+    const namedItem = toReleaseItem(scoreRelease(named, request()), 'myanonamouse', request());
+    const unnamedItem = toReleaseItem(scoreRelease(unnamed, request()), 'myanonamouse', request());
+
+    expect(namedItem.narrators).toEqual(['Andy Serkis', 'Rob Inglis']);
+    expect(unnamedItem.narrators).toEqual([]);
+    expect(namedItem.score).toBe(unnamedItem.score);
+    expect(namedItem.reasons).toEqual(unnamedItem.reasons);
+  });
+
+  it('carries series, edition markers, completed downloads and whether there is a cover', () => {
+    const described = release({
+      series: [{ name: 'Dune', position: '1' }, { name: 'Dune Universe' }],
+      abridged: false,
+      dramatized: true,
+      grabs: 1240,
+      coverUrl: 'https://cdn.example.com/1.webp',
+    });
+    const bare = release();
+
+    const item = toReleaseItem(scoreRelease(described, request()), 'myanonamouse', request());
+    const bareItem = toReleaseItem(scoreRelease(bare, request()), 'myanonamouse', request());
+
+    expect(item).toMatchObject({
+      series: [
+        { name: 'Dune', position: '1' },
+        { name: 'Dune Universe', position: null },
+      ],
+      abridged: false,
+      dramatized: true,
+      grabs: 1240,
+      hasCover: true,
+    });
+    expect(item).not.toHaveProperty('coverUrl');
+    expect(bareItem).toMatchObject({ series: [], abridged: null, dramatized: false, grabs: null, hasCover: false });
   });
 
   /** With nothing preferred there is nothing to promote, so the indexer's order stands. */

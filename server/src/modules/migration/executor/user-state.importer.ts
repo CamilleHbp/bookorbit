@@ -1,7 +1,8 @@
+import { ReadingAttemptEventsService } from '../../user-book-status/reading-attempt-events.service';
 import { createHash } from 'node:crypto';
 
 import { Injectable } from '@nestjs/common';
-import { isAudioFormat, isComicFormat, type ReadStatus, type ReadStatusSource } from '@bookorbit/types';
+import { isAudioFormat, isComicFormat, type ReadingSessionType, type ReadStatus, type ReadStatusSource } from '@bookorbit/types';
 
 import type {
   SourceBook,
@@ -20,12 +21,14 @@ import {
   clampNonNegative,
   clampPercent,
   emptyCounters,
+  importedReadingSessionPrefix,
   normalizeReadStatus,
   progressMediaKind,
   sourceFileFormat,
   type ProgressMediaKind,
   type TargetBookFile,
   toDate,
+  toReadingDates,
   truncateNullableText,
   truncateText,
   uniqueNumbers,
@@ -98,6 +101,7 @@ type ReadingSessionUpsert = {
   bookFileId: number | null;
   sessionId: string;
   source: 'web';
+  sessionType: ReadingSessionType;
   startedAt: Date;
   endedAt: Date;
   durationSeconds: number;
@@ -124,6 +128,7 @@ export class UserStateImporter {
   constructor(
     private readonly repo: MigrationRepository,
     private readonly importRepo: MigrationImportRepository,
+    private readonly readingAttemptEvents: ReadingAttemptEventsService,
   ) {}
 
   async import(runId: number, planned: PlannerResult, ensureRunning: RunStateCheck): Promise<void> {
@@ -198,8 +203,7 @@ export class UserStateImporter {
         bookId: targetBookId,
         status: normalizeReadStatus(row.status, row.percentage),
         source: 'manual',
-        startedAt: toDate(row.startedAt),
-        finishedAt: toDate(row.finishedAt),
+        ...toReadingDates(row.startedAt, row.finishedAt),
         sourceUpdatedAt: toDate(row.updatedAt),
       });
       counters.imported += 1;
@@ -209,6 +213,7 @@ export class UserStateImporter {
     await this.importRepo.withTransaction(async (importRepo) => {
       await importRepo.batchMergeUserBookStatuses(dedupedBatch);
     });
+    for (const userId of new Set(dedupedBatch.map((item) => item.userId))) this.readingAttemptEvents.notifyChanged(userId);
     await this.repo.setRunMetric(runId, 'user_state', 'user_book_status', counters);
   }
 
@@ -426,7 +431,7 @@ export class UserStateImporter {
     }
 
     const sourceType = planned.plan.snapshot?.sourceType ?? 'booklore';
-    const sessionIdPrefix = `${sourceType}:rs:`;
+    const sessionIdPrefix = importedReadingSessionPrefix(sourceType);
     const batch: ReadingSessionUpsert[] = [];
 
     for (const row of rows) {
@@ -950,6 +955,7 @@ function prepareReadingSessionRow(
     bookId,
     sessionId: buildImportedReadingSessionId(sourceType, row.sourceSessionId),
     source: 'web',
+    sessionType: sourceType === 'audiobookshelf' && row.bookType === 'AUDIOBOOK' ? 'listen' : 'read',
     startedAt,
     endedAt,
     durationSeconds,
@@ -959,7 +965,7 @@ function prepareReadingSessionRow(
 }
 
 function buildImportedReadingSessionId(sourceType: string, sourceSessionId: string): string {
-  const prefix = `${sourceType}:rs:`;
+  const prefix = importedReadingSessionPrefix(sourceType);
   const raw = sourceSessionId.trim();
   const candidate = `${prefix}${raw}`;
   if (candidate.length <= 64) return candidate;

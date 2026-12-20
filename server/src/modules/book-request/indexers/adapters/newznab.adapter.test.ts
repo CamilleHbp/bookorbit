@@ -89,7 +89,7 @@ describe('NewznabAdapter', () => {
     expect(url.pathname).toBe('/api');
     expect(url.searchParams.get('t')).toBe('search');
     expect(url.searchParams.get('q')).toBe('9780441013593');
-    expect(url.searchParams.get('cat')).toBe('7020');
+    expect(url.searchParams.get('cat')).toBe('7020,7030');
     expect(url.searchParams.get('apikey')).toBe('secret-key');
     expect(releases[0]).toMatchObject({
       guid: 'release-guid',
@@ -102,6 +102,24 @@ describe('NewznabAdapter', () => {
       format: 'EPUB',
       seeders: null,
     });
+  });
+
+  it('reads the details page the feed publishes in comments', async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        feed(`<item>
+          <title>Dune EPUB</title>
+          <guid isPermaLink="false">release-guid</guid>
+          <link>https://indexer.example.com/api?t=get&amp;id=release-guid&amp;apikey=secret-key</link>
+          <comments>https://indexer.example.com/details/release-guid#comments</comments>
+        </item>`),
+      ),
+    );
+
+    const [release] = await new NewznabAdapter().search(query(), config(), AbortSignal.timeout(1000));
+
+    // Raw here: the search service vets it, which is where the anchor and any key are dealt with.
+    expect(release?.infoUrl).toBe('https://indexer.example.com/details/release-guid#comments');
   });
 
   it('falls back to title and author for a search without an ISBN', async () => {
@@ -191,27 +209,32 @@ describe('NewznabAdapter', () => {
     ).resolves.toEqual(NZB);
   });
 
-  it('follows a relative NZB redirect and validates the final document', async () => {
-    fetchMock
-      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: '/download/final.nzb' } }))
-      .mockResolvedValueOnce(new Response(NZB));
+  it.each(['/download/final.nzb', 'https://tracker.example.com/getnzb/1'])(
+    'identifies BookOrbit on both hops of an NZB redirect to %s',
+    async (location) => {
+      const downloadUrl = 'https://indexer.example.com/get/1';
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 301, headers: { location } })).mockResolvedValueOnce(new Response(NZB));
 
-    await expect(
-      new NewznabAdapter().fetchNzbFile(
-        {
-          indexerId: 7,
-          guid: 'release-guid',
-          title: 'Dune',
-          downloadUrl: 'https://indexer.example.com/get/1',
-          sizeBytes: null,
-          seeders: null,
-          leechers: null,
-        },
-        config(),
-      ),
-    ).resolves.toEqual(NZB);
-    expect(new URL(fetchMock.mock.calls[1]![0].toString()).pathname).toBe('/download/final.nzb');
-  });
+      await expect(
+        new NewznabAdapter().fetchNzbFile(
+          {
+            indexerId: 7,
+            guid: 'release-guid',
+            title: 'Dune',
+            downloadUrl,
+            sizeBytes: null,
+            seeders: null,
+            leechers: null,
+          },
+          config(),
+        ),
+      ).resolves.toEqual(NZB);
+      expect(fetchMock.mock.calls.map(([url, init]) => [url, new Headers(init.headers).get('user-agent')])).toEqual([
+        [downloadUrl, 'BookOrbit'],
+        [new URL(location, downloadUrl).href, 'BookOrbit'],
+      ]);
+    },
+  );
 
   it('rejects empty and oversized NZB responses', async () => {
     const release = {

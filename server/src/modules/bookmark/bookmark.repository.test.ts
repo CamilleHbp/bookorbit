@@ -1,3 +1,6 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
+
 import { BookmarkRepository } from './bookmark.repository';
 
 function makeRow(overrides?: Record<string, unknown>) {
@@ -21,12 +24,13 @@ function makeRow(overrides?: Record<string, unknown>) {
 function makeDb() {
   const selectResult = { from: vi.fn() };
   const fromResult = { where: vi.fn() };
-  const whereResult = { orderBy: vi.fn() };
+  const whereResult = { orderBy: vi.fn(), limit: vi.fn() };
   const orderByResult = { limit: vi.fn() };
 
   selectResult.from.mockReturnValue(fromResult);
   fromResult.where.mockReturnValue(whereResult);
   whereResult.orderBy.mockResolvedValue([]);
+  whereResult.limit.mockResolvedValue([]);
   orderByResult.limit.mockResolvedValue([]);
 
   const insertResult = { values: vi.fn() };
@@ -138,7 +142,7 @@ describe('BookmarkRepository', () => {
 
       const result = await repo.create(10, 5, { cfi: null, title: '00:00:15', positionSeconds: 15 });
 
-      expect(db._insert.values).toHaveBeenCalledWith({ userId: 10, bookId: 5, cfi: null, title: '00:00:15', positionSeconds: 15 });
+      expect(db._insert.values).toHaveBeenCalledWith({ userId: 10, bookId: 5, bookFileId: null, cfi: null, title: '00:00:15', positionSeconds: 15 });
       expect(db._values.onConflictDoNothing).toHaveBeenCalledTimes(1);
       expect(result).toEqual(row);
     });
@@ -169,6 +173,7 @@ describe('BookmarkRepository', () => {
       expect(db._update.set).toHaveBeenCalledWith({
         title: 'Chapter 1',
         origin: 'koreader',
+        bookFileId: null,
         devicePos: '/body/DocFragment[2]',
         pageno: 12,
         deletedAt: null,
@@ -188,6 +193,135 @@ describe('BookmarkRepository', () => {
 
       expect(result).toBeNull();
       expect(db.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PDF page bookmarks', () => {
+    const compile = (call: unknown) => new PgDialect().sqlToQuery(call as SQL);
+    const whereOf = (db: ReturnType<typeof makeDb>) => {
+      const fromResult = db.select.mock.results[0]!.value.from.mock.results[0]!.value as { where: ReturnType<typeof vi.fn> };
+      return compile(fromResult.where.mock.calls[0]![0]);
+    };
+    const pageRow = (overrides?: Record<string, unknown>) =>
+      makeRow({ id: 21, cfi: null, bookFileId: 31, pageIndex: 4, title: 'Page 5', ...overrides });
+
+    it('lists only the live page rows of the user and book, in page order', async () => {
+      const { repo, db } = makeRepository();
+      const rows = [pageRow(), pageRow({ id: 22, pageIndex: 9 })];
+      db._where.orderBy.mockResolvedValue(rows);
+
+      await expect(repo.findPageBookmarks(5, 10)).resolves.toEqual(rows);
+
+      const compiled = whereOf(db);
+      expect(compiled.sql).toContain('"bookmarks"."book_id" = $1');
+      expect(compiled.sql).toContain('"bookmarks"."user_id" = $2');
+      expect(compiled.sql).toContain('"bookmarks"."page_index" is not null');
+      expect(compiled.sql).toContain('"bookmarks"."deleted_at" is null');
+      expect(compiled.sql).not.toContain('book_file_id');
+      expect(compiled.sql).not.toContain('"bookmarks"."cfi"');
+      expect(compiled.params).toEqual([5, 10]);
+      expect(db._where.orderBy.mock.calls[0]!.map((order) => compile(order).sql)).toEqual([
+        '"bookmarks"."page_index" asc',
+        '"bookmarks"."created_at" asc',
+        '"bookmarks"."id" asc',
+      ]);
+    });
+
+    it('narrows the list to one file when given one', async () => {
+      const { repo, db } = makeRepository();
+
+      await repo.findPageBookmarks(5, 10, 31);
+
+      const compiled = whereOf(db);
+      expect(compiled.sql).toContain('"bookmarks"."book_file_id" = $3');
+      expect(compiled.sql).toContain('"bookmarks"."page_index" is not null');
+      expect(compiled.params).toEqual([5, 10, 31]);
+    });
+
+    it('finds the live row on one page of one file for the user and book', async () => {
+      const { repo, db } = makeRepository();
+      const row = pageRow();
+      db._where.orderBy.mockReturnValue(db._orderBy);
+      db._orderBy.limit.mockResolvedValue([row]);
+
+      await expect(repo.findLivePage(10, 5, { bookFileId: 31, pageIndex: 4 })).resolves.toEqual(row);
+
+      const compiled = whereOf(db);
+      expect(compiled.sql).toContain('"bookmarks"."user_id" = $1');
+      expect(compiled.sql).toContain('"bookmarks"."book_id" = $2');
+      expect(compiled.sql).toContain('"bookmarks"."book_file_id" = $3');
+      expect(compiled.sql).toContain('"bookmarks"."page_index" = $4');
+      expect(compiled.sql).toContain('"bookmarks"."deleted_at" is null');
+      expect(compiled.params).toEqual([10, 5, 31, 4]);
+      expect(db._orderBy.limit).toHaveBeenCalledWith(1);
+    });
+
+    it('answers null when no live row holds the page', async () => {
+      const { repo, db } = makeRepository();
+      db._where.orderBy.mockReturnValue(db._orderBy);
+      db._orderBy.limit.mockResolvedValue([]);
+
+      await expect(repo.findLivePage(10, 5, { bookFileId: 31, pageIndex: 4 })).resolves.toBeNull();
+    });
+
+    it('inserts a web row with a page and neither a CFI nor a position', async () => {
+      const { repo, db } = makeRepository();
+      const row = pageRow();
+      db._conflict.returning.mockResolvedValue([row]);
+
+      await expect(repo.createPage(10, 5, { bookFileId: 31, pageIndex: 4, title: 'Page 5' })).resolves.toEqual(row);
+
+      expect(db._insert.values).toHaveBeenCalledWith({
+        userId: 10,
+        bookId: 5,
+        bookFileId: 31,
+        pageIndex: 4,
+        cfi: null,
+        positionSeconds: null,
+        title: 'Page 5',
+      });
+      expect(db._values.onConflictDoNothing).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns null when the unique index ignores the insert', async () => {
+      const { repo, db } = makeRepository();
+      db._conflict.returning.mockResolvedValue([]);
+
+      await expect(repo.createPage(10, 5, { bookFileId: 31, pageIndex: 4, title: 'Page 5' })).resolves.toBeNull();
+    });
+
+    it('lets edit and delete reach a page row, still scoped to the user, book and a live row', async () => {
+      const { repo, db } = makeRepository();
+      db._updateWhere.returning.mockResolvedValue([{ id: 21 }]);
+
+      await expect(repo.softDelete(5, 21, 10)).resolves.toBe(true);
+
+      const setResult = db._update.set.mock.results[0]!.value as { where: ReturnType<typeof vi.fn> };
+      const compiled = compile(setResult.where.mock.calls[0]![0]);
+      expect(compiled.sql).toContain('("bookmarks"."cfi" is not null or "bookmarks"."page_index" is not null)');
+      expect(compiled.sql).toContain('"bookmarks"."deleted_at" is null');
+      expect(compiled.params).toEqual([21, 5, 10]);
+    });
+
+    it('keeps an audio row out of edit and delete: it has neither a CFI nor a page', async () => {
+      const { repo, db } = makeRepository();
+
+      await repo.update(5, 99, 10, { note: null });
+
+      const setResult = db._update.set.mock.results[0]!.value as { where: ReturnType<typeof vi.fn> };
+      const compiled = compile(setResult.where.mock.calls[0]![0]);
+      expect(compiled.sql).not.toContain('position_seconds');
+      expect(compiled.sql).toContain('("bookmarks"."cfi" is not null or "bookmarks"."page_index" is not null)');
+    });
+
+    it('keeps the default list to CFI rows, so no page row can reach it', async () => {
+      const { repo, db } = makeRepository();
+
+      await repo.findByBookId(5, 10);
+
+      const compiled = whereOf(db);
+      expect(compiled.sql).toContain('"bookmarks"."cfi" is not null');
+      expect(compiled.sql).not.toContain('page_index');
     });
   });
 
@@ -212,7 +346,87 @@ describe('BookmarkRepository', () => {
     });
   });
 
+  describe('findLive and update', () => {
+    const liveConditionsSql = (call: unknown) => new PgDialect().sqlToQuery(call as SQL);
+
+    it('finds only a live, located bookmark the user owns on that book', async () => {
+      const { repo, db } = makeRepository();
+      db._where.limit.mockResolvedValue([makeRow()]);
+
+      await expect(repo.findLive(5, 1, 10)).resolves.toEqual(makeRow());
+
+      const fromResult = db.select.mock.results[0].value.from.mock.results[0].value as { where: ReturnType<typeof vi.fn> };
+      const compiled = liveConditionsSql(fromResult.where.mock.calls[0][0]);
+      expect(compiled.sql).toContain('"bookmarks"."id" = $1');
+      expect(compiled.sql).toContain('"bookmarks"."book_id" = $2');
+      expect(compiled.sql).toContain('"bookmarks"."user_id" = $3');
+      expect(compiled.sql).toContain('("bookmarks"."cfi" is not null or "bookmarks"."page_index" is not null)');
+      expect(compiled.sql).toContain('"bookmarks"."deleted_at" is null');
+      expect(compiled.params).toEqual([1, 5, 10]);
+    });
+
+    it('reaches a live PDF page bookmark with the same ownership checks', async () => {
+      const { repo, db } = makeRepository();
+      const page = makeRow({ id: 3, cfi: null, bookFileId: 31, pageIndex: 7 });
+      db._where.limit.mockResolvedValue([page]);
+
+      await expect(repo.findLive(5, 3, 10)).resolves.toEqual(page);
+    });
+
+    it('returns null from findLive when nothing matches', async () => {
+      const { repo } = makeRepository();
+      await expect(repo.findLive(5, 1, 10)).resolves.toBeNull();
+    });
+
+    it('updates the title and note and stamps updatedAt so device exchange can see the change', async () => {
+      const { repo, db } = makeRepository();
+      const updated = makeRow({ title: 'Renamed', note: 'note' });
+      db._updateWhere.returning.mockResolvedValue([updated]);
+
+      await expect(repo.update(5, 1, 10, { title: 'Renamed', note: 'note' })).resolves.toEqual(updated);
+
+      expect(db._update.set).toHaveBeenCalledWith({ title: 'Renamed', note: 'note', updatedAt: expect.any(Date) });
+      const setResult = db._update.set.mock.results[0].value as { where: ReturnType<typeof vi.fn> };
+      const compiled = liveConditionsSql(setResult.where.mock.calls[0][0]);
+      expect(compiled.sql).toContain('"bookmarks"."deleted_at" is null');
+      expect(compiled.params).toEqual([1, 5, 10]);
+    });
+
+    it.each([
+      ['captureSourceFile', (repo: BookmarkRepository) => repo.captureSourceFile(10, 1, 'epubcfi(/6/2)', 77)],
+      ['captureSourceFileById', (repo: BookmarkRepository) => repo.captureSourceFileById(10, 1, 77)],
+    ])('%s records the source file without moving updatedAt', async (_name, capture) => {
+      const { repo, db } = makeRepository();
+
+      await capture(repo);
+
+      const [set] = db._update.set.mock.calls[0] as [{ bookFileId: number; updatedAt: SQL }];
+      expect(set.bookFileId).toBe(77);
+      expect(new PgDialect().sqlToQuery(set.updatedAt).sql).toBe('"bookmarks"."updated_at"');
+    });
+
+    it('returns null from update for a missing, tombstoned or foreign bookmark', async () => {
+      const { repo } = makeRepository();
+      await expect(repo.update(5, 99, 10, { note: null })).resolves.toBeNull();
+    });
+  });
+
   describe('sync operations', () => {
+    it('leaves PDF page rows out of the working set so they never reach a device or use up its cap', async () => {
+      const { repo, db } = makeRepository();
+      db._where.orderBy.mockReturnValue(db._orderBy);
+
+      await repo.listForSync(10, 5, 500);
+
+      const fromResult = db.select.mock.results[0]!.value.from.mock.results[0]!.value as { where: ReturnType<typeof vi.fn> };
+      const compiled = new PgDialect().sqlToQuery(fromResult.where.mock.calls[0]![0] as SQL);
+      expect(compiled.sql).toContain('"bookmarks"."user_id" = $1');
+      expect(compiled.sql).toContain('"bookmarks"."book_id" = $2');
+      expect(compiled.sql).toContain('"bookmarks"."cfi" is not null');
+      expect(compiled.sql).not.toContain('deleted_at');
+      expect(compiled.params).toEqual([10, 5]);
+    });
+
     it('lists a bounded, tombstone-inclusive working set', async () => {
       const { repo, db } = makeRepository();
       const rows = [makeRow(), makeRow({ id: 2, deletedAt: new Date('2026-02-01T00:00:00Z') })];
@@ -240,11 +454,13 @@ describe('BookmarkRepository', () => {
       expect(db._insert.values).toHaveBeenCalledWith({
         userId: 10,
         bookId: 5,
+        bookFileId: null,
         cfi: 'epubcfi(/6/2)',
         title: 'Chapter 1',
         origin: 'koreader',
         devicePos: '/body/DocFragment[2]/body/p[3]/text().0',
         pageno: 12,
+        note: null,
       });
       expect(result).toEqual(row);
     });

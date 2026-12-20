@@ -9,7 +9,6 @@ import { isLibrarySortField, matchesLibraryQuery, sortLibraries } from '../lib/l
 
 function library(overrides: Partial<Library> & Pick<Library, 'id' | 'name'>): Library {
   return {
-    type: 'books',
     icon: null,
     displayOrder: 0,
     coverAspectRatio: '2/3',
@@ -38,6 +37,9 @@ function library(overrides: Partial<Library> & Pick<Library, 'id' | 'name'>): Li
     fileWriteKindleMaxFileSizeMb: 100,
     fileWriteAudioEnabled: false,
     fileWriteAudioMaxFileSizeMb: 500,
+    fileWriteAllFiles: false,
+    fileWriteReadAlongEnabled: false,
+    fileWriteReadAlongMaxFileSizeMb: 1000,
     fileRenameEnabled: false,
     folders: [],
     createdAt: '2024-01-01T00:00:00.000Z',
@@ -62,7 +64,8 @@ describe('formatFamily', () => {
 
   it('is case insensitive and falls back for unknown extensions', () => {
     expect(formatFamily('EPUB')).toBe('ebook')
-    expect(formatFamily('djvu')).toBe('other')
+    expect(formatFamily('DJVU')).toBe('document')
+    expect(formatFamily('unknown')).toBe('other')
   })
 })
 
@@ -105,7 +108,7 @@ describe('matchesLibraryQuery', () => {
   const novels = library({
     id: 1,
     name: 'Novels',
-    folders: [{ id: 1, path: '/srv/media/novels', role: 'downloads', createdAt: '2024-01-01T00:00:00.000Z' }],
+    folders: [{ id: 1, path: '/srv/media/novels', createdAt: '2024-01-01T00:00:00.000Z' }],
   })
 
   it('matches on name, case insensitively', () => {

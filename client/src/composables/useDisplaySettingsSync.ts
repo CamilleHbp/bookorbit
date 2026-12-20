@@ -109,6 +109,7 @@ export function initDisplaySettingsSync(): void {
         settings.squareGridGap.value,
         settings.viewMode.value,
         settings.cardOverlays.value.join('\u0000'),
+        settings.formatBadgeStyle.value,
         settings.showJumpRails.value,
         settings.smartScopeFilterExpanded.value,
         settings.authorCoverSize.value,
@@ -127,7 +128,9 @@ export function initDisplaySettingsSync(): void {
         settings.gridCardPrimaryLabel.value,
         settings.gridCardSecondaryLabel.value,
         settings.cardInfoMode.value,
-        settings.thumbnailClickAction.value,
+        settings.bookCardPrimaryAction.value,
+        settings.openHighlightsInPeek.value,
+        settings.placeholderCoverStyle.value,
       ] as const,
     () => {
       if (isApplyingServerPrefs || !isSyncEnabled()) return

@@ -1,4 +1,19 @@
-import { Body, Controller, Get, Header, Headers, Param, ParseEnumPipe, ParseIntPipe, Put, Query, Res, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Param,
+  ParseEnumPipe,
+  ParseIntPipe,
+  Post,
+  Put,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 
 import { KOREADER_DASHBOARD_SECTION_TYPE } from '@bookorbit/types';
@@ -10,7 +25,9 @@ import { KoreaderAuthGuard } from './koreader-auth.guard';
 import { KoreaderCatalogService } from './koreader-catalog.service';
 import {
   KoreaderCatalogBookDetailQueryDto,
+  KoreaderCatalogDownloadQueryDto,
   KoreaderCatalogBooksQueryDto,
+  KoreaderCatalogBooksSearchDto,
   KoreaderCatalogDashboardQueryDto,
   KoreaderCatalogDashboardSectionQueryDto,
   KoreaderCatalogManifestQueryDto,
@@ -66,6 +83,13 @@ export class KoreaderCatalogController {
     return this.catalogService.getBooksPage(user, query);
   }
 
+  @Post('books/query')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  booksQuery(@CurrentUser() user: RequestUser, @Body() body: KoreaderCatalogBooksSearchDto) {
+    return this.catalogService.getBooksPage(user, body);
+  }
+
   @Get('manifest')
   @Header('Cache-Control', 'no-store')
   manifest(@CurrentUser() user: RequestUser, @Query() query: KoreaderCatalogManifestQueryDto) {
@@ -75,7 +99,7 @@ export class KoreaderCatalogController {
   @Get('books/:bookId')
   @Header('Cache-Control', 'private, max-age=30')
   bookDetail(@CurrentUser() user: RequestUser, @Param('bookId', ParseIntPipe) bookId: number, @Query() query: KoreaderCatalogBookDetailQueryDto) {
-    return this.catalogService.getBookDetail(user, bookId, query.deviceId);
+    return this.catalogService.getBookDetail(user, bookId, query.deviceId, query.variant);
   }
 
   @Put('books/:bookId/read-status')
@@ -98,8 +122,23 @@ export class KoreaderCatalogController {
     return this.catalogService.streamThumbnail(user, bookId, reply, ifNoneMatch);
   }
 
+  @Get('authors/:authorId/photo')
+  authorPhoto(
+    @CurrentUser() user: RequestUser,
+    @Param('authorId', ParseIntPipe) authorId: number,
+    @Res() reply: FastifyReply,
+    @Headers('if-none-match') ifNoneMatch?: string,
+  ) {
+    return this.catalogService.streamAuthorPhoto(user, authorId, reply, ifNoneMatch);
+  }
+
   @Get('files/:fileId/download')
-  download(@CurrentUser() user: RequestUser, @Param('fileId', ParseIntPipe) fileId: number, @Res() reply: FastifyReply) {
-    return this.catalogService.streamFile(user, fileId, reply);
+  download(
+    @CurrentUser() user: RequestUser,
+    @Param('fileId', ParseIntPipe) fileId: number,
+    @Res() reply: FastifyReply,
+    @Query() query: KoreaderCatalogDownloadQueryDto = {},
+  ) {
+    return this.catalogService.streamFile(user, fileId, reply, query.variant, query.selection);
   }
 }

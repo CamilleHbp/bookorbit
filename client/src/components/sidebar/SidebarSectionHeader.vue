@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Check, GripVertical, MoreVertical, Plus } from '@lucide/vue'
+import { ChevronDown, Check, FileUp, GripVertical, MoreVertical, Plus, SlidersHorizontal } from '@lucide/vue'
 import { SIDEBAR_CAP_OPTIONS, type SidebarCap } from '@bookorbit/types'
 import {
   DropdownMenu,
@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { formatCompactNumber, formatNumber } from '@/i18n/formatters'
+import { useSidebarCustomizeMode } from '@/composables/useSidebarCustomizeMode'
 import { useThemeStore } from '@/stores/theme'
 
 const props = withDefaults(
@@ -22,21 +23,29 @@ const props = withDefaults(
     count?: number
     canAdd?: boolean
     addLabel?: string
+    importLabel?: string
     cap?: SidebarCap
     canChangeCap?: boolean
     canReorder?: boolean
     isReordering?: boolean
     /** Rail popovers show the body unconditionally, so the toggle becomes a plain label. */
     collapsible?: boolean
+    /** Every section menu can open sidebar edit mode, which is how users find it. */
+    canCustomize?: boolean
   }>(),
-  { collapsible: true },
+  { collapsible: true, canCustomize: true },
 )
 
-const emit = defineEmits<{ toggle: []; add: []; 'update:cap': [SidebarCap]; 'toggle-reorder': [] }>()
+const emit = defineEmits<{ toggle: []; add: []; import: [trigger: HTMLButtonElement]; 'update:cap': [SidebarCap]; 'toggle-reorder': [] }>()
 
 const { t } = useI18n()
 const themeStore = useThemeStore()
+const { startCustomizing } = useSidebarCustomizeMode()
 const iconRadiusClass = computed(() => (themeStore.radius === 'sharp' ? 'rounded-none' : 'rounded-full'))
+const addMenuLabel = computed(() => t('components.sidebar.sectionHeader.addToSection', { section: props.label }))
+const addMenuButton = useTemplateRef<HTMLButtonElement>('addMenuButton')
+const addButtonClass =
+  'flex h-6 w-6 shrink-0 items-center justify-center text-primary outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring'
 
 function handleToggle() {
   emit('toggle')
@@ -44,6 +53,10 @@ function handleToggle() {
 
 function handleAdd() {
   emit('add')
+}
+
+function handleImport() {
+  if (addMenuButton.value) emit('import', addMenuButton.value)
 }
 
 function selectCap(cap: SidebarCap) {
@@ -54,7 +67,12 @@ function handleToggleReorder() {
   emit('toggle-reorder')
 }
 
-const hasMenu = computed(() => props.canChangeCap || props.canReorder)
+function handleCustomize() {
+  startCustomizing()
+}
+
+const hasSectionItems = computed(() => props.canChangeCap || props.canReorder)
+const hasMenu = computed(() => hasSectionItems.value || props.canCustomize)
 
 function capLabel(cap: SidebarCap): string {
   return cap === 'all' ? t('components.sidebar.sectionHeader.showAll') : t('components.sidebar.sectionHeader.showCount', { count: formatNumber(cap) })
@@ -64,37 +82,53 @@ const showCount = computed(() => !props.isOpen && typeof props.count === 'number
 </script>
 
 <template>
-  <div class="flex h-8 items-center gap-0.5 group-data-[collapsible=icon]:hidden">
+  <div class="flex h-8 items-center group-data-[collapsible=icon]:hidden">
     <button
       v-if="collapsible"
       type="button"
-      class="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+      class="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md pr-0.5 pl-2 text-left outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring"
       :aria-expanded="isOpen"
       :aria-controls="contentId"
       @click="handleToggle"
     >
-      <span class="min-w-0 truncate text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">{{ label }}</span>
-      <span
-        v-if="showCount"
-        class="shrink-0 rounded-md bg-(--shell-accent-tint) px-1.5 text-[11px] font-semibold tabular-nums text-sidebar-count-foreground"
-      >
-        {{ formatCompactNumber(count ?? 0) }}
+      <!-- The heading outranks the count: when both cannot fit, the count wraps onto a second line, which is clipped. -->
+      <span class="flex h-5 min-w-0 flex-1 flex-wrap content-start items-center gap-x-1 overflow-hidden">
+        <span class="sidebar-section-label max-w-full truncate leading-5" :title="label">{{ label }}</span>
+        <span v-if="showCount" class="sidebar-count shrink-0 rounded-md px-1.5 tabular-nums">
+          {{ formatCompactNumber(count ?? 0) }}
+        </span>
       </span>
       <ChevronDown
         :size="13"
         :stroke-width="2.5"
         aria-hidden="true"
-        class="ml-auto shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none"
+        class="shrink-0 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none"
         :class="isOpen ? 'rotate-0' : '-rotate-90'"
       />
     </button>
-    <p v-else class="min-w-0 flex-1 truncate px-2 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">{{ label }}</p>
+    <p v-else class="sidebar-section-label min-w-0 flex-1 truncate px-2">{{ label }}</p>
 
+    <DropdownMenu v-if="canAdd && importLabel" :modal="false">
+      <DropdownMenuTrigger as-child>
+        <button ref="addMenuButton" type="button" :class="[addButtonClass, iconRadiusClass]" :aria-label="addMenuLabel" :title="addMenuLabel">
+          <Plus :size="13" :stroke-width="2.5" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" :side-offset="4">
+        <DropdownMenuItem @select="handleAdd">
+          <Plus :size="13" aria-hidden="true" />
+          {{ addLabel ?? t('components.sidebar.sectionHeader.add') }}
+        </DropdownMenuItem>
+        <DropdownMenuItem @select="handleImport">
+          <FileUp :size="13" aria-hidden="true" />
+          {{ importLabel }}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
     <button
-      v-if="canAdd"
+      v-else-if="canAdd"
       type="button"
-      class="flex h-6 w-6 shrink-0 items-center justify-center text-primary outline-hidden transition-colors duration-150 hover:bg-(--shell-accent-wash) focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-      :class="iconRadiusClass"
+      :class="[addButtonClass, iconRadiusClass]"
       :aria-label="addLabel ?? t('components.sidebar.sectionHeader.add')"
       :title="addLabel ?? t('components.sidebar.sectionHeader.add')"
       @click="handleAdd"
@@ -115,7 +149,8 @@ const showCount = computed(() => !props.isOpen && typeof props.count === 'number
           <DropdownMenuLabel>{{ t('components.sidebar.sectionHeader.rowsShown') }}</DropdownMenuLabel>
           <DropdownMenuItem v-for="option in SIDEBAR_CAP_OPTIONS" :key="String(option)" @click="selectCap(option)">
             <Check v-if="cap === option" :size="13" class="text-primary" />
-            <span v-else class="w-[13px]" />
+            <!-- Menu items size their svgs to 16px, so the spacer matches or unchecked labels sit 3px left. -->
+            <span v-else class="w-4" />
             {{ capLabel(option) }}
           </DropdownMenuItem>
         </template>
@@ -124,6 +159,11 @@ const showCount = computed(() => !props.isOpen && typeof props.count === 'number
           <Check v-if="isReordering" :size="13" class="text-primary" />
           <GripVertical v-else :size="13" />
           {{ isReordering ? t('components.sidebar.sectionHeader.doneReordering') : t('components.sidebar.sectionHeader.reorder') }}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator v-if="canCustomize && hasSectionItems" />
+        <DropdownMenuItem v-if="canCustomize" @click="handleCustomize">
+          <SlidersHorizontal :size="13" />
+          {{ t('components.sidebar.customize.open') }}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

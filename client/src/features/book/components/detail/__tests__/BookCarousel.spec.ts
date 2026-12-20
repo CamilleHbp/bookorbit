@@ -1,9 +1,10 @@
-import { mount } from '@vue/test-utils'
+import { mount, RouterLinkStub } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
 import BookCarousel, { type CarouselBook } from '../BookCarousel.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import type { ReadStatus } from '@bookorbit/types'
+import { activateI18nLocale } from '@/i18n'
 
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
@@ -26,7 +27,7 @@ function makeBook(id: number, status: ReadStatus | null): CarouselBook {
 }
 
 function mountCarousel(books: CarouselBook[]) {
-  return mount(BookCarousel, { props: { books, loading: false, showHeader: false } })
+  return mount(BookCarousel, { props: { books, loading: false, showHeader: false }, global: { stubs: { RouterLink: RouterLinkStub } } })
 }
 
 describe('BookCarousel read status badge', () => {
@@ -36,8 +37,9 @@ describe('BookCarousel read status badge', () => {
     try {
       const wrapper = mountCarousel([{ ...makeBook(1, null), sensitiveCover: true }])
       const card = wrapper.get('[data-book-id="1"]')
-      expect(card.findAll('button')).toHaveLength(2)
-      expect(card.find('button button').exists()).toBe(false)
+      expect(card.getComponent(RouterLinkStub).props('to')).toEqual({ name: 'book-detail', params: { bookId: 1 } })
+      expect(card.findAll('button')).toHaveLength(1)
+      expect(card.find('a button, button a, button button').exists()).toBe(false)
       await card.get('button[aria-pressed]').trigger('click')
       expect(card.get('button[aria-pressed]').attributes('aria-pressed')).toBe('true')
       expect(hideSensitiveCovers.value).toBe(true)
@@ -60,9 +62,10 @@ describe('BookCarousel read status badge', () => {
   })
 
   it('badges only the books that carry a status', () => {
+    activateI18nLocale('en')
     const wrapper = mountCarousel([makeBook(1, 'read'), makeBook(2, null), makeBook(3, 'abandoned')])
 
-    expect(wrapper.get('[data-book-id="1"]').text()).toContain('Read')
+    expect(wrapper.get('[data-book-id="1"]').get('.sr-only').text()).toBe('Finished')
     expect(wrapper.get('[data-book-id="2"]').find('.sr-only').exists()).toBe(false)
     expect(wrapper.get('[data-book-id="3"]').text()).toContain('Abandoned')
   })

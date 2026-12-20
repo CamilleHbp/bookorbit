@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { load } from 'cheerio';
+import { stat } from 'node:fs/promises';
 import * as unzipper from 'unzipper';
 import { XMLParser } from 'fast-xml-parser';
 
@@ -27,29 +28,87 @@ export function normalizePath(p: string): string {
   return resolved.join('/');
 }
 
+// The chapter HTML is untrusted and uncapped. The `<tag ...>` + lazy-body regexes these helpers
+// replaced rescan to the end of the input from every unterminated opener, which is quadratic:
+// ~140 KB of `<script` blocked the event loop for seconds. Each helper below makes one forward pass.
+function openTag(name: string): RegExp {
+  return new RegExp(`<${name}(?=[\\s/>])`, 'gi');
+}
+
+function closeTag(name: string): RegExp {
+  return new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+}
+
+/** The end index (exclusive) of the tag that starts at `from`, or -1 when it never closes. */
+function endOfTag(html: string, from: number): number {
+  const gt = html.indexOf('>', from);
+  return gt === -1 ? -1 : gt + 1;
+}
+
+function extractBody(html: string): string {
+  const open = openTag('body').exec(html);
+  if (!open) return html;
+  const contentStart = endOfTag(html, open.index + open[0].length);
+  if (contentStart === -1) return html;
+  const close = closeTag('body');
+  close.lastIndex = contentStart;
+  const closing = close.exec(html);
+  return closing ? html.slice(contentStart, closing.index) : html;
+}
+
+/** Drops every complete `<name>...</name>` element, leaving an unterminated one untouched. */
+function stripElements(html: string, name: string): string {
+  const open = openTag(name);
+  const close = closeTag(name);
+  let kept = '';
+  let cursor = 0;
+  for (;;) {
+    open.lastIndex = cursor;
+    const start = open.exec(html);
+    if (!start) break;
+    const contentStart = endOfTag(html, start.index + start[0].length);
+    if (contentStart === -1) break;
+    close.lastIndex = contentStart;
+    const closing = close.exec(html);
+    if (!closing) break;
+    const end = endOfTag(html, closing.index + closing[0].length);
+    if (end === -1) break;
+    kept += html.slice(cursor, start.index);
+    cursor = end;
+  }
+  return kept + html.slice(cursor);
+}
+
 export function htmlToBlocks(html: string): string[] {
-  const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(html);
-  const bodyHtml = bodyMatch?.[1] ?? html;
-  const cleanedHtml = bodyHtml.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const cleanedHtml = stripElements(stripElements(extractBody(html), 'script'), 'style');
 
   // Keep this block list aligned with Foliate's TTS block segmentation so
   // server-side audio blocks and client-side highlight blocks stay in sync.
+  // Whole tag names only: without the lookahead `p` also opened a block at
+  // <picture>, <param> and an SVG <path>, `li` at <link> and `tr` at <track>,
+  // none of which Foliate counts.
   const BLOCK_SPLIT_RE =
-    /<(?:article|aside|audio|blockquote|caption|details|dialog|div|dl|dt|dd|figure|footer|form|figcaption|h[1-6]|header|hgroup|hr|li|main|math|nav|ol|p|pre|section|tr)[^>]*>/gi;
+    /<(?:article|aside|audio|blockquote|caption|details|dialog|div|dl|dt|dd|figure|footer|form|figcaption|h[1-6]|header|hgroup|hr|li|main|math|nav|ol|p|pre|section|tr)(?=[\s/>])[^>]*>/gi;
 
   // Foliate's getBlocks() starts the first block at the first block-level
   // element and discards any content before it. Anchor extraction at the same
   // point; otherwise leading content (bare text, an inline drop-cap/span, etc.)
   // becomes an extra server-only block 0, shifting every audio block index by
   // one so playback runs a paragraph behind the highlight.
-  const firstBlockIdx = cleanedHtml.search(BLOCK_SPLIT_RE);
-  const fromFirstBlock = firstBlockIdx >= 0 ? cleanedHtml.slice(firstBlockIdx) : cleanedHtml;
+  //
+  // Text after the last `>` cannot hold a complete tag, so it is kept out of the scan: an opener
+  // with no `>` left would otherwise make `[^>]*` run to the end of the input once per opener.
+  const lastGt = cleanedHtml.lastIndexOf('>');
+  const scannable = cleanedHtml.slice(0, lastGt + 1);
+  const firstBlockIdx = scannable.search(BLOCK_SPLIT_RE);
+  const fromFirstBlock = firstBlockIdx >= 0 ? scannable.slice(firstBlockIdx) : scannable;
 
   // Split on the block-element opening tags themselves (split consumes them).
   // Splitting on the tags - rather than on inserted newlines - means a newline
   // inside a paragraph (common in pretty-printed EPUB HTML) never splits one
   // paragraph into several blocks and desyncs the indices.
   const chunks = fromFirstBlock.split(BLOCK_SPLIT_RE);
+  chunks[chunks.length - 1] += cleanedHtml.slice(lastGt + 1);
 
   // Only the text conversion below changed: the split above still decides block
   // boundaries, so block indices stay aligned with Foliate's highlight blocks.
@@ -76,6 +135,14 @@ function blockText(chunk: string): string {
   return load(chunk, undefined, false).root().text().replace(/\s+/g, ' ').trim();
 }
 
+function decodeHref(href: string): string {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
 @Injectable()
 export class TtsTextExtractorService {
   private readonly logger = new Logger(TtsTextExtractorService.name);
@@ -84,21 +151,24 @@ export class TtsTextExtractorService {
   constructor(private readonly bookReadService: BookReadService) {}
 
   async extractChapterText(bookFileId: number, chapterIndex: number): Promise<TtsChapterText> {
-    const cacheKey = `${bookFileId}:${chapterIndex}`;
-    const cached = this.textCache.get(cacheKey);
-    if (cached) {
-      cached.lastAccessed = Date.now();
-      return cached.text;
-    }
-
     const event = 'tts.text_extractor.extract';
     const startMs = Date.now();
-    this.logger.log(`[${event}] [start] bookFileId=${bookFileId} chapterIndex=${chapterIndex} - extracting chapter text`);
 
     try {
       const file = await this.bookReadService.findFileById(bookFileId);
       if (!file) throw new NotFoundException(`Book file ${bookFileId} not found`);
       if (file.format !== 'epub') throw new NotFoundException(`File ${bookFileId} is not an EPUB`);
+
+      // Keyed by when the file last changed, so a replaced EPUB is read afresh rather than
+      // narrated from the text of the one before it.
+      const { mtimeMs } = await stat(file.absolutePath);
+      const cacheKey = `${bookFileId}:${mtimeMs}:${chapterIndex}`;
+      const cached = this.textCache.get(cacheKey);
+      if (cached) {
+        cached.lastAccessed = Date.now();
+        return cached.text;
+      }
+      this.logger.log(`[${event}] [start] bookFileId=${bookFileId} chapterIndex=${chapterIndex} - extracting chapter text`);
 
       const result = await this.extractFromEpub(file.absolutePath, chapterIndex);
       this.logger.log(
@@ -165,7 +235,8 @@ export class TtsTextExtractorService {
     if (!href) throw new NotFoundException(`Manifest item ${idref} has no href`);
 
     const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
-    const chapterPath = normalizePath(opfDir + href);
+    // Manifest hrefs are URLs: `Chapter%201.xhtml` names the archive entry `Chapter 1.xhtml`.
+    const chapterPath = normalizePath(opfDir + decodeHref(href));
 
     const chapterFile = zip.files.find((f) => f.path === chapterPath);
     if (!chapterFile) throw new NotFoundException(`Chapter file not found: ${chapterPath}`);

@@ -14,7 +14,12 @@
 /** Bumped when a change to this contract would break a plugin written against the old one. */
 export const PLUGIN_API_VERSION = 1;
 
-export type PluginMediaKind = "ebook" | "audiobook" | "comic";
+/**
+ * What BookOrbit asks a plugin to search for. Comics are no longer requested: a plugin written
+ * before they were retired may still declare `comic` and its categories, and the loader accepts
+ * and ignores them, so nothing has to change for that plugin to keep working.
+ */
+export type PluginMediaKind = "ebook" | "audiobook";
 
 /** Distinct enough to act on: a rejected credential must not look like "nothing found". */
 export type PluginSearchFailure = "unauthorized" | "throttled" | "timeout" | "unreachable" | "unsupportedMedium" | "error";
@@ -25,7 +30,6 @@ export type PluginCredentialKind = "apiKey" | "sessionId" | null;
 export interface PluginCategoryMap {
   ebook: number[];
   audiobook: number[];
-  comic: number[];
 }
 
 /** A signed update feed controlled by the plugin publisher. */
@@ -95,6 +99,12 @@ export interface PluginReleaseCandidate {
   downloadUrl?: string;
   magnet?: string;
   infoHash?: string;
+  /**
+   * The release's page on the source, for an approver to read before sending it. An http(s) URL
+   * that needs no credential: the host drops one carrying the indexer's credential or a key-like
+   * query parameter rather than showing it. Ignored by hosts older than the field.
+   */
+  infoUrl?: string;
   sizeBytes: number | null;
   /**
    * Null means the source reported no swarm counts, which must not be read as zero: the
@@ -105,6 +115,42 @@ export interface PluginReleaseCandidate {
   format?: string;
   language?: string;
   author?: string;
+  /**
+   * Who reads an audiobook release, where the source names anyone: what tells two recordings of the
+   * same book apart. Shown and filtered on, never scored. Ignored by hosts older than the field.
+   */
+  narrators?: string[];
+  /**
+   * Every series the source files the release under, with the position it states as written: "3"
+   * for one book, "1-16, 13.5" for a pack. A stated single position that differs from the request's
+   * counts against the match, as one read from the title already does. Ignored by hosts older than
+   * the field.
+   */
+  series?: PluginSeriesEntry[];
+  /**
+   * True where the source says the release is abridged, false where it says unabridged; left out
+   * where it says neither. An abridged release is penalised. Ignored by hosts older than the field.
+   */
+  abridged?: boolean;
+  /** A full-cast or dramatized production rather than a reading. Shown and filtered on, never scored. */
+  dramatized?: boolean;
+  /**
+   * How many downloads of the release completed, where the source counts them. Shown, and breaks a
+   * tie between equal scores and seeders. Ignored by hosts older than the field.
+   */
+  grabs?: number;
+  /**
+   * The release's cover image on the source. Never handed to a client: the host fetches it through
+   * `fetchCover`, so it may be an address that needs the indexer's credential. Ignored by hosts
+   * older than the field.
+   */
+  coverUrl?: string;
+  /**
+   * The same cover at full size, where the source keeps one apart from `coverUrl`. A picker opens it
+   * when someone asks to see a cover larger, and the host passes it to `fetchCover` as `coverUrl`.
+   * Dropped without `coverUrl`. Ignored by hosts older than the field.
+   */
+  coverLargeUrl?: string;
   /**
    * An identifier the source states for the edition, where it states one. Never trusted to be an
    * ISBN: MyAnonaMouse returns `ASIN:B08G9PRS1K` in the same field, which normalisation rejects.
@@ -126,6 +172,39 @@ export interface PluginReleaseCandidate {
   fileCount?: number;
   seedRatioGoal?: number;
   seedTimeMinutes?: number;
+}
+
+/** One series a release belongs to. The position is the source's own text, not a number. */
+export interface PluginSeriesEntry {
+  name: string;
+  position?: string;
+}
+
+/** A cover image as `fetchCover` returns it. The host checks the bytes, not just the type. */
+export interface PluginCover {
+  bytes: Uint8Array;
+  contentType: string;
+}
+
+/**
+ * The account behind an indexer, as the source describes it. Every field is optional because
+ * sources differ in what they track; names and numbers are source data, shown as written.
+ */
+export interface PluginAccountStatus {
+  /** The account's class or rank in the source's own words. */
+  className?: string;
+  /** When paid VIP status lapses, as an ISO 8601 timestamp. */
+  vipUntil?: string;
+  ratio?: number;
+  /** The source's own points currency. */
+  bonusPoints?: number;
+  /** Freeleech tokens the account holds, which MyAnonaMouse calls wedges. */
+  freeleechTokens?: number;
+  /**
+   * Downloads the source still expects seeding before it counts them as done, against the most the
+   * account may have before new downloads are refused. A null limit is one the source did not state.
+   */
+  unsatisfied?: { count: number; limit: number | null };
 }
 
 /** One file, for a source that serves the file itself rather than a torrent. */
@@ -242,4 +321,23 @@ export interface IndexerPlugin {
   resolveFile?(release: PluginReleaseCandidate, config: PluginIndexerConfig, host: PluginHost, signal: AbortSignal): Promise<PluginReleaseFile>;
   /** Sources whose session expires on its own clock, called on a schedule while enabled. */
   keepalive?(config: PluginIndexerConfig, host: PluginHost): Promise<void>;
+  /**
+   * Drop anything held in memory for this indexer, such as a live session. Called when an operator
+   * changes its base URL, credential or private-address setting, so the next call starts from the
+   * stored config. Not awaited, and a failure is logged rather than reported. Never called by hosts
+   * older than the hook.
+   */
+  forget?(indexerId: number): void | Promise<void>;
+  /**
+   * The account's standing, shown on the indexer's settings page. Throws through `fail` when the
+   * source will not answer. Never called by hosts older than the hook.
+   */
+  account?(config: PluginIndexerConfig, host: PluginHost): Promise<PluginAccountStatus>;
+  /**
+   * A release's cover, for a source whose images need the indexer's credential. Null where there is
+   * no cover. Must only send a credential to the source's own hosts: `coverUrl` is the plugin's own
+   * value, but a plugin is the one that knows which hosts those are. Never called by hosts older
+   * than the hook.
+   */
+  fetchCover?(release: PluginReleaseCandidate, config: PluginIndexerConfig, host: PluginHost): Promise<PluginCover | null>;
 }

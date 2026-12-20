@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ReadAloudDeliverySelect from '@/features/delivery/components/ReadAloudDeliverySelect.vue'
+import { useReadAloudDelivery } from '@/features/delivery/composables/useReadAloudDelivery'
+import type { ReadAloudDeliveryPreference } from '@bookorbit/types'
 import { Button } from '@/components/ui/button'
 import { onMounted, ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -13,6 +16,8 @@ import { useMediaQuery } from '@vueuse/core'
 import { SECRET_INPUT_ATTRS } from '@/lib/secret-input'
 
 const { t } = useI18n()
+const { supported: deliverySupported } = useReadAloudDelivery()
+const createDelivery = ref<ReadAloudDeliveryPreference>('audioless_epub')
 const { hasPermission } = usePermissions()
 const canManageSettings = computed(() => hasPermission('manage_app_settings'))
 
@@ -105,6 +110,7 @@ async function createUser() {
         username: createUsername.value,
         password: createPassword.value,
         sortOrder: createSortOrder.value,
+        ...(deliverySupported.value ? { readAloudDelivery: createDelivery.value } : {}),
       }),
     })
     if (!res.ok) {
@@ -125,6 +131,20 @@ async function createUser() {
   } finally {
     creating.value = false
   }
+}
+
+async function updateDelivery(user: OpdsUser, readAloudDelivery: ReadAloudDeliveryPreference) {
+  const res = await api(`/api/v1/opds-users/${user.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ readAloudDelivery }),
+  })
+  if (!res.ok) {
+    toast.error(t('settings.reader.opds.updateSettingsFailed'))
+    return
+  }
+  const updated: OpdsUser = await res.json()
+  opdsUsers.value = opdsUsers.value.map((profile) => (profile.id === user.id ? updated : profile))
 }
 
 async function updateSortOrder(user: OpdsUser, sortOrder: OpdsSortOrder) {
@@ -306,6 +326,7 @@ function cancelDelete() {
             </option>
           </select>
         </div>
+        <ReadAloudDeliverySelect v-if="deliverySupported" v-model="createDelivery" />
         <div v-if="createError" class="text-xs text-destructive">
           {{ createError }}
         </div>
@@ -336,27 +357,41 @@ function cancelDelete() {
         </p>
       </div>
       <div v-else-if="opdsUsers.length > 0" class="settings-card">
-        <div v-for="user in opdsUsers" :key="user.id" class="px-4 py-3.5 bg-card space-y-3 md:flex md:items-center md:gap-3 md:space-y-0 md:px-5">
-          <div class="flex-1 min-w-0">
-            <p class="settings-label truncate">{{ user.username }}</p>
-            <p class="settings-hint" :class="userDetailsOpen(user.id) ? '' : 'line-clamp-1'">
-              {{ sortOrderLabel(user.sortOrder) }}
-            </p>
+        <div v-for="user in opdsUsers" :key="user.id" class="px-4 py-3.5 bg-card space-y-3 md:px-5">
+          <div class="space-y-3 md:flex md:items-center md:gap-3 md:space-y-0">
+            <div class="flex-1 min-w-0">
+              <p class="settings-label truncate">{{ user.username }}</p>
+              <p class="settings-hint" :class="userDetailsOpen(user.id) ? '' : 'line-clamp-1'">
+                {{ sortOrderLabel(user.sortOrder) }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <select
+                :value="user.sortOrder"
+                :aria-label="t('settings.reader.opds.sortLabel')"
+                class="select-field text-xs h-9 md:h-auto py-1 w-full md:w-auto"
+                @change="updateSortOrder(user, ($event.target as HTMLSelectElement).value as OpdsSortOrder)"
+              >
+                <option v-for="opt in sortOrderOptions" :key="opt.value" :value="opt.value">
+                  {{ opt.label }}
+                </option>
+              </select>
+              <Button
+                variant="destructive-ghost"
+                size="icon-sm"
+                class="hidden md:flex"
+                :aria-label="t('common.delete')"
+                @click="requestDeleteUser(user)"
+              >
+                <Trash2 :size="14" />
+              </Button>
+            </div>
           </div>
-          <div class="flex items-center gap-2">
-            <select
-              :value="user.sortOrder"
-              class="select-field text-xs h-9 md:h-auto py-1 w-full md:w-auto"
-              @change="updateSortOrder(user, ($event.target as HTMLSelectElement).value as OpdsSortOrder)"
-            >
-              <option v-for="opt in sortOrderOptions" :key="opt.value" :value="opt.value">
-                {{ opt.label }}
-              </option>
-            </select>
-            <Button variant="destructive-ghost" size="icon-sm" class="hidden md:flex" @click="requestDeleteUser(user)">
-              <Trash2 :size="14" />
-            </Button>
-          </div>
+          <ReadAloudDeliverySelect
+            v-if="deliverySupported"
+            :model-value="user.readAloudDelivery"
+            @update:model-value="updateDelivery(user, $event)"
+          />
           <div class="md:hidden flex items-center gap-3 text-xs">
             <Button variant="link" size="sm" class="h-auto p-0" @click="toggleUserDetails(user.id)">
               {{ userDetailsOpen(user.id) ? t('settings.reader.opds.hideDetails') : t('settings.reader.opds.showDetails') }}

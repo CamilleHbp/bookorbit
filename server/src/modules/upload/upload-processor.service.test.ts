@@ -1,16 +1,20 @@
 vi.mock('fs/promises', () => ({ stat: vi.fn() }));
 vi.mock('../scanner/lib/hash', () => ({ computeFileHash: vi.fn() }));
+vi.mock('../../db/audio-track-order', () => ({ realignAudioTrackOrder: vi.fn() }));
 
-import { InternalServerErrorException } from '@nestjs/common';
+import { ConflictException, InternalServerErrorException } from '@nestjs/common';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import { stat } from 'fs/promises';
 import { computeFileHash } from '../scanner/lib/hash';
+import { realignAudioTrackOrder } from '../../db/audio-track-order';
+import { FileLockService } from '../../common/services/file-lock.service';
 import { books, bookFiles, bookMetadata, uploadSessions } from '../../db/schema';
 import { UploadProcessorService } from './upload-processor.service';
 
 const mockStat = stat as MockedFunction<typeof stat>;
 const mockComputeFileHash = computeFileHash as MockedFunction<typeof computeFileHash>;
+const mockRealignAudioTrackOrder = realignAudioTrackOrder as MockedFunction<typeof realignAudioTrackOrder>;
 
 describe('UploadProcessorService', () => {
   const metadataService = {
@@ -46,6 +50,7 @@ describe('UploadProcessorService', () => {
   const deleteWhere = vi.fn();
 
   const tx = {
+    execute: vi.fn<(query: SQL) => Promise<{ rows: [] }>>(),
     select: vi.fn(() => ({ from: selectFrom })),
     insert: vi.fn((table: unknown) => {
       if (table === books) {
@@ -77,9 +82,11 @@ describe('UploadProcessorService', () => {
   const audioFilesWhere = vi.fn();
 
   let service: UploadProcessorService;
+  let fileLocks: FileLockService;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    tx.execute.mockResolvedValue({ rows: [] });
     db.select.mockReturnValue({ from: () => ({ where: audioFilesWhere }) });
     audioFilesWhere.mockResolvedValue([{ absolutePath: '/path/to/library/book.m4b', format: 'm4b' }]);
 
@@ -108,7 +115,61 @@ describe('UploadProcessorService', () => {
     mockStat.mockResolvedValue({ ino: 111n, mtime: new Date('2024-01-01') } as Awaited<ReturnType<typeof stat>>);
     mockComputeFileHash.mockResolvedValue('hash-abc');
 
-    service = new UploadProcessorService(db as any, metadataService as any, coverStore as any, orchestrator as any);
+    fileLocks = new FileLockService();
+    service = new UploadProcessorService(db as any, metadataService as any, coverStore as any, fileLocks, orchestrator as any);
+  });
+
+  describe('withFolderBookLock', () => {
+    /** Answers each lookup of the book at the folder in turn. */
+    function folderOwners(...owners: Array<number | null>) {
+      const limit = vi.fn();
+      for (const owner of owners) limit.mockResolvedValueOnce(owner === null ? [] : [{ id: owner }]);
+      db.select.mockReturnValue({ from: () => ({ where: () => ({ limit }) }) });
+    }
+
+    it('runs straight away without a lock when no book owns the folder', async () => {
+      folderOwners(null);
+      const work = vi.fn(() => Promise.resolve(fileLocks.isLocked('book:7')));
+
+      await expect(service.withFolderBookLock(1, '/library/Dune', work)).resolves.toBe(false);
+      expect(work).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for the owning book's lock and holds it while the work runs", async () => {
+      folderOwners(7, 7);
+      let releaseRename!: () => void;
+      const rename = fileLocks.withLock('book:7', () => new Promise<void>((resolve) => (releaseRename = resolve)));
+      const work = vi.fn(() => Promise.resolve(fileLocks.isLocked('book:7')));
+
+      const placed = service.withFolderBookLock(1, '/library/Dune', work);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(work).not.toHaveBeenCalled();
+
+      releaseRename();
+      await rename;
+      await expect(placed).resolves.toBe(true);
+      expect(fileLocks.isLocked('book:7')).toBe(false);
+    });
+
+    it('still files into a folder its book left while this waited', async () => {
+      folderOwners(7, null);
+      const work = vi.fn().mockResolvedValue('filed');
+
+      await expect(service.withFolderBookLock(1, '/library/Dune', work)).resolves.toBe('filed');
+    });
+
+    it.each([
+      ['another book took the folder while this waited', [7, 8], undefined],
+      ['the book to join is no longer there', [8], 7],
+      ['the book to join left while this waited', [7, null], 7],
+    ])('places nothing when %s', async (_label, owners, expectedBookId) => {
+      folderOwners(...(owners as Array<number | null>));
+      const work = vi.fn();
+
+      await expect(service.withFolderBookLock(1, '/library/Dune', work, expectedBookId)).rejects.toBeInstanceOf(ConflictException);
+      expect(work).not.toHaveBeenCalled();
+      expect(fileLocks.isLocked('book:7')).toBe(false);
+    });
   });
 
   it('creates book, metadata, and content file rows with fingerprint/stat data in a transaction', async () => {
@@ -169,6 +230,24 @@ describe('UploadProcessorService', () => {
       }),
     );
     expect(orchestrator.scheduleImportedBooksIfEligible).not.toHaveBeenCalled();
+  });
+
+  it('renumbers the tracks of the book an audio file joins, inside the same transaction', async () => {
+    selectLimit.mockResolvedValueOnce([{ id: 99, primaryFileId: 5, status: 'present', formatPriority: ['mp3'] }]);
+
+    await service.createBookRecord(1, 2, '/folder', '/folder/Part 03.mp3', 'book/Part 03.mp3', 'mp3', 5000);
+
+    expect(mockRealignAudioTrackOrder).toHaveBeenCalledTimes(1);
+    expect(mockRealignAudioTrackOrder).toHaveBeenCalledWith(tx, 99);
+    expect(mockRealignAudioTrackOrder.mock.invocationCallOrder[0]).toBeGreaterThan(insertBookFilesValues.mock.invocationCallOrder[0]!);
+  });
+
+  it('leaves track order alone for an audio file that starts a book, or a file that is not audio', async () => {
+    await service.createBookRecord(1, 2, '/folder', '/folder/Part 01.mp3', 'book/Part 01.mp3', 'mp3', 5000);
+    selectLimit.mockResolvedValueOnce([{ id: 99, primaryFileId: 5, status: 'present', formatPriority: ['mp3'] }]);
+    await service.createBookRecord(1, 2, '/folder', '/folder/book.epub', 'book/book.epub', 'epub', 5000);
+
+    expect(mockRealignAudioTrackOrder).not.toHaveBeenCalled();
   });
 
   it('preserves oversized MergerFS inode values before persisting', async () => {
@@ -389,7 +468,7 @@ describe('UploadProcessorService', () => {
 
     beforeEach(() => {
       metadataService.extractAndSave.mockResolvedValue(undefined);
-      serviceNoOrch = new UploadProcessorService(db as any, metadataService as any, coverStore as any, undefined);
+      serviceNoOrch = new UploadProcessorService(db as any, metadataService as any, coverStore as any, fileLocks, undefined);
     });
 
     it('createBookRecord completes without scheduling when orchestrator is undefined', async () => {
@@ -455,6 +534,44 @@ describe('UploadProcessorService', () => {
 
       expect(mockComputeFileHash).toHaveBeenCalledTimes(2);
       expect(db.transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('renumbers the tracks of each book that received audio once every file of the unit is in', async () => {
+      insertBooksReturning.mockResolvedValueOnce([{ id: 42 }]);
+      selectLimit
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: 42 }])
+        .mockResolvedValueOnce([]);
+
+      await service.createUnitBookRecords(1, 2, unitFiles);
+
+      expect(mockRealignAudioTrackOrder).toHaveBeenCalledTimes(1);
+      expect(mockRealignAudioTrackOrder).toHaveBeenCalledWith(tx, 42);
+      expect(mockRealignAudioTrackOrder.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...insertBookFilesValues.mock.invocationCallOrder));
+    });
+
+    it('renumbers a book the unit joined, whose tracks the unit numbered from zero', async () => {
+      selectLimit.mockResolvedValueOnce([{ id: 99, primaryFileId: 5, status: 'present', formatPriority: ['mp3'] }]).mockResolvedValueOnce([]);
+
+      await service.createUnitBookRecords(1, 2, [{ ...unitFiles[0]!, sortOrder: 0 }]);
+
+      expect(mockRealignAudioTrackOrder).toHaveBeenCalledWith(tx, 99);
+    });
+
+    it('does not renumber a book that only received files that are not audio', async () => {
+      selectLimit.mockResolvedValueOnce([{ id: 99, primaryFileId: 5, status: 'present', formatPriority: ['epub'] }]).mockResolvedValueOnce([]);
+
+      await service.createUnitBookRecords(1, 2, [
+        { folderPath: '/library/Book', absolutePath: '/library/Book/book.epub', relPath: 'Book/book.epub', format: 'epub', sizeBytes: 10 },
+      ]);
+
+      expect(mockRealignAudioTrackOrder).not.toHaveBeenCalled();
+    });
+
+    it('rolls the whole unit back when the renumbering fails', async () => {
+      mockRealignAudioTrackOrder.mockRejectedValueOnce(new Error('deadlock detected'));
+
+      await expect(service.createUnitBookRecords(1, 2, unitFiles)).rejects.toThrow('deadlock detected');
     });
 
     it('refuses an empty unit rather than creating a book with no files', async () => {
@@ -630,12 +747,13 @@ describe('UploadProcessorService', () => {
   });
 
   describe('deleteUnitBookRecords', () => {
-    it('clears the file rows before the books that own them', async () => {
+    it("clears the file rows, then the rolled-back books' reads, before the books that own them", async () => {
       await service.deleteUnitBookRecords({ bookIds: [42], createdBookIds: [42], attachedFileIds: [777], replacedPrimaries: [] });
 
-      expect(tx.delete).toHaveBeenNthCalledWith(1, bookFiles);
-      expect(tx.delete).toHaveBeenNthCalledWith(2, bookFiles);
-      expect(tx.delete).toHaveBeenNthCalledWith(3, books);
+      expect(dialect.sqlToQuery(tx.execute.mock.calls[0]![0]).sql).toContain('delete from "book_files"');
+      expect(dialect.sqlToQuery(tx.execute.mock.calls[1]![0]).sql).toContain('delete from "book_files"');
+      expect(dialect.sqlToQuery(tx.execute.mock.calls[2]![0]).sql).toContain('delete from "reading_attempts"');
+      expect(dialect.sqlToQuery(tx.execute.mock.calls[3]![0]).sql).toContain('delete from "books"');
     });
 
     const dialect = new PgDialect();
@@ -649,9 +767,9 @@ describe('UploadProcessorService', () => {
         replacedPrimaries: [{ bookId: 99, previousPrimaryFileId: 500, primaryFileId: 777 }],
       });
 
-      expect(tx.delete).toHaveBeenCalledWith(bookFiles);
+      expect(tx.execute).toHaveBeenCalledTimes(1);
       expect(updateBooksSet).toHaveBeenCalledWith({ primaryFileId: 500, updatedAt: expect.any(Date) });
-      expect(deleteWhere.mock.invocationCallOrder[0]).toBeLessThan(updateBooksSet.mock.invocationCallOrder[0]!);
+      expect(tx.execute.mock.invocationCallOrder[0]).toBeLessThan(updateBooksSet.mock.invocationCallOrder[0]!);
 
       // Only a primary that was cleared, or is still the one the unit chose, is undone, and only
       // onto a file that is still this book's.
@@ -697,6 +815,7 @@ describe('UploadProcessorService', () => {
         db as any,
         metadataService as any,
         coverStore as any,
+        fileLocks,
         orchestrator as any,
         coverReconciler as any,
       );
@@ -711,7 +830,14 @@ describe('UploadProcessorService', () => {
 
   it('reconciles cover slots once metadata extraction has written the file’s own cover', async () => {
     const coverReconciler = { enqueue: vi.fn().mockResolvedValue(undefined) };
-    const withCovers = new UploadProcessorService(db as any, metadataService as any, coverStore as any, orchestrator as any, coverReconciler as any);
+    const withCovers = new UploadProcessorService(
+      db as any,
+      metadataService as any,
+      coverStore as any,
+      fileLocks,
+      orchestrator as any,
+      coverReconciler as any,
+    );
     metadataService.extractAndSave.mockResolvedValue(undefined);
     metadataService.extractAndAggregateAudioDuration.mockResolvedValue(undefined);
 
@@ -719,5 +845,52 @@ describe('UploadProcessorService', () => {
 
     expect(coverReconciler.enqueue).toHaveBeenCalledWith([7], { filesChanged: true });
     expect(coverReconciler.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(metadataService.extractAndSave.mock.invocationCallOrder[0]!);
+  });
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])('lets the library regex rules own extraction when they apply (%s)', async (handled, plainCalls) => {
+    const scanner = { extractMetadataWithLibraryRules: vi.fn().mockResolvedValue(handled) };
+    const withRules = new UploadProcessorService(
+      db as any,
+      metadataService as any,
+      coverStore as any,
+      fileLocks,
+      orchestrator as any,
+      undefined,
+      scanner as any,
+    );
+    metadataService.extractAndSave.mockResolvedValue(undefined);
+
+    await withRules.extractMetadata(7, '/tmp/book.epub', 'epub');
+
+    expect(scanner.extractMetadataWithLibraryRules).toHaveBeenCalledWith(7);
+    expect(metadataService.extractAndSave).toHaveBeenCalledTimes(plainCalls);
+  });
+
+  it('keeps the volume an upload was filed under once the library rules have read its path', async () => {
+    const volume = { seriesUnit: 'issue', seriesVolumeIndex: '2', seriesIndex: '17' } as const;
+    const scanner = { extractMetadataWithLibraryRules: vi.fn().mockResolvedValue(true) };
+    const keepFiledVolume = vi.fn().mockResolvedValue(undefined);
+    const withRules = new UploadProcessorService(
+      db as any,
+      { ...metadataService, keepFiledVolume } as any,
+      coverStore as any,
+      fileLocks,
+      undefined,
+      undefined,
+      scanner as any,
+    );
+
+    await withRules.processNewBookImport(7, 1, '/tmp/book.cbz', 'cbz', volume);
+    await withRules.extractMetadata(8, '/tmp/book.cbz', 'cbz', volume);
+    await withRules.extractMetadata(9, '/tmp/book.cbz', 'cbz');
+
+    expect(keepFiledVolume.mock.calls).toEqual([
+      [7, volume],
+      [8, volume],
+    ]);
+    expect(keepFiledVolume.mock.invocationCallOrder[0]).toBeGreaterThan(scanner.extractMetadataWithLibraryRules.mock.invocationCallOrder[0]!);
   });
 });

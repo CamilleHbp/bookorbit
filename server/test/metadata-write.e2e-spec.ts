@@ -1,14 +1,19 @@
 import { randomUUID } from 'crypto';
-import { mkdir, readFile, writeFile } from 'fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'fs/promises';
 import { dirname, join } from 'path';
 
 import { eq } from 'drizzle-orm';
-import { Permission, type LibraryFileSyncProgressEvent } from '@bookorbit/types';
+import { PDFDocument, PDFName } from 'pdf-lib';
+import { FOLDER_SERIES_REGEX_METADATA, Permission, type LibraryFileSyncProgressEvent } from '@bookorbit/types';
 
+import { extractXmpXml } from '../src/common/pdf-xmp-reader';
 import * as schema from '../src/db/schema';
 import { BookService, type MetadataUpdateFailpoint } from '../src/modules/book/book.service';
 import { FileWriteService } from '../src/modules/file-write/file-write.service';
+import { FileRenameService } from '../src/modules/file-write/file-rename.service';
+import { readComicInfoFromZip, writeComicInfoToZip } from '../src/modules/file-write/formats/cbx/cbz-zip-patcher';
 import { extractCb7Metadata, extractCbzMetadata } from '../src/modules/metadata/lib/cbz-metadata';
+import * as EpubZipPatcher from '../src/modules/file-write/formats/epub/epub-zip-patcher';
 import { extractEpubMetadata } from '../src/modules/metadata/lib/epub';
 import { parseFb2File } from '../src/modules/metadata/lib/fb2-parser';
 import { parsePdfFile } from '../src/modules/metadata/lib/pdf-parser';
@@ -28,11 +33,14 @@ import {
   type MetadataWriteE2EContext,
 } from './e2e/metadata-write/metadata-write-harness';
 import {
+  bundledFfmpegPaths,
   createCb7Fixture,
   createCbzFixture,
   createEpubFixture,
   createFb2Fixture,
+  createM4bFixture,
   createPdfFixture,
+  readAudioTags,
   writeFixtureFile,
 } from './e2e/metadata-write/metadata-write-fixture-builder';
 
@@ -936,6 +944,190 @@ describe('Metadata write operations (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
     });
   });
 
+  describe('metadata the file already has', () => {
+    const TAGGED_COMIC = [
+      '<?xml version="1.0"?><ComicInfo>',
+      '<Title>Tagged Title</Title><Series>Tagged Series</Series><Number>003</Number><Year>1991</Year><Month>7</Month>',
+      '<Writer>Tagged Writer</Writer><Web>https://metron.cloud/issue/tagged-3/</Web><PageCount>24</PageCount>',
+      '<Manga>YesAndRightToLeft</Manga><AlternateNumber>001</AlternateNumber>',
+      '<CommunityRating>4.3</CommunityRating><GTIN>761941200019</GTIN></ComicInfo>',
+    ].join('');
+    const KEPT_TAGS = [
+      '<Number>003</Number>',
+      '<Month>7</Month>',
+      '<Web>https://metron.cloud/issue/tagged-3/</Web>',
+      '<PageCount>24</PageCount>',
+      '<Manga>YesAndRightToLeft</Manga>',
+      '<AlternateNumber>001</AlternateNumber>',
+      '<CommunityRating>4.3</CommunityRating>',
+      '<GTIN>761941200019</GTIN>',
+    ];
+
+    async function scanTaggedComic(): Promise<LocatedBookFile> {
+      const library = await createLibraryWithFolder(context, { mode: 'book_per_file', fileWriteEnabled: true, fileWriteCbxEnabled: true });
+      const absolutePath = await createCbzFixture(library.folderPath, 'tagged/comic.cbz');
+      await writeComicInfoToZip(absolutePath, TAGGED_COMIC);
+      await triggerAndWaitForLibraryScan(context, library.libraryId);
+      return locateBookFileByRelPath(context, library.libraryId, 'tagged/comic.cbz');
+    }
+
+    async function editAndWrite(book: LocatedBookFile, payload: Record<string, unknown>): Promise<void> {
+      const response = await context.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/books/${book.bookId}/metadata`,
+        headers: authHeader(context.adminToken),
+        payload,
+      });
+      expect(response.statusCode).toBe(200);
+      await drainScheduledFileWrites(context);
+      const result = await context.app.get(FileWriteService).writeToFile(book.bookId, 'sync');
+      expect(result.status).toBe('success');
+    }
+
+    async function editComic(book: LocatedBookFile, payload: Record<string, unknown>): Promise<string> {
+      await editAndWrite(book, payload);
+      return (await readComicInfoFromZip(book.absolutePath))!;
+    }
+
+    it('keeps the ComicInfo series and volume when editing tags on a run named by its folder', async () => {
+      const library = await createLibraryWithFolder(context, { mode: 'book_per_file', fileWriteEnabled: true, fileWriteCbxEnabled: true });
+      const headers = authHeader(context.adminToken);
+      const configured = await context.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/libraries/${library.libraryId}`,
+        headers,
+        payload: { regexMetadata: FOLDER_SERIES_REGEX_METADATA },
+      });
+      expect(configured.statusCode).toBe(200);
+
+      const relPath = 'Batman (2016)/Batman (2016) #001.cbz';
+      const absolutePath = await createCbzFixture(library.folderPath, relPath);
+      const original = '<ComicInfo><Title>Batman #001</Title><Series>Batman</Series><Number>001</Number><Volume>2016</Volume></ComicInfo>';
+      await writeComicInfoToZip(absolutePath, original);
+      await triggerAndWaitForLibraryScan(context, library.libraryId);
+
+      const { bookId } = await locateBookFileByRelPath(context, library.libraryId, relPath);
+      const detail = await context.app.inject({ method: 'GET', url: `/api/v1/books/${bookId}`, headers });
+      expect(detail.statusCode).toBe(200);
+      expect(detail.json().seriesName).toBe('Batman (2016)');
+      expect(await readComicInfoFromZip(absolutePath)).toBe(original);
+
+      const saved = await context.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/books/${bookId}/metadata-and-locks?syncFileWrite=true`,
+        headers,
+        payload: { metadata: { tags: ['Reviewed'] }, lockedFields: [] },
+      });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ book: { seriesName: 'Batman (2016)', tags: ['Reviewed'] }, write: { status: 'success' } });
+
+      const written = await readComicInfoFromZip(absolutePath);
+      expect(written).toContain('<Series>Batman</Series>');
+      expect(written).toContain('<Volume>2016</Volume>');
+      expect(written).toContain('<Tags>Reviewed</Tags>');
+    });
+
+    it('keeps the tags of a scanned comic when it is edited, until BookOrbit has written a value and it is cleared', async () => {
+      const book = await scanTaggedComic();
+
+      const edited = await editComic(book, { title: 'Edited Title' });
+      expect(edited).toContain('<Title>Edited Title</Title>');
+      for (const tag of KEPT_TAGS) expect(edited).toContain(tag);
+
+      const written = await editComic(book, { pageCount: 30, rating: 4 });
+      expect(written).toContain('<PageCount>30</PageCount>');
+      expect(written).toContain('<CommunityRating>4.0</CommunityRating>');
+
+      const cleared = await editComic(book, { pageCount: null, rating: null });
+      expect(cleared).not.toContain('<PageCount>');
+      expect(cleared).not.toContain('<CommunityRating>');
+      expect(cleared).toContain('<GTIN>761941200019</GTIN>');
+    });
+
+    it('keeps the credits, identifiers and date of a scanned EPUB when it is edited, until a value is cleared', async () => {
+      const library = await createLibraryWithFolder(context, { mode: 'book_per_file', fileWriteEnabled: true });
+      const absolutePath = await createEpubFixture(library.folderPath, 'tagged/book.epub', { title: 'Tagged Title' });
+      const keptMetadata = [
+        '<dc:creator id="author">Tagged Author</dc:creator>',
+        '<meta refines="#author" property="file-as">Author, Tagged</meta>',
+        '<dc:creator id="illustrator">Tagged Illustrator</dc:creator>',
+        '<meta refines="#illustrator" property="role">ill</meta>',
+        '<dc:identifier id="doi">doi:10.1000/182</dc:identifier>',
+        '<dc:identifier>urn:isbn:9780575081505</dc:identifier>',
+        '<dc:date>1991-07</dc:date>',
+        '<dc:language>fr</dc:language>',
+      ];
+      const firstIsbn = '<dc:identifier id="isbn">urn:isbn:9780441172719</dc:identifier>';
+      const readOpf = () => EpubZipPatcher.readEntry(absolutePath, 'OPS/content.opf');
+      const opfXml = (await readOpf()).replace('</metadata>', `${firstIsbn}${keptMetadata.join('')}</metadata>`);
+      await EpubZipPatcher.patch(absolutePath, new Map([['OPS/content.opf', Buffer.from(opfXml)]]));
+      await triggerAndWaitForLibraryScan(context, library.libraryId);
+      const book = await locateBookFileByRelPath(context, library.libraryId, 'tagged/book.epub');
+
+      await editAndWrite(book, { title: 'Edited Title' });
+
+      const edited = await readOpf();
+      expect(edited).toContain('>Edited Title</dc:title>');
+      expect(edited).not.toContain('Tagged Title');
+      for (const element of [firstIsbn, ...keptMetadata]) expect(edited).toContain(element);
+      expect(edited.match(/<dc:creator/g)).toHaveLength(2);
+
+      await editAndWrite(book, { isbn13: null, publishedDate: null, publishedYear: null, authors: [] });
+
+      const cleared = await readOpf();
+      for (const gone of ['urn:isbn:', '<dc:date', 'Tagged Author', '#author', 'Author, Tagged']) expect(cleared).not.toContain(gone);
+      for (const element of keptMetadata.slice(2, 5)) expect(cleared).toContain(element);
+    });
+
+    it('keeps the XMP properties and Info entries of a scanned PDF when it is edited, until a value is cleared', async () => {
+      const library = await createLibraryWithFolder(context, { mode: 'book_per_file', fileWriteEnabled: true });
+      const absolutePath = await createPdfFixture(library.folderPath, 'tagged/book.pdf', 'Tagged Title');
+      const keptProperties = [
+        '<dc:rights>CC BY 4.0</dc:rights>',
+        '<dc:identifier>doi:10.1000/182</dc:identifier>',
+        '<dc:publisher><rdf:Bag><rdf:li>Tagged Publisher</rdf:li><rdf:li>Second Publisher</rdf:li></rdf:Bag></dc:publisher>',
+        '<dc:date>1991-07</dc:date>',
+        '<pdf:Producer>pdfTeX</pdf:Producer>',
+      ];
+      const packet = [
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">',
+        '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">',
+        '<dc:title>Tagged Title</dc:title>',
+        ...keptProperties,
+        '</rdf:Description></rdf:RDF></x:xmpmeta>',
+      ].join('');
+      const openPdf = async () => PDFDocument.load(await readFile(absolutePath), { updateMetadata: false });
+      const tagged = await openPdf();
+      tagged.setCreator('LaTeX');
+      tagged.setProducer('pdfTeX');
+      tagged.setKeywords(['alpha, beta']);
+      tagged.catalog.set(PDFName.of('Metadata'), tagged.context.register(tagged.context.stream(packet, { Type: 'Metadata', Subtype: 'XML' })));
+      await writeFile(absolutePath, await tagged.save());
+      await triggerAndWaitForLibraryScan(context, library.libraryId);
+      const book = await locateBookFileByRelPath(context, library.libraryId, 'tagged/book.pdf');
+
+      await editAndWrite(book, { title: 'Edited Title', tags: ['gamma'] });
+
+      const edited = await openPdf();
+      const editedPacket = extractXmpXml(edited)!;
+      expect(editedPacket).toContain('<dc:title>Edited Title</dc:title>');
+      for (const property of keptProperties) expect(editedPacket).toContain(property);
+      expect(edited.getTitle()).toBe('Edited Title');
+      expect(edited.getCreator()).toBe('LaTeX');
+      expect(edited.getProducer()).toBe('pdfTeX');
+      expect(edited.getKeywords()).toBe('alpha, beta, gamma');
+
+      await editAndWrite(book, { publisher: null, publishedDate: null, publishedYear: null, tags: [], pageCount: null });
+
+      const cleared = await openPdf();
+      const clearedPacket = extractXmpXml(cleared)!;
+      for (const gone of ['dc:publisher', 'dc:date', 'gamma']) expect(clearedPacket).not.toContain(gone);
+      for (const property of [keptProperties[0], keptProperties[1], keptProperties[4]]) expect(clearedPacket).toContain(property);
+      expect(cleared.getKeywords()).toBe('alpha, beta');
+      expect((await parsePdfFile(absolutePath, { extractCover: false }))?.pageCount).toBeNull();
+    });
+  });
+
   describe('failure isolation', () => {
     it('continues processing other books when one file write fails', async () => {
       const library = await createLibraryWithFolder(context, { mode: 'book_per_file' });
@@ -1294,6 +1486,71 @@ describe('Metadata write operations (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
     });
   });
 
+  describe('multi-file write-back', () => {
+    it('writes an audiobook beside its ebook only once the library opts in', async () => {
+      const { ffmpeg, ffprobe } = bundledFfmpegPaths();
+      vi.stubEnv('FFMPEG_PATH', ffmpeg);
+      vi.stubEnv('FFPROBE_PATH', ffprobe);
+      try {
+        const library = await createLibraryWithFolder(context, { mode: 'book_per_folder', fileWriteEnabled: true, fileWriteWriteCover: false });
+        await setLibraryFileWriteSettings(context.db, library.libraryId, { fileWriteAudioEnabled: true });
+        await createEpubFixture(library.folderPath, 'Mixed Book/book.epub', { title: 'Mixed Original' });
+        await createM4bFixture(library.folderPath, 'Mixed Book/book.m4b', { title: 'Mixed Original' });
+        await triggerAndWaitForLibraryScan(context, library.libraryId);
+
+        const epub = await locateBookFileByRelPath(context, library.libraryId, 'Mixed Book/book.epub');
+        const m4b = await locateBookFileByRelPath(context, library.libraryId, 'Mixed Book/book.m4b');
+        expect(m4b.bookId).toBe(epub.bookId);
+        const [bookRow] = await context.db
+          .select({ primaryFileId: schema.books.primaryFileId })
+          .from(schema.books)
+          .where(eq(schema.books.id, epub.bookId))
+          .limit(1);
+        expect(bookRow?.primaryFileId).toBe(epub.bookFileId);
+
+        const syncWithTitle = async (title: string) => {
+          await context.db.update(schema.bookMetadata).set({ title }).where(eq(schema.bookMetadata.bookId, epub.bookId));
+          const response = await context.app.inject({
+            method: 'POST',
+            url: `/api/v1/libraries/${library.libraryId}/write-metadata-to-files`,
+            headers: authHeader(context.adminToken),
+          });
+          expect(response.statusCode).toBe(200);
+          return parseSseEvents(response.body).find((event) => 'done' in event && event.done === true);
+        };
+
+        await expect(syncWithTitle('Primary Only Title')).resolves.toMatchObject({ processed: 1, succeeded: 1, failed: 0 });
+        expect((await extractEpubMetadata(epub.absolutePath))?.title).toBe('Primary Only Title');
+        expect(await readAudioTags(m4b.absolutePath)).toMatchObject({ title: 'Mixed Original', album: 'Mixed Original' });
+
+        await setLibraryFileWriteSettings(context.db, library.libraryId, { fileWriteAllFiles: true });
+        const detail = await context.app.inject({ method: 'GET', url: `/api/v1/books/${epub.bookId}`, headers: authHeader(context.adminToken) });
+        expect(detail.statusCode).toBe(200);
+        expect(detail.json().fileWriteStatus).toMatchObject({ enabled: true, reason: null });
+        expect(detail.json().fileWriteStatus.writableFormats).toEqual(expect.arrayContaining(['epub', 'm4b']));
+        expect(detail.json().fileWriteStatus.targets).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ fileId: epub.bookFileId, format: 'epub', writable: true }),
+            expect.objectContaining({ fileId: m4b.bookFileId, format: 'm4b', writable: true }),
+          ]),
+        );
+
+        await expect(syncWithTitle('Every File Title')).resolves.toMatchObject({ processed: 1, succeeded: 1, failed: 0 });
+        expect((await extractEpubMetadata(epub.absolutePath))?.title).toBe('Every File Title');
+        // A single audio file is the whole recording, so it takes the book title rather than a file name.
+        expect(await readAudioTags(m4b.absolutePath)).toMatchObject({ title: 'Every File Title', album: 'Every File Title' });
+
+        const logs = await context.db
+          .select({ bookFileId: schema.fileWriteLog.bookFileId, status: schema.fileWriteLog.status, triggeredBy: schema.fileWriteLog.triggeredBy })
+          .from(schema.fileWriteLog)
+          .where(eq(schema.fileWriteLog.bookId, epub.bookId));
+        expect(logs).toEqual(expect.arrayContaining([{ bookFileId: m4b.bookFileId, status: 'success', triggeredBy: 'sync' }]));
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+  });
+
   describe('per-library file write settings', () => {
     it('only auto-writes for the library that has file write enabled', async () => {
       const enabledLibrary = await createLibraryWithFolder(context, { mode: 'book_per_file', fileWriteEnabled: true });
@@ -1435,25 +1692,11 @@ describe('Metadata write operations (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
         fileWriteEpubMaxFileSizeMb: 1,
       });
 
-      await createEpubFixture(library.folderPath, 'per-size/book.epub', { title: 'Large EPUB' });
+      // The limit is checked against the file on disk, so the fixture has to be genuinely over it.
+      const epubPath = await createEpubFixture(library.folderPath, 'per-size/book.epub', { title: 'Large EPUB', paddingBytes: 1.5 * 1024 * 1024 });
+      expect((await stat(epubPath)).size).toBeGreaterThan(1024 * 1024);
       await triggerAndWaitForLibraryScan(context, library.libraryId);
       const book = await locateBookFileByRelPath(context, library.libraryId, 'per-size/book.epub');
-
-      const [fileRow] = await context.db
-        .select({ sizeBytes: schema.bookFiles.sizeBytes })
-        .from(schema.bookFiles)
-        .where(eq(schema.bookFiles.id, book.bookFileId))
-        .limit(1);
-
-      const fileSizeBytes = fileRow?.sizeBytes ?? 0;
-      const limitBytes = 1 * 1024 * 1024;
-
-      if (fileSizeBytes <= limitBytes) {
-        await context.db
-          .update(schema.bookFiles)
-          .set({ sizeBytes: limitBytes + 1 })
-          .where(eq(schema.bookFiles.id, book.bookFileId));
-      }
 
       await setLibraryFileWriteSettings(context.db, library.libraryId, { fileWriteEpubMaxFileSizeMb: 1 });
 
@@ -1546,6 +1789,195 @@ describe('Metadata write operations (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
   });
 
   describe('access control', () => {
+    it('rejects viewer forced renames and keeps personal ratings free of shared file effects', async () => {
+      const library = await createLibraryWithFolder(context, { mode: 'book_per_file' });
+      await createEpubFixture(library.folderPath, 'access/viewer.epub');
+      await triggerAndWaitForLibraryScan(context, library.libraryId);
+      const book = await locateBookFileByRelPath(context, library.libraryId, 'access/viewer.epub');
+      const before = await readFile(book.absolutePath);
+      const metadataBefore = await context.db.query.bookMetadata.findFirst({ where: eq(schema.bookMetadata.bookId, book.bookId) });
+      const caller = await createUserAndLogin(context, { permissions: [Permission.LibraryEditMetadata] });
+      const reader = await createUserAndLogin(context);
+      await grantLibraryAccess(context, caller.userId, library.libraryId, 'viewer');
+      await grantLibraryAccess(context, reader.userId, library.libraryId, 'viewer');
+      await setLibraryFileWriteSettings(context.db, library.libraryId, { fileWriteEnabled: true, fileWriteEpubEnabled: true });
+      await context.db.update(schema.libraries).set({ fileRenameEnabled: true }).where(eq(schema.libraries.id, library.libraryId));
+      const renameService = context.app.get(FileRenameService);
+      const writeService = context.app.get(FileWriteService);
+      const performRename = vi.spyOn(renameService, 'performRename');
+      const scheduleRename = vi.spyOn(renameService, 'scheduleRename');
+      const scheduleWrite = vi.spyOn(writeService, 'scheduleWrite');
+      try {
+        const rename = await context.app.inject({
+          method: 'POST',
+          url: `/api/v1/books/${book.bookId}/rename-files`,
+          headers: authHeader(caller.accessToken),
+        });
+        expect(rename.statusCode).toBe(403);
+        expect(performRename).not.toHaveBeenCalled();
+
+        const patchRating = (payload: Record<string, unknown>) =>
+          context.app.inject({
+            method: 'PATCH',
+            url: `/api/v1/books/${book.bookId}/personal-rating`,
+            headers: authHeader(reader.accessToken),
+            payload,
+          });
+        const legacyMetadata = await context.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/books/${book.bookId}/metadata`,
+          headers: authHeader(reader.accessToken),
+          payload: { rating: 5 },
+        });
+        expect(legacyMetadata.statusCode).toBe(403);
+        expect((await patchRating({ rating: 0 })).statusCode).toBe(400);
+        expect((await patchRating({ rating: 3.25 })).statusCode).toBe(400);
+        expect((await patchRating({})).statusCode).toBe(400);
+        expect((await patchRating({ rating: 5, title: 'Other title' })).statusCode).toBe(400);
+        const rated = await patchRating({ rating: 3.5 });
+        expect(rated.statusCode).toBe(200);
+        expect(rated.json()).toMatchObject({ id: book.bookId, rating: 4, ratingExact: 3.5 });
+
+        for (const rating of [4, null]) {
+          const response = await context.app.inject({
+            method: 'POST',
+            url: '/api/v1/books/bulk-set-rating',
+            headers: authHeader(caller.accessToken),
+            payload: { bookIds: [book.bookId], rating },
+          });
+          expect(response.statusCode).toBe(204);
+          const personal = await context.db.query.userBookRatings.findFirst({ where: eq(schema.userBookRatings.userId, caller.userId) });
+          expect(personal).toMatchObject({ bookId: book.bookId, rating });
+        }
+        const stillRated = await context.app.inject({
+          method: 'GET',
+          url: `/api/v1/books/${book.bookId}`,
+          headers: authHeader(reader.accessToken),
+        });
+        expect(stillRated.json()).toMatchObject({ rating: 4, ratingExact: 3.5 });
+        const cleared = await patchRating({ rating: null });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json()).toMatchObject({ rating: null, ratingExact: null });
+        const bulk = await context.app.inject({
+          method: 'POST',
+          url: '/api/v1/books/bulk-set-rating',
+          headers: authHeader(reader.accessToken),
+          payload: { bookIds: [book.bookId, book.bookId], rating: 2.5 },
+        });
+        expect(bulk.statusCode).toBe(204);
+        const personal = await context.db.query.userBookRatings.findFirst({ where: eq(schema.userBookRatings.userId, reader.userId) });
+        expect(personal).toMatchObject({ bookId: book.bookId, rating: 3, ratingExact: 2.5 });
+        expect(scheduleWrite).not.toHaveBeenCalled();
+        expect(scheduleRename).not.toHaveBeenCalled();
+        expect(await readFile(book.absolutePath)).toEqual(before);
+        const metadataAfter = await context.db.query.bookMetadata.findFirst({ where: eq(schema.bookMetadata.bookId, book.bookId) });
+        expect(metadataAfter).toEqual(metadataBefore);
+        await context.db
+          .update(schema.bookMetadata)
+          .set({ lockedFields: ['rating'] })
+          .where(eq(schema.bookMetadata.bookId, book.bookId));
+        expect((await patchRating({ rating: 1 })).statusCode).toBe(409);
+      } finally {
+        performRename.mockRestore();
+        scheduleRename.mockRestore();
+        scheduleWrite.mockRestore();
+      }
+    });
+
+    it('enforces editor access for every manual metadata save and rejects mixed-library bulk writes atomically', async () => {
+      const editor = await createLibraryWithFolder(context, { mode: 'book_per_folder' });
+      const viewer = await createLibraryWithFolder(context, { mode: 'book_per_folder' });
+      const caller = await createUserAndLogin(context, { permissions: [Permission.LibraryEditMetadata] });
+      await grantLibraryAccess(context, caller.userId, editor.libraryId, 'editor');
+      await grantLibraryAccess(context, caller.userId, viewer.libraryId, 'viewer');
+      const bookIds: number[] = [];
+      for (const library of [editor, viewer]) {
+        const [book] = await context.db
+          .insert(schema.books)
+          .values({
+            libraryId: library.libraryId,
+            libraryFolderId: library.libraryFolderId,
+            folderPath: library.folderPath,
+          })
+          .returning({ id: schema.books.id });
+        await context.db.insert(schema.bookMetadata).values({ bookId: book.id, title: 'Original', publisher: 'Original publisher' });
+        bookIds.push(book.id);
+      }
+      const routes = [
+        { path: 'metadata', payload: { title: 'Forbidden title' } },
+        { path: 'metadata-and-locks', payload: { metadata: { title: 'Forbidden title' }, lockedFields: ['title'] } },
+        { path: 'metadata-locks', payload: { lockedFields: ['title'] } },
+      ];
+      for (const route of routes) {
+        const response = await context.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/books/${bookIds[1]}/${route.path}`,
+          headers: authHeader(caller.accessToken),
+          payload: route.payload,
+        });
+        expect(response.statusCode).toBe(403);
+        const metadata = await context.db.query.bookMetadata.findFirst({ where: eq(schema.bookMetadata.bookId, bookIds[1]) });
+        expect(metadata?.title).toBe('Original');
+        expect(metadata?.lockedFields).toEqual([]);
+      }
+      for (const route of ['bulk-refresh-metadata', 'bulk-re-extract-cover', 'bulk-embed-audio-cover']) {
+        const response = await context.app.inject({
+          method: 'POST',
+          url: `/api/v1/books/${route}`,
+          headers: authHeader(caller.accessToken),
+          payload: { bookIds },
+        });
+        expect(response.statusCode).toBe(403);
+        expect(response.headers['content-type']).not.toContain('text/event-stream');
+      }
+      const mixed = await context.app.inject({
+        method: 'POST',
+        url: '/api/v1/books/bulk-set-metadata',
+        headers: authHeader(caller.accessToken),
+        payload: { bookIds, field: 'publisher', value: 'Forbidden publisher' },
+      });
+      expect(mixed.statusCode).toBe(403);
+      for (const bookId of bookIds) {
+        const metadata = await context.db.query.bookMetadata.findFirst({ where: eq(schema.bookMetadata.bookId, bookId) });
+        expect(metadata?.publisher).toBe('Original publisher');
+      }
+      for (const level of ['editor', 'owner'] as const) {
+        await grantLibraryAccess(context, caller.userId, viewer.libraryId, level);
+        const rename = await context.app.inject({
+          method: 'POST',
+          url: `/api/v1/books/${bookIds[1]}/rename-files`,
+          headers: authHeader(caller.accessToken),
+        });
+        expect(rename.statusCode).toBe(204);
+        const response = await context.app.inject({
+          method: 'PATCH',
+          url: `/api/v1/books/${bookIds[1]}/metadata-and-locks`,
+          headers: authHeader(caller.accessToken),
+          payload: { metadata: { title: `Allowed ${level}` }, lockedFields: [] },
+        });
+        expect(response.statusCode).toBe(200);
+        const metadata = await context.db.query.bookMetadata.findFirst({ where: eq(schema.bookMetadata.bookId, bookIds[1]) });
+        expect(metadata?.title).toBe(`Allowed ${level}`);
+      }
+      await grantLibraryAccess(context, caller.userId, viewer.libraryId, 'viewer');
+      const downgraded = await context.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/books/${bookIds[1]}/metadata`,
+        headers: authHeader(caller.accessToken),
+        payload: { title: 'Forbidden after downgrade' },
+      });
+      expect(downgraded.statusCode).toBe(403);
+      const renameAfterDowngrade = await context.app.inject({
+        method: 'POST',
+        url: `/api/v1/books/${bookIds[1]}/rename-files`,
+        headers: authHeader(caller.accessToken),
+      });
+      expect(renameAfterDowngrade.statusCode).toBe(403);
+      const readable = await context.app.inject({ method: 'GET', url: `/api/v1/books/${bookIds[1]}`, headers: authHeader(caller.accessToken) });
+      expect(readable.statusCode).toBe(200);
+      expect(readable.json().title).toBe('Allowed owner');
+    });
+
     it('enforces permission and library access for PATCH /books/:id/metadata', async () => {
       const library = await createLibraryWithFolder(context, { mode: 'book_per_file' });
       await createPdfFixture(library.folderPath, 'access/patch.pdf');
@@ -1573,7 +2005,8 @@ describe('Metadata write operations (e2e)', { timeout: SCENARIO_TIMEOUT_MS }, ()
         headers: authHeader(withPermissionUser.accessToken),
         payload: { title: 'Should Fail Access' },
       });
-      expect(missingAccess.statusCode).toBe(403);
+      // A book in a library the user cannot access is reported as missing, not forbidden.
+      expect(missingAccess.statusCode).toBe(404);
 
       await grantLibraryAccess(context, withPermissionUser.userId, library.libraryId, 'editor');
 

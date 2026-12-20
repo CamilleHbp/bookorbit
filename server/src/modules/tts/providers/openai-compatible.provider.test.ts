@@ -1,4 +1,5 @@
 import { vi, describe, it, expect, beforeEach } from 'vitest';
+import { Logger } from '@nestjs/common';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 import type { StaticVoiceConfig } from './openai-compatible.provider';
 
@@ -113,6 +114,42 @@ describe('OpenAiCompatibleProvider', () => {
 
       const headers = (fetchSpy.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
       expect(headers['Authorization']).toBeUndefined();
+    });
+
+    it('passes the abort signal to the upstream request', async () => {
+      const provider = makeProvider();
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(mockFetchResponse(null));
+      const controller = new AbortController();
+
+      await provider.synthesize('hello', 'alloy', 1.0, 'mp3', controller.signal);
+
+      const sent = (fetchSpy.mock.calls[0]![1] as RequestInit).signal!;
+      expect(sent.aborted).toBe(false);
+      controller.abort();
+      expect(sent.aborted).toBe(true);
+    });
+
+    // A provider that never answered held the request for as long as Node allowed.
+    it('gives up on a provider that does not answer in time', async () => {
+      const provider = makeProvider();
+      const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(mockFetchResponse(null));
+
+      await provider.synthesize('hello', 'alloy', 1.0, 'mp3');
+
+      expect(timeoutSpy).toHaveBeenCalledWith(120_000);
+      expect((fetchSpy.mock.calls[0]![1] as RequestInit).signal).toBe(timeoutSpy.mock.results[0]!.value);
+    });
+
+    it('does not log a cancelled request as an error', async () => {
+      const provider = makeProvider();
+      const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      const controller = new AbortController();
+      controller.abort();
+      vi.spyOn(global, 'fetch').mockRejectedValue(new DOMException('Aborted', 'AbortError'));
+
+      await expect(provider.synthesize('hello', 'alloy', 1.0, 'mp3', controller.signal)).rejects.toThrow('Aborted');
+      expect(errorSpy).not.toHaveBeenCalled();
     });
 
     it('throws when API returns non-ok response', async () => {
@@ -366,6 +403,35 @@ describe('OpenAiCompatibleProvider', () => {
       vi.spyOn(global, 'fetch').mockResolvedValue(mockFetchResponse('Server error', false, 500));
 
       await expect(provider.listVoices()).rejects.toThrow('Voice list API error 500');
+    });
+  });
+
+  describe('model-scoped voice responses', () => {
+    it.each(['discoverVoicesLive', 'listVoices'] as const)('uses the configured LocalAI model for %s', async (method) => {
+      const provider = makeProvider({ defaultModel: 'pocket-tts' });
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue(
+        mockFetchResponse({
+          data: [
+            null,
+            { model: 'other-model', voices: [{ name: 'other-voice' }] },
+            { model: 'pocket-tts', voices: [{ name: 'alba', language: 'en_US', gender: 'female' }, { name: 'marius' }, { language: 'en' }] },
+          ],
+        }),
+      );
+
+      const voices = await provider[method]();
+      expect(fetchSpy).toHaveBeenCalledWith('http://localhost:8880/v1/audio/voices', expect.anything());
+      expect(voices).toMatchObject([
+        { id: 'alba', name: 'alba', language: 'en_US', gender: 'female' },
+        { id: 'marius', name: 'marius' },
+      ]);
+    });
+
+    it('does not offer another model’s voices when the configured model is absent', async () => {
+      const provider = makeProvider({ defaultModel: 'pocket-tts' });
+      vi.spyOn(global, 'fetch').mockResolvedValue(mockFetchResponse({ data: [{ model: 'other-model', voices: [{ name: 'other-voice' }] }] }));
+
+      await expect(provider.discoverVoicesLive()).resolves.toEqual([]);
     });
   });
 

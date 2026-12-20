@@ -30,8 +30,18 @@ vi.mock('vue-router', async (importOriginal) => {
   }
 })
 
+vi.mock('@/features/library/composables/useLibraries', () => ({
+  useLibraries: () => ({
+    libraries: ref([
+      { id: 1, accessLevel: 'editor' },
+      { id: 2, accessLevel: 'viewer' },
+    ]),
+  }),
+}))
+
 vi.mock('@/features/auth/composables/usePermissions', () => ({
   usePermissions: () => ({
+    isSuperuser: { value: false },
     hasPermission: (name: string) => {
       if (name === 'library_delete_books') return permissionState.canDelete
       if (name === 'library_edit_metadata') return permissionState.canEditMetadata
@@ -218,6 +228,13 @@ describe('BookQuickView', () => {
       },
       global: globalStubs,
     })
+
+    expect(wrapper.find('[data-testid="quick-view-action-delete"]').exists()).toBe(false)
+  })
+
+  it('hides delete action in a Viewer library even with the global permission', () => {
+    detailRef.value = makeDetail({ libraryId: 2 })
+    const wrapper = mount(BookQuickView, { props: { open: true, bookId: 42 }, global: globalStubs })
 
     expect(wrapper.find('[data-testid="quick-view-action-delete"]').exists()).toBe(false)
   })

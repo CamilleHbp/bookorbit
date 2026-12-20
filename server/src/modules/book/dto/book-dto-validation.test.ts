@@ -1,10 +1,12 @@
 import 'reflect-metadata';
 
+import { ValidationPipe } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { MetadataProviderKey } from '@bookorbit/types';
 
 import { PROVIDER_ID_MAX_LENGTHS } from '../../../common/utils/provider-id.utils';
+import { isOriginalPublishedYear } from '../../../common/utils/published-date.utils';
 
 import { BulkBookIdsDto } from './bulk-book-ids.dto';
 import { BulkQuerySelectionDto } from './bulk-query-selection.dto';
@@ -22,6 +24,7 @@ import { SaveProgressDto } from './save-progress.dto';
 import { SearchBooksDto } from './search-books.dto';
 import { UpsertAudioProgressDto } from './upsert-audio-progress.dto';
 import { UpdateBookMetadataDto } from './update-book-metadata.dto';
+import { UpdateBookMetadataAndLocksDto } from './update-book-metadata-and-locks.dto';
 import { UpdateBookAddedAtDto } from './update-book-added-at.dto';
 import { UpdatePersonalNoteDto } from './update-personal-note.dto';
 import { UpdateRatingDto } from './update-rating.dto';
@@ -37,6 +40,42 @@ async function strictErrorsFor<T extends object>(cls: new () => T, value: Record
 }
 
 describe('Book DTO validation', () => {
+  it('accepts the edition fields and their locks on the plain and the metadata-and-locks edits', async () => {
+    const metadata = { editionName: 'Full Cast', originalPublishedYear: 1965 };
+    expect(await strictErrorsFor(UpdateBookMetadataDto, metadata)).toHaveLength(0);
+    expect(await strictErrorsFor(UpdateBookMetadataDto, { editionName: null, originalPublishedYear: null })).toHaveLength(0);
+    expect(await strictErrorsFor(UpdateBookMetadataAndLocksDto, { metadata, lockedFields: ['editionName', 'originalPublishedYear'] })).toHaveLength(
+      0,
+    );
+    expect((await errorsFor(UpdateBookMetadataDto, { editionName: 'a'.repeat(501) })).length).toBeGreaterThan(0);
+    expect((await errorsFor(UpdateBookMetadataDto, { originalPublishedYear: 0 })).length).toBeGreaterThan(0);
+    expect((await errorsFor(UpdateBookMetadataDto, { originalPublishedYear: 2201 })).length).toBeGreaterThan(0);
+    expect((await errorsFor(UpdateBookMetadataDto, { originalPublishedYear: 1965.5 })).length).toBeGreaterThan(0);
+    expect((await strictErrorsFor(BulkSetMetadataDto, { bookIds: [1], field: 'editionName', value: 'Full Cast' })).length).toBe(0);
+    expect((await strictErrorsFor(BulkSetMetadataDto, { bookIds: [1], field: 'originalPublishedYear', value: 1965 })).length).toBe(0);
+  });
+
+  // Issue #2681: a work first published before year 1000 could not be saved.
+  it('accepts a first published year from 1 to 2200 on both edit routes and rejects the rest', async () => {
+    for (const year of [1, 54, 200, 999, 1000, 1965, 2200]) {
+      expect(await strictErrorsFor(UpdateBookMetadataDto, { originalPublishedYear: year })).toHaveLength(0);
+      expect(await strictErrorsFor(UpdateBookMetadataAndLocksDto, { metadata: { originalPublishedYear: year }, lockedFields: [] })).toHaveLength(0);
+    }
+    for (const year of [0, -300, 2201, 1965.5]) {
+      expect((await strictErrorsFor(UpdateBookMetadataDto, { originalPublishedYear: year })).length).toBeGreaterThan(0);
+      expect(
+        (await strictErrorsFor(UpdateBookMetadataAndLocksDto, { metadata: { originalPublishedYear: year }, lockedFields: [] })).length,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the first published year decorators in step with isOriginalPublishedYear', async () => {
+    for (const year of [-300, 0, 1, 2, 999, 1000, 2200, 2201]) {
+      const accepted = (await strictErrorsFor(UpdateBookMetadataDto, { originalPublishedYear: year })).length === 0;
+      expect(accepted, `year ${year}`).toBe(isOriginalPublishedYear(year));
+    }
+  });
+
   it('validates bulk selection DTOs for explicit ids and query payloads', async () => {
     expect((await errorsFor(BulkQuerySelectionDto, { libraryId: 5 })).length).toBe(0);
     expect((await errorsFor(BulkQuerySelectionDto, { filter: { type: 'group', join: 'AND', rules: [] } })).length).toBe(0);
@@ -64,7 +103,9 @@ describe('Book DTO validation', () => {
 
   it('validates bulk action DTOs with bookIds and query selection', async () => {
     expect((await errorsFor(BulkSetStatusDto, { bookIds: [1], status: 'read' })).length).toBe(0);
+    expect((await errorsFor(BulkSetStatusDto, { bookIds: [1], status: 'read', startedAt: '2026-01-01', finishedAt: null })).length).toBe(0);
     expect((await errorsFor(BulkSetStatusDto, { query: { libraryId: 5 }, status: 'read' })).length).toBe(0);
+    expect((await errorsFor(BulkSetStatusDto, { bookIds: [1], status: 'read', finishedAt: 'not-a-date' })).length).toBeGreaterThan(0);
     expect((await errorsFor(BulkSetRatingDto, { bookIds: [1], rating: 4 })).length).toBe(0);
     expect((await errorsFor(BulkSetRatingDto, { query: {}, rating: 4 })).length).toBe(0);
     expect((await errorsFor(BulkSetMetadataDto, { bookIds: [1], field: 'language', value: 'fr' })).length).toBe(0);
@@ -147,6 +188,17 @@ describe('Book DTO validation', () => {
     expect((await errorsFor(SaveProgressDto, { percentage: 50, mediaOverlayFragment: 123 })).length).toBeGreaterThan(0);
     expect((await errorsFor(SaveProgressDto, { percentage: 50, mediaOverlaySectionIndex: -1 })).length).toBeGreaterThan(0);
     expect((await errorsFor(SaveProgressDto, { percentage: 50, koreaderProgress: 123 })).length).toBeGreaterThan(0);
+  });
+
+  it('accepts only integer page numbers that fit the reading_progress column', async () => {
+    expect((await errorsFor(SaveProgressDto, { percentage: 50 })).length).toBe(0);
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: null })).length).toBe(0);
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: 0 })).length).toBe(0);
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: 2147483647 })).length).toBe(0);
+
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: 2.5 })).length).toBeGreaterThan(0);
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: -1 })).length).toBeGreaterThan(0);
+    expect((await errorsFor(SaveProgressDto, { percentage: 50, pageNumber: 2147483648 })).length).toBeGreaterThan(0);
   });
 
   it('requires non-empty search text and bounds search limit', async () => {
@@ -247,6 +299,54 @@ describe('Book DTO validation', () => {
 
     expect(error?.property).toBe('amazonId');
     expect(Object.values(error?.constraints ?? {}).join(' ')).toBe('amazonId must be shorter than or equal to 20 characters');
+  });
+
+  // Issue #1624: identifiers pasted from Amazon carry hyphens and invisible characters.
+  it('cleans pasted identifiers before validating them instead of rejecting them', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true });
+
+    const result = (await pipe.transform(
+      {
+        metadata: {
+          isbn13: '978-3426226223',
+          isbn10: '\u200B0-8044-2957-x',
+          amazonId: '\u200BB00X47ZVXM',
+          audibleId: ' b002v0qk4c\u200E',
+          googleBooksId: '\u00A0zyTC-Al_FPjgYC\uFEFF',
+          hardcoverId: 'the-name-of-the-wind ',
+        },
+        lockedFields: [],
+      },
+      { type: 'body', metatype: UpdateBookMetadataAndLocksDto, data: undefined },
+    )) as UpdateBookMetadataAndLocksDto;
+
+    expect(result.metadata).toEqual({
+      isbn13: '9783426226223',
+      isbn10: '080442957X',
+      amazonId: 'B00X47ZVXM',
+      audibleId: 'B002V0QK4C',
+      googleBooksId: 'zyTC-Al_FPjgYC',
+      hardcoverId: 'the-name-of-the-wind',
+    });
+  });
+
+  it('rejects an identifier that is still too long once cleaned, without truncating it', async () => {
+    const dto = plainToInstance(UpdateBookMetadataDto, { isbn13: '978-3426226223-1', isbn10: '0-306-40615-22' });
+    const errors = await validate(dto);
+
+    expect(dto.isbn13).toBe('97834262262231');
+    expect(dto.isbn10).toBe('03064061522');
+    expect(errors.map((error) => error.property).sort()).toEqual(['isbn10', 'isbn13']);
+  });
+
+  it('leaves cleared and non-string identifiers to the existing validators', async () => {
+    const cleared = plainToInstance(UpdateBookMetadataDto, { isbn13: null, amazonId: '', goodreadsId: ' \u200B ' });
+    expect(await validate(cleared)).toHaveLength(0);
+    expect(cleared).toMatchObject({ isbn13: null, amazonId: '', goodreadsId: '' });
+
+    const [error] = await errorsFor(UpdateBookMetadataDto, { isbn13: 9783426226223 });
+    expect(error?.property).toBe('isbn13');
+    expect(error?.constraints).toHaveProperty('isString');
   });
 
   it('normalizes a zero page count to null and validates other page count values', async () => {

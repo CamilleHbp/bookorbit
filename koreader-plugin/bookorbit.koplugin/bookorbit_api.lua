@@ -183,9 +183,11 @@ BookOrbitApi.decodeResponse = decodeResponse
 -- Normalizes a user-entered server address to the API base, e.g.
 -- "https://books.example.com/" -> "https://books.example.com/api/v1".
 function BookOrbitApi.normalizeServerUrl(input)
-    if not input then return nil end
+    if type(input) ~= "string" then return nil end
     local url = util.trim(input)
-    if url == "" then return nil end
+    if url == "" or url:find("[%s%c%?#]") then return nil end
+    local parsed = parseHttpUrl(url)
+    if not parsed or parsed.port < 1 or parsed.port > 65535 then return nil end
     url = url:gsub("/+$", "")
     url = url:gsub("/api/v1/koreader$", "/api/v1")
     if not url:match("/api/v1$") then
@@ -381,21 +383,31 @@ function BookOrbitApi:request(method, path, body, extra_headers)
     return result.body, result.err, result.errbody
 end
 
-function BookOrbitApi:query(path, params)
-    if not params then return path end
+-- Params the catalog keeps for itself and never sends.
+local LOCAL_PARAMS = { on_device_filter = true, not_on_device_filter = true }
 
-    local keys = {}
-    for key, value in pairs(params) do
-        if value ~= nil and value ~= "" then
+-- The params a request carries, every value as the string a query string holds.
+local function wireParams(params)
+    local wire, keys = {}, {}
+    for key, value in pairs(params or {}) do
+        if not LOCAL_PARAMS[key] and value ~= nil and value ~= "" then
+            wire[key] = tostring(value)
             table.insert(keys, key)
         end
     end
     table.sort(keys)
+    return wire, keys
+end
+
+function BookOrbitApi:query(path, params)
+    if not params then return path end
+
+    local wire, keys = wireParams(params)
     if #keys == 0 then return path end
 
     local parts = {}
     for _, key in ipairs(keys) do
-        table.insert(parts, util.urlEncode(key) .. "=" .. util.urlEncode(tostring(params[key])))
+        table.insert(parts, util.urlEncode(key) .. "=" .. util.urlEncode(wire[key]))
     end
     return path .. "?" .. table.concat(parts, "&")
 end
@@ -500,13 +512,15 @@ function BookOrbitApi:downloadBlocking(path, local_path, opts)
                 end
             end
 
+            local content_length = headers and tonumber(headers["content-length"] or headers["Content-Length"])
+            if (content_length and received ~= content_length) or (opts.expected_bytes and received ~= opts.expected_bytes) then return fail(out, "size_mismatch") end
             if progress_writer then progress_writer(received, true) end
 
             -- The parent owns publishing for user-cancellable transfers: a
             -- dismissed subprocess cannot be stopped once it starts renaming,
             -- which is harmless for a cover but wrong for a cancelled book.
             if opts.publish == "parent" then
-                local result = { temp_path = temp_path, bytes = received }
+                local result = { temp_path = temp_path, bytes = received, server_hash = headers and headers["x-bookorbit-file-hash"], artifact_id = headers and headers["x-bookorbit-artifact"] }
                 -- Hashing here keeps the digest off the UI thread and lets the
                 -- caller compare it to the manifest without a match request.
                 if opts.hash == "partial_md5" then
@@ -631,11 +645,31 @@ end
 
 -- Deprecated one-way upload, kept as fallback for pre-0.4 servers.
 function BookOrbitApi:uploadAnnotations(books)
-    return self:request("POST", "/koreader/plugin/annotations", self:withDevice({ books = books }))
+    local Sidecar = require("bookorbit_sidecar")
+    local legacy_books = {}
+    for _, book in ipairs(books) do
+        local changes = {}
+        for _, annotation in ipairs(book.annotations) do
+            table.insert(changes, Sidecar.legacyAnnotation(annotation))
+        end
+        table.insert(legacy_books, { hash = book.hash, annotations = changes })
+    end
+    return self:request("POST", "/koreader/plugin/annotations", self:withDevice({ books = legacy_books }))
 end
 
 function BookOrbitApi:exchangeAnnotations(books)
+    local content_bytes = 0
+    for _, book in ipairs(books) do
+        for _, annotation in ipairs(book.changes) do
+            content_bytes = content_bytes + #(annotation.text or "") + #(annotation.note or "")
+            if content_bytes > MAX_BODY_BYTES then return nil, "body_too_large" end
+        end
+    end
     return self:request("POST", "/koreader/plugin/annotations/exchange", self:withDevice({ books = books }))
+end
+
+function BookOrbitApi:annotationPendingBooks(hashes)
+    return self:request("POST", "/koreader/plugin/annotations/pending", self:withDevice({ hashes = hashes }))
 end
 
 function BookOrbitApi:exchangeAck(books)
@@ -703,7 +737,13 @@ function BookOrbitApi:catalogSetRating(book_id, rating)
     return self:request("PUT", "/koreader/plugin/catalog/books/" .. tostring(book_id) .. "/rating", { rating = rating })
 end
 
+-- A list that leaves out books (excludeIds, every book on this device) goes as a
+-- body: the set can be far longer than a URL. Only servers advertising
+-- catalogBooksQuery have the route, and the catalog sets excludeIds only for them.
 function BookOrbitApi:catalogBooks(params)
+    if params and params.excludeIds ~= nil and params.excludeIds ~= "" then
+        return self:request("POST", "/koreader/plugin/catalog/books/query", (wireParams(params)))
+    end
     return self:request("GET", self:query("/koreader/plugin/catalog/books", params))
 end
 
@@ -715,12 +755,24 @@ function BookOrbitApi:catalogManifest(params)
     return self:request("GET", self:query("/koreader/plugin/catalog/manifest", params))
 end
 
-function BookOrbitApi:catalogBook(book_id)
-    return self:request("GET", self:query("/koreader/plugin/catalog/books/" .. tostring(book_id), { deviceId = self.device_id }))
+function BookOrbitApi:getDeliverySettings()
+    return self:request("GET", "/koreader/plugin/delivery-settings/" .. util.urlEncode(tostring(self.device_id)))
+end
+
+function BookOrbitApi:setDeliverySettings(variant, migrate_only)
+    return self:request("PUT", "/koreader/plugin/delivery-settings/" .. util.urlEncode(tostring(self.device_id)), {
+        readAloudDelivery = variant or rapidjson.null,
+        migrateOnly = migrate_only == true,
+    })
+end
+
+function BookOrbitApi:catalogBook(book_id, variant)
+    return self:request("GET", self:query("/koreader/plugin/catalog/books/" .. tostring(book_id), { deviceId = self.device_id, variant = variant }))
 end
 
 function BookOrbitApi:downloadCatalogFile(file_id, local_path, opts)
-    return self:download("/koreader/plugin/catalog/files/" .. tostring(file_id) .. "/download", local_path, opts)
+    opts = opts or {}
+    return self:download(self:query("/koreader/plugin/catalog/files/" .. tostring(file_id) .. "/download", { variant = opts.variant, selection = opts.selection }), local_path, opts)
 end
 
 function BookOrbitApi:downloadCatalogThumbnail(book_id, local_path, opts)
@@ -728,6 +780,14 @@ function BookOrbitApi:downloadCatalogThumbnail(book_id, local_path, opts)
     opts.accept = "image/jpeg,image/*"
     opts.expect_content_type = "image/"
     return self:download("/koreader/plugin/catalog/books/" .. tostring(book_id) .. "/thumbnail", local_path, opts)
+end
+
+-- An author's portrait, from servers advertising catalogListsV2.
+function BookOrbitApi:downloadCatalogAuthorPhoto(author_id, local_path, opts)
+    opts = opts or {}
+    opts.accept = "image/jpeg,image/*"
+    opts.expect_content_type = "image/"
+    return self:download("/koreader/plugin/catalog/authors/" .. tostring(author_id) .. "/photo", local_path, opts)
 end
 
 -- Plugin self-update endpoints

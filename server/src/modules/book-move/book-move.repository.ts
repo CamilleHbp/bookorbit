@@ -1,3 +1,6 @@
+import type { PatternTokenMetadata } from '../../common/utils/pattern-tokens.utils';
+import { patternSeriesMemberships } from '../../db/book-pattern-series';
+import { bumpKoreaderHashRevisions, deleteBooksWithHashInvalidation } from '../../db/book-file-hash-history';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -19,8 +22,10 @@ import {
   userLibraryAccess,
   users,
 } from '../../db/schema';
+import { selectMovedPrimary } from './book-move.utils';
 
 type Db = NodePgDatabase<typeof schema>;
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 const ID_BATCH_SIZE = 500;
 
@@ -31,6 +36,7 @@ export interface MoveBookFile {
   role: string;
   format: string | null;
   fileHash: string | null;
+  sizeBytes: number | null;
   sortOrder: number | null;
   mediaOverlayAvailable: boolean;
 }
@@ -38,6 +44,7 @@ export interface MoveBookFile {
 export interface MoveBookData {
   bookId: number;
   status: string;
+  readOnly?: boolean;
   libraryId: number;
   libraryFolderId: number;
   libraryFolderPath: string;
@@ -45,27 +52,20 @@ export interface MoveBookData {
   folderPath: string;
   primaryFileId: number | null;
   title: string | null;
-  metadata: {
-    title: string | null;
-    subtitle: string | null;
-    publisher: string | null;
-    language: string | null;
-    isbn13: string | null;
-    publishedYear: number | null;
-    seriesName: string | null;
-    seriesIndex: string | null;
-  };
+  metadata: PatternTokenMetadata & { title: string | null };
   authors: string[];
   narrators: string[];
   files: MoveBookFile[];
 }
 
 export interface MoveTargetLibrary {
+  readOnly?: boolean;
   libraryId: number;
   libraryName: string;
   organizationMode: string;
   fileNamingPattern: string | null;
   allowedFormats: string[];
+  formatPriority: string[];
   folderId: number;
   folderPath: string;
   watch: boolean;
@@ -89,6 +89,8 @@ export interface ApplyBookMoveInput {
   fileUpdates: BookFileMoveUpdate[];
   /** When set, this book in the target library is replaced by the moved book. */
   mergeDuplicateBookId?: number | null;
+  /** Folds the replaced book into the moved one when readers have data on it; false leaves it to be deleted. */
+  absorbDuplicate?: (tx: Parameters<Parameters<Db['transaction']>[0]>[0], duplicateBookId: number) => Promise<boolean>;
 }
 
 @Injectable()
@@ -98,11 +100,13 @@ export class BookMoveRepository {
   async findTargetLibrary(targetLibraryId: number, targetFolderId: number): Promise<MoveTargetLibrary | null> {
     const [row] = await this.db
       .select({
+        readOnly: libraries.readOnly,
         libraryId: libraries.id,
         libraryName: libraries.name,
         organizationMode: libraries.organizationMode,
         fileNamingPattern: libraries.fileNamingPattern,
         allowedFormats: libraries.allowedFormats,
+        formatPriority: libraries.formatPriority,
         watch: libraries.watch,
         folderId: libraryFolders.id,
         folderPath: libraryFolders.path,
@@ -127,6 +131,7 @@ export class BookMoveRepository {
         .select({
           bookId: books.id,
           status: books.status,
+          readOnly: libraries.readOnly,
           libraryId: books.libraryId,
           libraryFolderId: books.libraryFolderId,
           libraryFolderPath: libraryFolders.path,
@@ -137,8 +142,11 @@ export class BookMoveRepository {
           subtitle: bookMetadata.subtitle,
           publisher: bookMetadata.publisher,
           language: bookMetadata.language,
+          isbn10: bookMetadata.isbn10,
           isbn13: bookMetadata.isbn13,
           publishedYear: bookMetadata.publishedYear,
+          originalPublishedYear: bookMetadata.originalPublishedYear,
+          seriesMemberships: patternSeriesMemberships,
           seriesName: bookMetadata.seriesName,
           seriesIndex: bookMetadata.seriesIndex,
         })
@@ -161,6 +169,7 @@ export class BookMoveRepository {
           role: bookFiles.role,
           format: bookFiles.format,
           fileHash: bookFiles.fileHash,
+          sizeBytes: bookFiles.sizeBytes,
           sortOrder: bookFiles.sortOrder,
           mediaOverlayAvailable: bookFiles.mediaOverlayAvailable,
         })
@@ -193,6 +202,7 @@ export class BookMoveRepository {
           role: file.role,
           format: file.format,
           fileHash: file.fileHash,
+          sizeBytes: file.sizeBytes,
           sortOrder: file.sortOrder,
           mediaOverlayAvailable: file.mediaOverlayAvailable,
         };
@@ -218,6 +228,7 @@ export class BookMoveRepository {
         rows.push({
           bookId: row.bookId,
           status: row.status,
+          readOnly: row.readOnly,
           libraryId: row.libraryId,
           libraryFolderId: row.libraryFolderId,
           libraryFolderPath: row.libraryFolderPath,
@@ -230,8 +241,11 @@ export class BookMoveRepository {
             subtitle: row.subtitle,
             publisher: row.publisher,
             language: row.language,
+            isbn10: row.isbn10,
             isbn13: row.isbn13,
             publishedYear: row.publishedYear,
+            originalPublishedYear: row.originalPublishedYear,
+            seriesMemberships: row.seriesMemberships,
             seriesName: row.seriesName,
             seriesIndex: row.seriesIndex,
           },
@@ -363,7 +377,8 @@ export class BookMoveRepository {
           .limit(1);
 
         if (duplicate && duplicate.libraryId === input.targetLibraryId) {
-          await tx.delete(books).where(eq(books.id, duplicate.id));
+          const absorbed = input.absorbDuplicate ? await input.absorbDuplicate(tx, duplicate.id) : false;
+          if (!absorbed) await deleteBooksWithHashInvalidation(tx, eq(books.id, duplicate.id));
           mergedBookId = duplicate.id;
         }
       }
@@ -396,6 +411,9 @@ export class BookMoveRepository {
           })
           .where(eq(bookFiles.id, update.fileId));
       }
+
+      await reselectPrimaryFile(tx, input.bookId, input.targetLibraryId);
+      await bumpKoreaderHashRevisions(tx, [current.libraryId, input.targetLibraryId]);
 
       return { moved: true, mergedBookId };
     });
@@ -476,21 +494,36 @@ export class BookMoveRepository {
       libraryIds: [...new Set([row.targetLibraryId, ...(row.sourceLibraryIds ?? [])])],
     }));
   }
+}
 
-  async findLibraryFolders(libraryIds: number[]): Promise<{ libraryId: number; path: string }[]> {
-    if (libraryIds.length === 0) return [];
-    return this.db
-      .select({ libraryId: libraryFolders.libraryId, path: libraryFolders.path })
-      .from(libraryFolders)
-      .where(inArray(libraryFolders.libraryId, libraryIds));
-  }
-
-  async findWatchedLibraryIds(libraryIds: number[]): Promise<number[]> {
-    if (libraryIds.length === 0) return [];
-    const rows = await this.db
-      .select({ id: libraries.id })
-      .from(libraries)
-      .where(and(inArray(libraries.id, libraryIds), eq(libraries.watch, true)));
-    return rows.map((row) => row.id);
-  }
+/**
+ * Re-picks a moved book's primary by the library it now belongs to (`selectMovedPrimary`). Leaving
+ * the old library's choice in place kept an EPUB primary in a library that ranks audiobooks first,
+ * until something happened to rescan it.
+ */
+async function reselectPrimaryFile(tx: Tx, bookId: number, libraryId: number): Promise<void> {
+  const [library] = await tx
+    .select({ formatPriority: libraries.formatPriority, allowedFormats: libraries.allowedFormats })
+    .from(libraries)
+    .where(eq(libraries.id, libraryId))
+    .limit(1);
+  const [book] = await tx.select({ primaryFileId: books.primaryFileId }).from(books).where(eq(books.id, bookId)).limit(1);
+  if (!library || !book) return;
+  const files = await tx
+    .select({
+      id: bookFiles.id,
+      role: bookFiles.role,
+      format: bookFiles.format,
+      sizeBytes: bookFiles.sizeBytes,
+      sortOrder: bookFiles.sortOrder,
+      mediaOverlayAvailable: bookFiles.mediaOverlayAvailable,
+    })
+    .from(bookFiles)
+    .where(eq(bookFiles.bookId, bookId));
+  const winner = selectMovedPrimary(files, book.primaryFileId, library);
+  if (!winner) return;
+  await tx
+    .update(books)
+    .set({ primaryFileId: winner.id })
+    .where(and(eq(books.id, bookId), sql`${books.primaryFileId} IS DISTINCT FROM ${winner.id}`));
 }

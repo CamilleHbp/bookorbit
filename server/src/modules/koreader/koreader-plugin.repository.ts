@@ -1,21 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, gt, gte, inArray, like, lt, lte, sql } from 'drizzle-orm';
+import { and, desc, eq, exists, gt, gte, inArray, like, lt, lte, not, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { alias } from 'drizzle-orm/pg-core';
 
 import { DB } from '../../db';
 import * as schema from '../../db/schema';
 import { chunk } from '../../common/utils/batch.utils';
+import { buildSessionIdPrefix, koreaderSessionDeviceKey } from '../../common/utils/koreader-session-id.utils';
 import {
   aggregateReadingSessionDailyStats,
   getDayRangeForDateKeys,
   getReadingSessionDayKeys,
   type ReadingDailyStatsSegment,
 } from '../../common/utils/reading-daily-stats.utils';
+import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import {
   KOREADER_MAX_EVENT_DURATION_SECONDS,
   KOREADER_SESSION_GAP_SECONDS,
-  buildSessionIdPrefix,
   deriveKoreaderSessions,
+  excludeTombstonedEvents,
   type DerivedKoreaderSession,
   type KoreaderPageEvent,
 } from './koreader-stats.util';
@@ -32,203 +35,504 @@ function toSeconds(value: string | number | null | undefined): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+/**
+ * Matches a stored page event that another device reported first: same book file, same page, same
+ * start second, lower row id. Copying statistics between devices (a tool that merges
+ * statistics.sqlite3, or a restored copy of it) hands one device another device's page events, and
+ * the plugin uploads them under its own device id, where the per-device dedup key cannot see them.
+ *
+ * One page event is one reading act whichever device reports it, so the earliest row owns it and
+ * the copies stay out of derivation. Without that the same minutes become one session per device
+ * and every total, streak and achievement counts them once per device.
+ *
+ * Insert order decides the owner, under the per-book advisory lock ingest already holds, and row
+ * ids never change: ownership cannot flip later, so uploading a copy never invalidates sessions
+ * another device has already stored. Deleting the owner's rows promotes the next copy, which is
+ * derived again the next time that device uploads into the window.
+ */
+function copiedFromAnotherDevice(tx: Tx, userId: number, bookFileId: number) {
+  const owner = alias(schema.koreaderPageStats, 'owner_page_stat');
+  return exists(
+    tx
+      .select({ one: sql`1` })
+      .from(owner)
+      .where(
+        and(
+          eq(owner.userId, userId),
+          eq(owner.bookFileId, bookFileId),
+          eq(owner.page, schema.koreaderPageStats.page),
+          eq(owner.startTime, schema.koreaderPageStats.startTime),
+          lt(owner.id, schema.koreaderPageStats.id),
+        ),
+      ),
+  );
+}
+
 export interface IngestPageStatsResult {
   accepted: number;
   duplicates: number;
-  insertedSessions: DerivedKoreaderSession[];
-  updatedSessions: DerivedKoreaderSession[];
+  insertedSessions: (DerivedKoreaderSession & { priorAttemptId?: number })[];
+  updatedSessions: (DerivedKoreaderSession & { priorAttemptId?: number })[];
   deletedSessions: number;
+}
+
+/** Where a copied-event repair pass stopped, so the next batch resumes at the following book file. */
+export interface CopiedStatsRepairCursor {
+  userId: number;
+  bookFileId: number;
+}
+
+export interface CopiedStatsRepairBatch {
+  bookFiles: number;
+  removedSessions: number;
+  nextCursor: CopiedStatsRepairCursor | null;
 }
 
 @Injectable()
 export class KoreaderPluginRepository {
   constructor(@Inject(DB) private readonly db: Db) {}
 
-  async ingestAndDeriveForBook(params: {
-    userId: number;
-    bookFileId: number;
-    bookId: number;
-    libraryId: number;
-    deviceId: string;
-    events: KoreaderPageEvent[];
-    timeZone: string;
-  }): Promise<IngestPageStatsResult> {
-    const { userId, bookFileId, bookId, libraryId, deviceId, events, timeZone } = params;
+  async ingestAndDeriveForBook(
+    tx: Tx,
+    params: {
+      userId: number;
+      bookFileId: number;
+      bookId: number;
+      libraryId: number;
+      deviceId: string;
+      events: KoreaderPageEvent[];
+      timeZone: string;
+    },
+  ): Promise<IngestPageStatsResult> {
+    const { userId, bookFileId, deviceId, events } = params;
+
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`koreader-stats:${userId}:${bookFileId}`}, 0))`);
+    const inserted = await tx
+      .insert(schema.koreaderPageStats)
+      .values(
+        events.map((event) => ({
+          userId,
+          bookFileId,
+          deviceId,
+          page: event.page,
+          startTime: event.startTime,
+          durationSeconds: event.durationSeconds,
+          totalPages: event.totalPages,
+        })),
+      )
+      .onConflictDoNothing({
+        target: [
+          schema.koreaderPageStats.userId,
+          schema.koreaderPageStats.bookFileId,
+          schema.koreaderPageStats.deviceId,
+          schema.koreaderPageStats.page,
+          schema.koreaderPageStats.startTime,
+        ],
+      })
+      .returning({ startTime: schema.koreaderPageStats.startTime });
+
+    const accepted = inserted.length;
+    const duplicates = events.length - accepted;
+    if (accepted === 0) {
+      return { accepted, duplicates, insertedSessions: [], updatedSessions: [], deletedSessions: 0 };
+    }
+
+    // Only the clusters the new events belong to can change, so derivation reads and
+    // rewrites that window instead of the book's whole history on every batch.
+    const window = await this.findAffectedWindow(tx, {
+      userId,
+      bookFileId,
+      deviceId,
+      firstInsertedStart: Math.min(...inserted.map((row) => row.startTime)),
+      lastInsertedStart: Math.max(...inserted.map((row) => row.startTime)),
+    });
+
+    await this.migrateLegacySessions(tx, params, window);
+    return { accepted, duplicates, ...(await this.deriveStoredWindow(tx, { ...params, legacyAttemptId: null }, window)) };
+  }
+
+  /**
+   * Repairs history stored before a copied event was recognised as one: both devices derived a
+   * session over the same minutes, so every total counted them twice. Re-deriving each window that
+   * holds a copy leaves only the owning device's session and rewrites the affected days. Derivation
+   * reads nothing but the stored events, so the pass is idempotent, and a book file whose events
+   * reached a single device is never visited.
+   *
+   * Paged over the duplicate `(page, start time)` groups in book-file order: the group scan is
+   * resumable, every group of one book file is contiguous, and repairing a book file covers all of
+   * its windows, so the cursor skips straight to the next book file. Sessions still stored under
+   * the legacy eight-character device key are upgraded by the ingest path's own migration, which
+   * re-derives the same way, and are left to it.
+   */
+  async repairCopiedStatsBatch(cursor: CopiedStatsRepairCursor | null, limit: number): Promise<CopiedStatsRepairBatch> {
+    const duplicateGroups = await this.db
+      .select({ userId: schema.koreaderPageStats.userId, bookFileId: schema.koreaderPageStats.bookFileId })
+      .from(schema.koreaderPageStats)
+      .where(
+        cursor
+          ? sql`(${schema.koreaderPageStats.userId}, ${schema.koreaderPageStats.bookFileId}) > (${cursor.userId}, ${cursor.bookFileId})`
+          : undefined,
+      )
+      .groupBy(
+        schema.koreaderPageStats.userId,
+        schema.koreaderPageStats.bookFileId,
+        schema.koreaderPageStats.page,
+        schema.koreaderPageStats.startTime,
+      )
+      // Only a second device can hold the same page at the same start second: the dedup key makes
+      // one device's rows unique across page and start time.
+      .having(sql`count(*) > 1`)
+      .orderBy(schema.koreaderPageStats.userId, schema.koreaderPageStats.bookFileId)
+      .limit(limit);
+
+    if (duplicateGroups.length === 0) return { bookFiles: 0, removedSessions: 0, nextCursor: null };
+
+    const bookFiles = [...new Map(duplicateGroups.map((group) => [`${group.userId}:${group.bookFileId}`, group])).values()];
+    let removedSessions = 0;
+    for (const bookFile of bookFiles) {
+      removedSessions += await this.repairCopiedStatsForBookFile(bookFile.userId, bookFile.bookFileId);
+    }
+
+    const last = duplicateGroups.at(-1)!;
+    return {
+      bookFiles: bookFiles.length,
+      removedSessions,
+      nextCursor: duplicateGroups.length < limit ? null : { userId: last.userId, bookFileId: last.bookFileId },
+    };
+  }
+
+  private async repairCopiedStatsForBookFile(userId: number, bookFileId: number): Promise<number> {
+    const [target] = await this.db
+      .select({ bookId: schema.bookFiles.bookId, libraryId: schema.books.libraryId, userSettings: schema.users.settings })
+      .from(schema.bookFiles)
+      .innerJoin(schema.books, eq(schema.books.id, schema.bookFiles.bookId))
+      .innerJoin(schema.users, eq(schema.users.id, userId))
+      .where(eq(schema.bookFiles.id, bookFileId))
+      .limit(1);
+    if (!target) return 0;
+
+    const timeZone = resolveTimeZone((target.userSettings as { timezone?: unknown } | null)?.timezone, 'UTC');
 
     return this.db.transaction(async (tx) => {
-      const inserted = await tx
-        .insert(schema.koreaderPageStats)
-        .values(
-          events.map((event) => ({
-            userId,
-            bookFileId,
-            deviceId,
-            page: event.page,
-            startTime: event.startTime,
-            durationSeconds: event.durationSeconds,
-            totalPages: event.totalPages,
-          })),
-        )
-        .onConflictDoNothing({
-          target: [
-            schema.koreaderPageStats.userId,
-            schema.koreaderPageStats.bookFileId,
-            schema.koreaderPageStats.deviceId,
-            schema.koreaderPageStats.page,
-            schema.koreaderPageStats.startTime,
-          ],
-        })
-        .returning({ startTime: schema.koreaderPageStats.startTime });
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`koreader-stats:${userId}:${bookFileId}`}, 0))`);
 
-      const accepted = inserted.length;
-      const duplicates = events.length - accepted;
-      if (accepted === 0) {
-        return { accepted, duplicates, insertedSessions: [], updatedSessions: [], deletedSessions: 0 };
-      }
-
-      // Only the clusters the new events belong to can change, so derivation reads and
-      // rewrites that window instead of the book's whole history on every batch.
-      const window = await this.findAffectedWindow(tx, {
-        userId,
-        bookFileId,
-        deviceId,
-        firstInsertedStart: Math.min(...inserted.map((row) => row.startTime)),
-        lastInsertedStart: Math.max(...inserted.map((row) => row.startTime)),
-      });
-
-      const windowEvents = await tx
-        .select({
-          page: schema.koreaderPageStats.page,
-          startTime: schema.koreaderPageStats.startTime,
-          durationSeconds: schema.koreaderPageStats.durationSeconds,
-          totalPages: schema.koreaderPageStats.totalPages,
-        })
+      const devices = await tx
+        .selectDistinct({ deviceId: schema.koreaderPageStats.deviceId })
         .from(schema.koreaderPageStats)
         .where(
           and(
             eq(schema.koreaderPageStats.userId, userId),
             eq(schema.koreaderPageStats.bookFileId, bookFileId),
-            eq(schema.koreaderPageStats.deviceId, deviceId),
-            gte(schema.koreaderPageStats.startTime, window.firstStart),
-            lte(schema.koreaderPageStats.startTime, window.lastStart),
+            copiedFromAnotherDevice(tx, userId, bookFileId),
           ),
         )
-        .orderBy(schema.koreaderPageStats.startTime, schema.koreaderPageStats.page);
+        .orderBy(schema.koreaderPageStats.deviceId);
 
-      const desired = deriveKoreaderSessions(windowEvents, deviceId, bookFileId);
-      const prefix = buildSessionIdPrefix(deviceId, bookFileId);
+      let removedSessions = 0;
+      for (const { deviceId } of devices) {
+        let repairedThrough = 0;
+        for (;;) {
+          const [earliestCopy] = await tx
+            .select({ startTime: sql<string | number | null>`min(${schema.koreaderPageStats.startTime})` })
+            .from(schema.koreaderPageStats)
+            .where(
+              and(
+                eq(schema.koreaderPageStats.userId, userId),
+                eq(schema.koreaderPageStats.bookFileId, bookFileId),
+                eq(schema.koreaderPageStats.deviceId, deviceId),
+                gt(schema.koreaderPageStats.startTime, repairedThrough),
+                copiedFromAnotherDevice(tx, userId, bookFileId),
+              ),
+            );
+          const startTime = toSeconds(earliestCopy?.startTime);
+          if (startTime == null) break;
 
-      // Selected by time overlap rather than by recomputed id: a merged cluster changes
-      // its session id, and the superseded row is only findable by its time range.
-      const existing = await tx
+          const window = await this.findAffectedWindow(tx, {
+            userId,
+            bookFileId,
+            deviceId,
+            firstInsertedStart: startTime,
+            lastInsertedStart: startTime,
+          });
+          const derived = await this.deriveStoredWindow(
+            tx,
+            { userId, bookFileId, bookId: target.bookId, libraryId: target.libraryId, deviceId, timeZone },
+            window,
+          );
+          removedSessions += derived.deletedSessions;
+          repairedThrough = Math.max(window.lastStart, startTime);
+        }
+      }
+
+      return removedSessions;
+    });
+  }
+
+  private async deriveStoredWindow(
+    tx: Tx,
+    params: {
+      userId: number;
+      bookFileId: number;
+      bookId: number;
+      libraryId: number;
+      deviceId: string;
+      timeZone: string;
+      legacyAttemptId?: number | null;
+    },
+    window: { firstStart: number; lastStart: number; endSeconds: number },
+  ): Promise<Pick<IngestPageStatsResult, 'insertedSessions' | 'updatedSessions' | 'deletedSessions'>> {
+    const { userId, bookFileId, bookId, libraryId, deviceId, timeZone } = params;
+    const windowEvents = await tx
+      .select({
+        page: schema.koreaderPageStats.page,
+        startTime: schema.koreaderPageStats.startTime,
+        durationSeconds: schema.koreaderPageStats.durationSeconds,
+        totalPages: schema.koreaderPageStats.totalPages,
+      })
+      .from(schema.koreaderPageStats)
+      .where(
+        and(
+          eq(schema.koreaderPageStats.userId, userId),
+          eq(schema.koreaderPageStats.bookFileId, bookFileId),
+          eq(schema.koreaderPageStats.deviceId, deviceId),
+          gte(schema.koreaderPageStats.startTime, window.firstStart),
+          lte(schema.koreaderPageStats.startTime, window.lastStart),
+          not(copiedFromAnotherDevice(tx, userId, bookFileId)),
+        ),
+      )
+      .orderBy(schema.koreaderPageStats.startTime, schema.koreaderPageStats.page);
+
+    // The window still grows over suppressed events, tombstoned or copied from another device:
+    // dropping events only widens the gaps between the rest, so its edges stay true cluster
+    // boundaries, and a window over a copy still covers the stale session that copy once derived.
+    const tombstones = await tx
+      .select({ startTime: schema.koreaderSessionTombstones.startTime, endTime: schema.koreaderSessionTombstones.endTime })
+      .from(schema.koreaderSessionTombstones)
+      .where(
+        and(
+          eq(schema.koreaderSessionTombstones.userId, userId),
+          eq(schema.koreaderSessionTombstones.bookFileId, bookFileId),
+          inArray(schema.koreaderSessionTombstones.deviceKey, [koreaderSessionDeviceKey(deviceId), deviceId.slice(0, 8)]),
+          lte(schema.koreaderSessionTombstones.startTime, window.lastStart),
+          gt(schema.koreaderSessionTombstones.endTime, window.firstStart),
+        ),
+      );
+
+    const desired = deriveKoreaderSessions(excludeTombstonedEvents(windowEvents, tombstones), deviceId, bookFileId);
+    const prefix = buildSessionIdPrefix(deviceId, bookFileId);
+
+    // Selected by time overlap rather than by recomputed id: a merged cluster changes
+    // its session id, and the superseded row is only findable by its time range.
+    const existing = await tx
+      .select({
+        id: schema.readingSessions.id,
+        attemptId: schema.readingSessions.attemptId,
+        sessionId: schema.readingSessions.sessionId,
+        startedAt: schema.readingSessions.startedAt,
+        endedAt: schema.readingSessions.endedAt,
+        durationSeconds: schema.readingSessions.durationSeconds,
+        progressDelta: schema.readingSessions.progressDelta,
+        endProgress: schema.readingSessions.endProgress,
+      })
+      .from(schema.readingSessions)
+      .where(
+        and(
+          eq(schema.readingSessions.userId, userId),
+          eq(schema.readingSessions.bookFileId, bookFileId),
+          like(schema.readingSessions.sessionId, `${prefix}%`),
+          lte(schema.readingSessions.startedAt, new Date(window.endSeconds * 1000)),
+          gte(schema.readingSessions.endedAt, new Date(window.firstStart * 1000)),
+        ),
+      )
+      .orderBy(schema.readingSessions.startedAt);
+
+    const desiredById = new Map(desired.map((session) => [session.sessionId, session]));
+    const existingById = new Map(existing.map((session) => [session.sessionId, session]));
+
+    const toDelete = existing.filter((session) => !desiredById.has(session.sessionId));
+    const toInsert = desired.filter((session) => !existingById.has(session.sessionId));
+    const toUpdate = desired.filter((session) => {
+      const current = existingById.get(session.sessionId);
+      if (!current) return false;
+      return (
+        current.endedAt.getTime() !== session.endedAt.getTime() ||
+        current.durationSeconds !== session.durationSeconds ||
+        (current.progressDelta ?? null) !== (session.progressDelta ?? null) ||
+        (current.endProgress ?? null) !== (session.endProgress ?? null)
+      );
+    });
+
+    // Earlier events can change the cluster id. Carry a link across that replacement only
+    // when the overlapping sessions agree about the read they belonged to.
+    const priorAttempts = new Map<string, number>();
+    let firstOverlap = 0;
+    for (const session of desired) {
+      while (firstOverlap < existing.length && existing[firstOverlap]!.endedAt < session.startedAt) firstOverlap++;
+      const owners = new Set<number>();
+      for (let index = firstOverlap; index < existing.length && existing[index]!.startedAt <= session.endedAt; index++) {
+        const prior = existing[index]!;
+        if (prior.endedAt >= session.startedAt && prior.attemptId !== null) owners.add(prior.attemptId);
+      }
+      const owner = existingById.get(session.sessionId)?.attemptId ?? (owners.size === 1 ? [...owners][0] : undefined);
+      if (owner !== undefined) priorAttempts.set(session.sessionId, owner);
+    }
+
+    if (toDelete.length > 0) {
+      await tx.delete(schema.readingSessions).where(
+        inArray(
+          schema.readingSessions.id,
+          toDelete.map((session) => session.id),
+        ),
+      );
+    }
+
+    const upserts = [...toInsert, ...toUpdate];
+    if (upserts.length > 0) {
+      await tx
+        .insert(schema.readingSessions)
+        .values(
+          upserts.map((session) => ({
+            userId,
+            bookFileId,
+            bookId,
+            attemptId:
+              priorAttempts.get(session.sessionId) ??
+              (params.legacyAttemptId !== undefined
+                ? params.legacyAttemptId
+                : sql`(select id from reading_attempts where user_id = ${userId} and book_id = ${bookId} and outcome is null and deleted_at is null limit 1)`),
+            sessionId: session.sessionId,
+            source: 'koreader' as const,
+            startedAt: session.startedAt,
+            endedAt: session.endedAt,
+            durationSeconds: session.durationSeconds,
+            progressDelta: session.progressDelta,
+            endProgress: session.endProgress,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [schema.readingSessions.userId, schema.readingSessions.sessionId],
+          set: {
+            endedAt: sql`excluded.ended_at`,
+            durationSeconds: sql`excluded.duration_seconds`,
+            progressDelta: sql`excluded.progress_delta`,
+            endProgress: sql`excluded.end_progress`,
+            attemptId: sql`coalesce(${schema.readingSessions.attemptId}, excluded.attempt_id)`,
+          },
+        });
+    }
+
+    const affectedDays = new Set<string>();
+    for (const session of toDelete) {
+      for (const day of getReadingSessionDayKeys(
+        {
+          startedAt: session.startedAt,
+          endedAt: session.endedAt,
+          durationSeconds: session.durationSeconds,
+          progressDelta: session.progressDelta ?? null,
+        },
+        timeZone,
+      )) {
+        affectedDays.add(day);
+      }
+    }
+    for (const session of upserts) {
+      for (const day of getReadingSessionDayKeys(session, timeZone)) {
+        affectedDays.add(day);
+      }
+    }
+
+    if (affectedDays.size > 0) {
+      await this.recomputeDailyStats(tx, userId, libraryId, [...affectedDays], timeZone);
+    }
+
+    return {
+      insertedSessions: toInsert.map((session) => ({ ...session, priorAttemptId: priorAttempts.get(session.sessionId) })),
+      updatedSessions: toUpdate.map((session) => ({ ...session, priorAttemptId: priorAttempts.get(session.sessionId) })),
+      deletedSessions: toDelete.length,
+    };
+  }
+
+  private async migrateLegacySessions(
+    tx: Tx,
+    params: { userId: number; bookFileId: number; bookId: number; libraryId: number; deviceId: string; timeZone: string },
+    window: { firstStart: number; endSeconds: number },
+  ): Promise<void> {
+    const { userId, bookFileId, libraryId, timeZone } = params;
+    const legacyKey = params.deviceId.slice(0, 8);
+    const escapedKey = legacyKey.replace(/[\\%_]/g, '\\$&');
+    for (;;) {
+      const legacy = await tx
         .select({
           id: schema.readingSessions.id,
-          sessionId: schema.readingSessions.sessionId,
           startedAt: schema.readingSessions.startedAt,
           endedAt: schema.readingSessions.endedAt,
           durationSeconds: schema.readingSessions.durationSeconds,
           progressDelta: schema.readingSessions.progressDelta,
-          endProgress: schema.readingSessions.endProgress,
+          attemptId: schema.readingSessions.attemptId,
         })
         .from(schema.readingSessions)
         .where(
           and(
             eq(schema.readingSessions.userId, userId),
             eq(schema.readingSessions.bookFileId, bookFileId),
-            like(schema.readingSessions.sessionId, `${prefix}%`),
+            like(schema.readingSessions.sessionId, `kor:${escapedKey}:${bookFileId}:%`),
             lte(schema.readingSessions.startedAt, new Date(window.endSeconds * 1000)),
             gte(schema.readingSessions.endedAt, new Date(window.firstStart * 1000)),
           ),
-        );
+        )
+        .orderBy(schema.readingSessions.id)
+        .limit(BATCH_QUERY_SIZE);
+      if (legacy.length === 0) return;
 
-      const desiredById = new Map(desired.map((session) => [session.sessionId, session]));
-      const existingById = new Map(existing.map((session) => [session.sessionId, session]));
-
-      const toDelete = existing.filter((session) => !desiredById.has(session.sessionId));
-      const toInsert = desired.filter((session) => !existingById.has(session.sessionId));
-      const toUpdate = desired.filter((session) => {
-        const current = existingById.get(session.sessionId);
-        if (!current) return false;
-        return (
-          current.endedAt.getTime() !== session.endedAt.getTime() ||
-          current.durationSeconds !== session.durationSeconds ||
-          (current.progressDelta ?? null) !== (session.progressDelta ?? null) ||
-          (current.endProgress ?? null) !== (session.endProgress ?? null)
-        );
-      });
-
-      if (toDelete.length > 0) {
-        await tx.delete(schema.readingSessions).where(
-          inArray(
-            schema.readingSessions.id,
-            toDelete.map((session) => session.id),
-          ),
-        );
-      }
-
-      const upserts = [...toInsert, ...toUpdate];
-      if (upserts.length > 0) {
-        await tx
-          .insert(schema.readingSessions)
-          .values(
-            upserts.map((session) => ({
+      // Legacy rows lost the full device identity. Rebuild every contributing device's complete
+      // clusters before removing a conflated row, retaining historical deletion suppression.
+      const affectedDays = new Set<string>();
+      for (const row of legacy) {
+        let afterDevice: string | undefined;
+        for (;;) {
+          const devices = await tx
+            .select({
+              deviceId: schema.koreaderPageStats.deviceId,
+              firstStart: sql<string>`min(${schema.koreaderPageStats.startTime})`,
+              lastStart: sql<string>`max(${schema.koreaderPageStats.startTime})`,
+            })
+            .from(schema.koreaderPageStats)
+            .where(
+              and(
+                eq(schema.koreaderPageStats.userId, userId),
+                eq(schema.koreaderPageStats.bookFileId, bookFileId),
+                like(schema.koreaderPageStats.deviceId, `${escapedKey}%`),
+                afterDevice ? gt(schema.koreaderPageStats.deviceId, afterDevice) : undefined,
+                gte(schema.koreaderPageStats.startTime, row.startedAt.getTime() / 1000),
+                lt(schema.koreaderPageStats.startTime, row.endedAt.getTime() / 1000),
+              ),
+            )
+            .groupBy(schema.koreaderPageStats.deviceId)
+            .orderBy(schema.koreaderPageStats.deviceId)
+            .limit(BATCH_QUERY_SIZE);
+          if (devices.length === 0) break;
+          for (const device of devices) {
+            const deviceWindow = await this.findAffectedWindow(tx, {
               userId,
               bookFileId,
-              bookId,
-              attemptId: sql`(select id from reading_attempts where user_id = ${userId} and book_id = ${bookId} and outcome is null and deleted_at is null limit 1)`,
-              sessionId: session.sessionId,
-              source: 'koreader' as const,
-              startedAt: session.startedAt,
-              endedAt: session.endedAt,
-              durationSeconds: session.durationSeconds,
-              progressDelta: session.progressDelta,
-              endProgress: session.endProgress,
-            })),
-          )
-          .onConflictDoUpdate({
-            target: [schema.readingSessions.userId, schema.readingSessions.sessionId],
-            set: {
-              endedAt: sql`excluded.ended_at`,
-              durationSeconds: sql`excluded.duration_seconds`,
-              progressDelta: sql`excluded.progress_delta`,
-              endProgress: sql`excluded.end_progress`,
-              attemptId: sql`coalesce(excluded.attempt_id, ${schema.readingSessions.attemptId})`,
-            },
-          });
-      }
-
-      const affectedDays = new Set<string>();
-      for (const session of toDelete) {
-        for (const day of getReadingSessionDayKeys(
-          {
-            startedAt: session.startedAt,
-            endedAt: session.endedAt,
-            durationSeconds: session.durationSeconds,
-            progressDelta: session.progressDelta ?? null,
-          },
-          timeZone,
-        )) {
-          affectedDays.add(day);
+              deviceId: device.deviceId,
+              firstInsertedStart: Number(device.firstStart),
+              lastInsertedStart: Number(device.lastStart),
+            });
+            await this.deriveStoredWindow(tx, { ...params, deviceId: device.deviceId, legacyAttemptId: row.attemptId }, deviceWindow);
+          }
+          afterDevice = devices.at(-1)!.deviceId;
         }
+        for (const day of getReadingSessionDayKeys(row, timeZone)) affectedDays.add(day);
       }
-      for (const session of upserts) {
-        for (const day of getReadingSessionDayKeys(session, timeZone)) {
-          affectedDays.add(day);
-        }
-      }
-
-      if (affectedDays.size > 0) {
-        await this.recomputeDailyStats(tx, userId, libraryId, [...affectedDays], timeZone);
-      }
-
-      return {
-        accepted,
-        duplicates,
-        insertedSessions: toInsert,
-        updatedSessions: toUpdate,
-        deletedSessions: toDelete.length,
-      };
-    });
+      await tx.delete(schema.readingSessions).where(
+        inArray(
+          schema.readingSessions.id,
+          legacy.map((row) => row.id),
+        ),
+      );
+      if (affectedDays.size > 0) await this.recomputeDailyStats(tx, userId, libraryId, [...affectedDays], timeZone);
+    }
   }
 
   /**
@@ -411,7 +715,11 @@ export class KoreaderPluginRepository {
         .values(batch.map((entry) => ({ userId, bookId: entry.bookId, rating: entry.rating, updatedAt })))
         .onConflictDoUpdate({
           target: [schema.userBookRatings.userId, schema.userBookRatings.bookId],
-          set: { rating: sql`excluded.rating`, updatedAt: sql`excluded.updated_at` },
+          set: {
+            rating: sql`excluded.rating`,
+            ratingExact: sql`case when ${schema.userBookRatings.rating} = excluded.rating then ${schema.userBookRatings.ratingExact} end`,
+            updatedAt: sql`excluded.updated_at`,
+          },
         });
     }
   }
@@ -520,15 +828,14 @@ export class KoreaderPluginRepository {
     };
   }
 
-  async getLibraryMaxFileTimestamp(accessibleLibraryIds: number[] | null): Promise<Date | null> {
-    if (accessibleLibraryIds !== null && accessibleLibraryIds.length === 0) return null;
-    const libraryFilter = accessibleLibraryIds ? inArray(schema.books.libraryId, accessibleLibraryIds) : undefined;
-
+  async getGlobalMaxFileTimestamp(): Promise<Date | null> {
+    // A global file change may invalidate an unrelated user's token, which is harmless.
+    // The expression index makes this one probe instead of scanning all accessible files.
     const [row] = await this.db
-      .select({ maxTs: sql<Date | string | null>`max(greatest(${schema.bookFiles.createdAt}, ${schema.bookFiles.updatedAt}))` })
+      .select({ maxTs: sql<Date | string | null>`greatest(${schema.bookFiles.createdAt}, ${schema.bookFiles.updatedAt})` })
       .from(schema.bookFiles)
-      .innerJoin(schema.books, eq(schema.books.id, schema.bookFiles.bookId))
-      .where(libraryFilter);
+      .orderBy(sql`greatest(${schema.bookFiles.createdAt}, ${schema.bookFiles.updatedAt}) desc`)
+      .limit(1);
 
     return row?.maxTs ? new Date(row.maxTs) : null;
   }
@@ -543,5 +850,15 @@ export class KoreaderPluginRepository {
       .where(eq(schema.koreaderBookHashLinks.userId, userId));
 
     return { count: Number(row?.count ?? 0), maxTs: row?.maxTs ? new Date(row.maxTs) : null };
+  }
+
+  async getHashHistoryVersion(accessibleLibraryIds: number[] | null): Promise<string> {
+    if (accessibleLibraryIds !== null && accessibleLibraryIds.length === 0) return '';
+    const rows = await this.db
+      .select({ id: schema.libraries.id, revision: sql<string>`${schema.libraries.koreaderHashRevision}::text` })
+      .from(schema.libraries)
+      .where(accessibleLibraryIds ? inArray(schema.libraries.id, accessibleLibraryIds) : undefined)
+      .orderBy(schema.libraries.id);
+    return rows.map((row) => `${row.id}:${row.revision}`).join(',');
   }
 }

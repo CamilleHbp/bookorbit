@@ -1,10 +1,13 @@
 import { ZipArchive } from 'archiver';
+import { execFile as execFileCallback } from 'child_process';
 import { randomUUID } from 'crypto';
 import { createWriteStream } from 'fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { dirname, isAbsolute, join, normalize } from 'path';
 import { PDFDocument } from 'pdf-lib';
+import { promisify } from 'util';
 
 import { getSevenZip } from '../../../src/common/sevenzip';
 
@@ -24,6 +27,12 @@ interface EpubFixtureInput {
   title?: string;
   language?: string;
   uid?: string;
+  /** Adds a stored entry of this many bytes, for a file genuinely over a size limit on disk. */
+  paddingBytes?: number;
+  /** Declares `rendition:layout` pre-paginated, as comic converters such as KCC do. */
+  fixedLayout?: boolean;
+  /** Text of the only chapter. Defaults to one word. */
+  bodyText?: string;
 }
 
 interface Fb2FixtureInput {
@@ -37,6 +46,54 @@ interface ComicFixtureInput {
   author?: string;
   publisher?: string;
   year?: number;
+  genre?: string;
+  tags?: string;
+}
+
+const execFile = promisify(execFileCallback);
+const requireInstaller = createRequire(__filename);
+
+/**
+ * The FFmpeg and FFprobe builds the test suite ships with, so audio scenarios do not depend on
+ * whatever the machine running them has installed.
+ */
+export function bundledFfmpegPaths(): { ffmpeg: string; ffprobe: string } {
+  const ffmpeg = requireInstaller('@ffmpeg-installer/ffmpeg') as { path: string };
+  const ffprobe = requireInstaller('@ffprobe-installer/ffprobe') as { path: string };
+  return { ffmpeg: ffmpeg.path, ffprobe: ffprobe.path };
+}
+
+export async function createM4bFixture(rootPath: string, relativePath: string, input: { title: string; durationSeconds?: number }): Promise<string> {
+  assertRelativePath(relativePath);
+  const absolutePath = join(rootPath, relativePath);
+  await mkdir(dirname(absolutePath), { recursive: true });
+  await execFile(bundledFfmpegPaths().ffmpeg, [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    `sine=frequency=440:sample_rate=8000:duration=${input.durationSeconds ?? 1}`,
+    '-c:a',
+    'aac',
+    '-b:a',
+    '16k',
+    '-metadata',
+    `title=${input.title}`,
+    '-metadata',
+    `album=${input.title}`,
+    '-f',
+    'ipod',
+    absolutePath,
+  ]);
+  return absolutePath;
+}
+
+export async function readAudioTags(absolutePath: string): Promise<Record<string, string>> {
+  const { stdout } = await execFile(bundledFfmpegPaths().ffprobe, ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', absolutePath]);
+  const tags = (JSON.parse(String(stdout)) as { format?: { tags?: Record<string, string> } }).format?.tags ?? {};
+  return Object.fromEntries(Object.entries(tags).map(([key, value]) => [key.toLowerCase(), value]));
 }
 
 function assertRelativePath(relativePath: string): void {
@@ -100,7 +157,7 @@ export async function createEpubFixture(rootPath: string, relativePath: string, 
     <dc:identifier id="uid">${escapeXml(uid)}</dc:identifier>
     <dc:title>${escapeXml(title)}</dc:title>
     <dc:language>${escapeXml(language)}</dc:language>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
+    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>${input.fixedLayout ? '\n    <meta property="rendition:layout">pre-paginated</meta>' : ''}
   </metadata>
   <manifest>
     <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml" />
@@ -110,13 +167,14 @@ export async function createEpubFixture(rootPath: string, relativePath: string, 
   </spine>
 </package>`;
 
-  const chapterXml = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${escapeXml(title)}</title></head><body><p>fixture</p></body></html>`;
+  const chapterXml = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>${escapeXml(title)}</title></head><body><p>${escapeXml(input.bodyText ?? 'fixture')}</p></body></html>`;
 
   await writeZipArchive(absolutePath, [
     { path: 'mimetype', content: 'application/epub+zip', store: true },
     { path: 'META-INF/container.xml', content: containerXml },
     { path: 'OPS/content.opf', content: opfXml },
     { path: 'OPS/chapter.xhtml', content: chapterXml },
+    ...(input.paddingBytes ? [{ path: 'OPS/padding.bin', content: Buffer.alloc(input.paddingBytes), store: true }] : []),
   ]);
 
   return absolutePath;
@@ -236,9 +294,13 @@ function buildComicInfoXml(input: ComicFixtureInput): string {
 <ComicInfo xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
   <Title>${title}</Title>
   <Writer>${author}</Writer>
-  <Publisher>${publisher}</Publisher>
+  <Publisher>${publisher}</Publisher>${optionalXmlElement('Genre', input.genre)}${optionalXmlElement('Tags', input.tags)}
   <Year>${year}</Year>
 </ComicInfo>`;
+}
+
+function optionalXmlElement(name: string, value: string | undefined): string {
+  return value === undefined ? '' : `\n  <${name}>${escapeXml(value)}</${name}>`;
 }
 
 function escapeXml(value: string): string {

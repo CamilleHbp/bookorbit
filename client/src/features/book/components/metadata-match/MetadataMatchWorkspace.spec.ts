@@ -51,9 +51,10 @@ const goodreads: MetadataCandidate = {
 }
 const collection: MetadataCandidate = { provider: 'google', providerId: 'set', title: 'Artemis Fowl: Books 1-4', authors: ['Eoin Colfer'] }
 
-function mountWorkspace(props: Partial<InstanceType<typeof MetadataMatchWorkspace>['$props']> = {}) {
+function mountWorkspace(props: Partial<InstanceType<typeof MetadataMatchWorkspace>['$props']> = {}, slots: Record<string, string> = {}) {
   return mount(MetadataMatchWorkspace, {
     attachTo: document.body,
+    slots,
     props: {
       current,
       providerIds: { amazon: 'B002KP6DXQ' },
@@ -87,6 +88,14 @@ async function choose(wrapper: VueWrapper, key: string, option: string) {
 }
 
 describe('MetadataMatchWorkspace', () => {
+  it('places search options beside the submit button inside the search form', () => {
+    const wrapper = mountWorkspace({}, { 'search-options': '<button type="button" aria-label="Search options">Options</button>' })
+    const options = wrapper.get('form[role="search"] [aria-label="Search options"]')
+    expect(options.element.previousElementSibling).toHaveProperty('type', 'submit')
+    expect(wrapper.find('header [aria-label="Search options"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('groups results by how likely they are this book and opens the linked record', () => {
     const wrapper = mountWorkspace()
 
@@ -98,6 +107,51 @@ describe('MetadataMatchWorkspace', () => {
     const selected = wrapper.get('[data-match-results] [aria-current="true"]')
     expect(selected.text()).toContain('Amazon')
     expect(selected.text()).toContain('Linked')
+    wrapper.unmount()
+  })
+
+  it('only offers to fill genuinely empty comic metadata', async () => {
+    const comicMetadata = { issueNumber: '7', volumeName: '2', pencillers: ['Mara Chen'] }
+    const candidate: MetadataCandidate = {
+      provider: 'comicvine',
+      providerId: '42',
+      title: current.title!,
+      authors: current.authors,
+      comicMetadata: { ...comicMetadata, volumeName: 'Signal City' },
+    }
+    const wrapper = mountWorkspace({
+      current: { ...current, comicMetadata },
+      providers: [{ key: 'comicvine', label: 'ComicVine', identifiable: true }],
+      providerIds: {},
+      results: [candidate],
+      providerCounts: { comicvine: 1 },
+      selectedProviders: ['comicvine'],
+    })
+
+    const volume = fieldRow(wrapper, 'comicVolumeName')
+    expect(volume.text()).toContain('Differs')
+    expect(volume.text()).toContain('2')
+    expect(volume.text()).toContain('Signal City')
+    expect(wrapper.find('[data-field-key="comicIssueNumber"]').exists()).toBe(false)
+    expect(wrapper.find('[data-field-key="comicPencillers"]').exists()).toBe(false)
+
+    const fill = wrapper.findAll('button').find((button) => button.text() === 'Fill 1 empty')!
+    await fill.trigger('click')
+    expect(wrapper.get('footer').text()).toContain('Apply 1 change')
+    expect(volume.get('[data-option="keep"]').attributes('aria-checked')).toBe('true')
+    expect(fieldRow(wrapper, 'comicvineId').get('[data-option="use"]').attributes('aria-checked')).toBe('true')
+
+    await wrapper
+      .findAll('[role="radio"]')
+      .find((radio) => radio.text().startsWith('All fields'))!
+      .trigger('click')
+    expect(fieldRow(wrapper, 'comicIssueNumber').text()).toContain('Same')
+    expect(fieldRow(wrapper, 'comicPencillers').text()).toContain('Same')
+    expect(
+      fieldRow(wrapper, 'comicPencillers')
+        .text()
+        .match(/Mara Chen/g),
+    ).toHaveLength(2)
     wrapper.unmount()
   })
 
@@ -180,5 +234,55 @@ describe('MetadataMatchWorkspace', () => {
     expect(fieldRow(wrapper, 'publisher').text()).toContain('Viking')
     expect(wrapper.text()).toContain('Fetched')
     wrapper.unmount()
+  })
+
+  describe('metadata cache', () => {
+    const cacheInfo = (candidate: MetadataCandidate) =>
+      candidate.provider === 'amazon' ? { fetchedAt: '2026-10-01T00:00:00.000Z', stale: true } : null
+    const cacheSummary = { cachedCount: 1, staleCount: 1, oldestFetchedAt: '2026-10-01T00:00:00.000Z' }
+
+    it('badges results the cache answered for and offers a fresh search', async () => {
+      const wrapper = mountWorkspace({ canSearchFresh: true, cacheInfo, cacheSummary })
+
+      const badges = wrapper.findAll('[data-testid="metadata-cache-badge"]')
+      expect(badges).toHaveLength(1)
+      expect(badges[0]!.attributes('data-stale')).toBe('true')
+      expect(wrapper.find('[data-testid="metadata-cache-notice"]').exists()).toBe(true)
+
+      await wrapper.get('[data-testid="metadata-cache-notice"] [data-testid="metadata-cache-search-fresh"]').trigger('click')
+      expect(wrapper.emitted('searchFresh')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    it('shows no notice when the parent cannot search fresh or nothing came from the cache', () => {
+      const unsupported = mountWorkspace({ cacheInfo, cacheSummary })
+      expect(unsupported.find('[data-testid="metadata-cache-notice"]').exists()).toBe(false)
+      unsupported.unmount()
+
+      const live = mountWorkspace({ canSearchFresh: true, cacheSummary: { cachedCount: 0, staleCount: 0, oldestFetchedAt: null } })
+      expect(live.find('[data-testid="metadata-cache-notice"]').exists()).toBe(false)
+      expect(live.find('[data-testid="metadata-cache-badge"]').exists()).toBe(false)
+      live.unmount()
+    })
+
+    it('still offers a fresh search beside live results, since a saved empty answer leaves no result to mark', async () => {
+      const wrapper = mountWorkspace({ canSearchFresh: true, cacheSummary: { cachedCount: 0, staleCount: 0, oldestFetchedAt: null } })
+
+      await wrapper.get('[data-testid="metadata-cache-search-fresh"]').trigger('click')
+      expect(wrapper.emitted('searchFresh')).toHaveLength(1)
+      wrapper.unmount()
+
+      const unsupported = mountWorkspace({})
+      expect(unsupported.find('[data-testid="metadata-cache-search-fresh"]').exists()).toBe(false)
+      unsupported.unmount()
+    })
+
+    it('offers a fresh search when nothing matched, since a saved empty answer may be the cause', async () => {
+      const wrapper = mountWorkspace({ results: [], providerCounts: {}, canSearchFresh: true })
+
+      await wrapper.get('[data-testid="metadata-cache-search-fresh"]').trigger('click')
+      expect(wrapper.emitted('searchFresh')).toHaveLength(1)
+      wrapper.unmount()
+    })
   })
 })

@@ -1,4 +1,5 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { join } from 'path';
 import { eq } from 'drizzle-orm';
 
 import * as schema from '../src/db/schema';
@@ -28,6 +29,7 @@ interface BookmarkBookPayload {
   hash: string;
   keys: { k: string; dt: string }[];
   keysComplete: boolean;
+  sidecarState?: 'known' | 'new';
   changes: Record<string, unknown>[];
 }
 
@@ -150,6 +152,7 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
     });
     expect(response.statusCode).toBe(200);
     expect((response.json() as { capabilities: string[] }).capabilities).toContain('bookmarkSync');
+    expect((response.json() as { capabilities: string[] }).capabilities).toContain('sidecarState');
   });
 
   it('converts a device dogear into a web bookmark and pushes nothing back at that device', async () => {
@@ -244,7 +247,7 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
       method: 'POST',
       url: `/api/v1/books/${epub.bookId}/bookmarks`,
       headers: authHeader(ctx.adminToken),
-      payload: { cfi: WEB_POINT_CFI, title: 'Chapter One' },
+      payload: { cfi: WEB_POINT_CFI, bookFileId: epub.bookFileId, title: 'Chapter One' },
     });
     expect(created.statusCode).toBe(201);
     webBookmarkId = (created.json() as { id: number }).id;
@@ -304,8 +307,11 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
     const restored = await exchange([
       {
         hash: fileHash,
-        keys: [],
-        keysComplete: false,
+        keys: [
+          { k: createHash('md5').update(`2026-06-04 12:00:00|${FIXTURE_XPOINTER}`).digest('hex'), dt: '2026-06-04 12:00:00' },
+          { k: createHash('md5').update('2026-06-03 09:00:00|/body/DocFragment[1]/body/p/text().3').digest('hex'), dt: '2026-06-03 09:00:00' },
+        ],
+        keysComplete: true,
         changes: [{ datetime: '2026-06-04 12:00:00', pos: FIXTURE_XPOINTER, pageno: 1, chapter: 'Chapter One' }],
       },
     ]);
@@ -347,8 +353,32 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
     expect(await listWebBookmarks()).toHaveLength(2);
   });
 
-  it('tombstones bookmarks the device no longer reports once the key set is complete', async () => {
+  it('re-offers every dogear when an older plugin reports none of them, deleting nothing', async () => {
+    // A re-downloaded book has a new, empty sidecar; older plugins still send its list as complete.
     const result = await exchange([{ hash: fileHash, keys: [], keysComplete: true, changes: [] }]);
+
+    expect(result.results[0].deviceDeleted).toBe(0);
+    expect(await listWebBookmarks()).toHaveLength(2);
+    const reoffered = result.results[0].toApply.add;
+    expect(reoffered.map((entry) => entry.serverId).sort((a, b) => a - b)).toEqual([deviceBookmarkId, webBookmarkId].sort((a, b) => a - b));
+
+    const ack = await exchangeAck([
+      {
+        hash: fileHash,
+        applied: reoffered.map((entry, index) => ({
+          serverId: entry.serverId,
+          status: 'applied',
+          datetime: `2026-06-04 09:00:0${index}`,
+          pos: entry.pos,
+        })),
+        deleted: [],
+      },
+    ]);
+    expect(ack.results[0].acked).toBe(2);
+  });
+
+  it('tombstones bookmarks a known sidecar no longer reports once the key set is complete', async () => {
+    const result = await exchange([{ hash: fileHash, keys: [], keysComplete: true, sidecarState: 'known', changes: [] }]);
 
     // Both this device's links are gone from its key set, so both bookmarks are deleted.
     expect(result.results[0].deviceDeleted).toBe(2);
@@ -358,6 +388,50 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
     const other = await pull(OTHER_DEVICE_ID);
     expect(other.results[0].toApply.delete.map((entry) => entry.serverId)).toEqual(expect.arrayContaining([deviceBookmarkId, webBookmarkId]));
     expect(other.results[0].toApply.add).toEqual([]);
+  });
+
+  it('leaves a PDF page bookmark out of the exchange: never pushed, deleted, acknowledged or linked', async () => {
+    const [pdf] = await ctx.db
+      .insert(schema.bookFiles)
+      .values({
+        bookId: epub.bookId,
+        libraryFolderId: library.libraryFolderId,
+        absolutePath: join(library.folderPath, `page-bookmark-${randomUUID()}.pdf`),
+        relPath: `page-bookmark-${randomUUID()}.pdf`,
+        ino: 0n,
+        format: 'pdf',
+        role: 'content',
+        sizeBytes: 10,
+      })
+      .returning({ id: schema.bookFiles.id });
+    const created = await ctx.app.inject({
+      method: 'POST',
+      url: `/api/v1/books/${epub.bookId}/bookmarks`,
+      headers: authHeader(ctx.adminToken),
+      payload: { page: 3, bookFileId: pdf!.id, title: 'Page 4' },
+    });
+    expect(created.statusCode).toBe(201);
+    const pageId = (created.json() as { id: number }).id;
+
+    const pulled = await pull();
+    expect(pulled.results[0].toApply.add.map((entry) => entry.serverId)).not.toContain(pageId);
+    expect(pulled.results[0].toApply.delete.map((entry) => entry.serverId)).not.toContain(pageId);
+    expect(pulled.results[0].skippedConversion).toBe(0);
+    expect(pulled.results[0].more).toBe(false);
+
+    // A complete key set from a known sidecar deletes whatever it no longer lists; the page row is not among them.
+    const swept = await exchange([{ hash: fileHash, keys: [], keysComplete: true, sidecarState: 'known', changes: [] }]);
+    expect(swept.results[0].deviceDeleted).toBe(0);
+
+    const ack = await exchangeAck([
+      { hash: fileHash, applied: [{ serverId: pageId, status: 'applied', datetime: '2026-06-06 09:00:00', pos: FIXTURE_XPOINTER }], deleted: [] },
+    ]);
+    expect(ack.results[0].acked).toBe(0);
+
+    expect(await ctx.db.select().from(schema.koreaderBookmarkLinks).where(eq(schema.koreaderBookmarkLinks.bookmarkId, pageId))).toEqual([]);
+    const [row] = await ctx.db.select().from(schema.bookmarks).where(eq(schema.bookmarks.id, pageId));
+    expect(row).toMatchObject({ pageIndex: 3, cfi: null, deletedAt: null });
+    expect(await listWebBookmarks()).toEqual([]);
   });
 
   it('reports a hash it cannot resolve as unmatched', async () => {
@@ -395,5 +469,17 @@ describe('KOReader bookmark exchange (e2e)', { timeout: 120_000 }, () => {
       },
     });
     expect(response.statusCode).toBe(401);
+  });
+
+  it('accepts a batch with a long Unicode dogear label and keeps the web title bounded', async () => {
+    const first = { datetime: '2026-06-05 10:00:00', pos: '/body/DocFragment[1]/body/p/text().4', note: 'Ordinary dogear' };
+    const truncated = '📚'.repeat(500);
+    const second = { datetime: '2026-06-05 10:00:01', pos: '/body/DocFragment[1]/body/p/text().6', note: truncated + 'a' };
+    const result = await exchange([{ hash: fileHash, keys: [], keysComplete: false, changes: [first, second] }], 'long-dogear-device');
+
+    expect(result.results[0]).toMatchObject({ accepted: 2, rejected: 0 });
+    expect(await listWebBookmarks()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ title: first.note }), expect.objectContaining({ title: truncated })]),
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, exists, getTableColumns, inArray, isNotNull, isNull, notExists, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, lt, notExists, or, sql, type SQLWrapper } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { DB } from '../../db';
@@ -7,6 +7,7 @@ import * as schema from '../../db/schema';
 import {
   annotationPositions,
   annotationSyncState,
+  annotationXpointerFailures,
   annotations,
   koboDevices,
   AnnotationPosition,
@@ -15,12 +16,46 @@ import {
   NewAnnotation,
   NewAnnotationPosition,
   NewAnnotationSyncState,
+  NewAnnotationXpointerFailure,
 } from '../../db/schema';
 import type { AnnotationPositionFormat, AnnotationSyncSource } from './annotation.constants';
 
 type Db = NodePgDatabase<typeof schema>;
 export type DbTx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type Executor = Db | DbTx;
+
+// updated_at has an $onUpdateFn, which Drizzle applies to every builder update that does
+// not set it. Bookkeeping writes set it to itself so the row does not look edited.
+const keepUpdatedAt = sql`${annotations.updatedAt}`;
+
+export interface XpointerConversionTarget {
+  bookFileId: number;
+  converterVersion: number;
+}
+
+function canPushXpointer(annotationId: SQLWrapper, version: SQLWrapper, bookFileId: SQLWrapper | number, converterVersion: number, userId: number) {
+  return sql`(
+    not exists (
+      select 1 from ${annotationXpointerFailures} f
+      where f.annotation_id = ${annotationId} and f.user_id = ${userId} and f.book_file_id = ${bookFileId}
+        and f.annotation_version = ${version} and f.converter_version >= ${converterVersion}
+        and f.retry_after > now()
+    )
+    or exists (
+      select 1 from ${annotationPositions} ap
+      where ap.annotation_id = ${annotationId} and ap.format = 'xpointer'
+        and ap.pos0 is not null and ap.status <> 'failed'
+        and (ap.book_file_id is null or ap.book_file_id = ${bookFileId})
+        and (ap.converter_version is null or ap.converter_version >= ${converterVersion})
+    )
+  )`;
+}
+
+function deviceNeedsEdit(version: SQLWrapper, note: SQLWrapper, appliedVersion: SQLWrapper, deviceContent: SQLWrapper, source: AnnotationSyncSource) {
+  const staleNote =
+    source === 'koreader' ? sql`or (${deviceContent} is not null and (${deviceContent} ->> 'note') is distinct from ${note})` : sql.empty();
+  return sql`(${version} > ${appliedVersion} ${staleNote})`;
+}
 
 export interface CanonicalWithPosition {
   annotation: AnnotationRow;
@@ -93,6 +128,18 @@ export class AnnotationSyncRepository {
     return row ?? null;
   }
 
+  async findContentByIds(
+    userId: number,
+    annotationIds: number[],
+    ex: Executor = this.db,
+  ): Promise<Pick<AnnotationRow, 'id' | 'version' | 'note' | 'color' | 'style'>[]> {
+    if (annotationIds.length === 0) return [];
+    return ex
+      .select({ id: annotations.id, version: annotations.version, note: annotations.note, color: annotations.color, style: annotations.style })
+      .from(annotations)
+      .where(and(eq(annotations.userId, userId), inArray(annotations.id, annotationIds)));
+  }
+
   async findDevicePosition(annotationId: number, format: AnnotationPositionFormat, ex: Executor = this.db): Promise<AnnotationPosition | null> {
     const [row] = await ex
       .select()
@@ -122,7 +169,11 @@ export class AnnotationSyncRepository {
     return rows;
   }
 
-  async insertState(state: NewAnnotationSyncState, ex: Executor = this.db): Promise<AnnotationSyncStateRow> {
+  async insertState(
+    state: NewAnnotationSyncState,
+    ex: Executor = this.db,
+    opts: { keepNewerVersion?: boolean } = {},
+  ): Promise<AnnotationSyncStateRow> {
     const [row] = await ex
       .insert(annotationSyncState)
       .values(state)
@@ -131,7 +182,11 @@ export class AnnotationSyncRepository {
         set: {
           externalKey: sql`excluded.external_key`,
           externalCreatedAt: sql`excluded.external_created_at`,
-          lastAppliedVersion: sql`excluded.last_applied_version`,
+          lastAppliedVersion: opts.keepNewerVersion
+            ? sql`greatest(excluded.last_applied_version, ${annotationSyncState.lastAppliedVersion})`
+            : sql`excluded.last_applied_version`,
+          deviceContent: sql`coalesce(excluded.device_content, ${annotationSyncState.deviceContent})`,
+          servedClock: sql`greatest(excluded.served_clock, ${annotationSyncState.servedClock})`,
           deleteAckedAt: sql`excluded.delete_acked_at`,
           lastSyncedAt: new Date(),
         },
@@ -140,9 +195,20 @@ export class AnnotationSyncRepository {
     return row;
   }
 
+  async lockAnnotationForSync(annotationId: number, ex: Executor): Promise<void> {
+    await ex.select({ id: annotations.id }).from(annotations).where(eq(annotations.id, annotationId)).for('update');
+  }
+
+  async insertStateIfMissing(state: NewAnnotationSyncState, ex: Executor): Promise<void> {
+    await ex
+      .insert(annotationSyncState)
+      .values(state)
+      .onConflictDoNothing({ target: [annotationSyncState.annotationId, annotationSyncState.source, annotationSyncState.deviceId] });
+  }
+
   async updateState(
     stateId: number,
-    patch: Partial<Pick<AnnotationSyncStateRow, 'externalKey' | 'externalCreatedAt' | 'lastAppliedVersion' | 'deleteAckedAt'>>,
+    patch: Partial<Pick<AnnotationSyncStateRow, 'externalKey' | 'externalCreatedAt' | 'lastAppliedVersion' | 'deleteAckedAt' | 'deviceContent'>>,
     ex: Executor = this.db,
   ): Promise<void> {
     await ex
@@ -173,7 +239,9 @@ export class AnnotationSyncRepository {
   /** Applies a content patch and bumps the version; returns the new version. */
   async applyContentPatch(
     annotationId: number,
-    patch: Partial<Pick<AnnotationRow, 'text' | 'note' | 'color' | 'style' | 'chapterTitle' | 'deviceUpdatedAt' | 'deviceCreatedAt'>>,
+    patch: Partial<
+      Pick<AnnotationRow, 'text' | 'note' | 'color' | 'style' | 'chapterTitle' | 'deviceUpdatedAt' | 'deviceCreatedAt' | 'contentUpdatedAt'>
+    >,
     ex: Executor = this.db,
   ): Promise<number> {
     const [row] = await ex
@@ -203,6 +271,34 @@ export class AnnotationSyncRepository {
       .where(and(eq(annotationPositions.annotationId, annotationId), eq(annotationPositions.format, format)));
   }
 
+  /** Marks every live row this device applied for the book as unapplied; returns how many. */
+  async resetAppliedVersionsForDeviceBook(
+    userId: number,
+    source: AnnotationSyncSource,
+    deviceId: string,
+    bookId: number,
+    ex: Executor = this.db,
+  ): Promise<number> {
+    const liveInBook = ex
+      .select({ id: annotations.id })
+      .from(annotations)
+      .where(and(eq(annotations.userId, userId), eq(annotations.bookId, bookId), isNull(annotations.deletedAt)));
+    const rows = await ex
+      .update(annotationSyncState)
+      .set({ lastAppliedVersion: 0 })
+      .where(
+        and(
+          eq(annotationSyncState.userId, userId),
+          eq(annotationSyncState.source, source),
+          eq(annotationSyncState.deviceId, deviceId),
+          gt(annotationSyncState.lastAppliedVersion, 0),
+          inArray(annotationSyncState.annotationId, liveInBook),
+        ),
+      )
+      .returning({ id: annotationSyncState.id });
+    return rows.length;
+  }
+
   /** Unacked sync states for one device and book, used for device-deletion detection. */
   async findStatesForDeviceBook(
     userId: number,
@@ -225,6 +321,52 @@ export class AnnotationSyncRepository {
       );
   }
 
+  /**
+   * Which (device, book) pairs have something for the device: a delete it has not acknowledged, an
+   * edit past the version it verified, or an add it can place. Edits applied to a closed book and not
+   * yet verified, and adds whose device position already failed at this converter version, wait for
+   * the book to be opened; counting them would bring the book back on every sweep.
+   */
+  async findPendingDeviceBooks(
+    userId: number,
+    source: AnnotationSyncSource,
+    pairs: { deviceId: string; bookId: number; bookFileId: number }[],
+    devicePositionFormat: AnnotationPositionFormat,
+    converterVersion: number,
+  ): Promise<Set<string>> {
+    if (pairs.length === 0) return new Set();
+    const rows = await this.db.execute<{ device_id: string; book_id: number }>(sql`
+      select p.device_id, p.book_id
+      from (values ${sql.join(
+        pairs.map((pair) => sql`(${pair.deviceId}::text, ${pair.bookId}::int, ${pair.bookFileId}::int)`),
+        sql`, `,
+      )}) as p(device_id, book_id, book_file_id)
+      where exists (
+          select 1 from ${annotationSyncState} s
+          inner join ${annotations} a on a.id = s.annotation_id
+          where s.user_id = ${userId} and s.source = ${source} and s.device_id = p.device_id and a.book_id = p.book_id
+            and ((a.deleted_at is not null and s.delete_acked_at is null)
+              or (a.deleted_at is null and s.last_applied_version > 0
+                and ${deviceNeedsEdit(sql`a.version`, sql`a.note`, sql`s.last_applied_version`, sql`s.device_content`, source)}
+                and ${canPushXpointer(sql`a.id`, sql`a.version`, sql`p.book_file_id`, converterVersion, userId)}))
+        )
+        or exists (
+          select 1 from ${annotations} a
+          where a.user_id = ${userId} and a.book_id = p.book_id and a.deleted_at is null
+            and not exists (
+              select 1 from ${annotationSyncState} s
+              where s.annotation_id = a.id and s.source = ${source} and s.device_id = p.device_id
+            )
+            and exists (
+              select 1 from ${annotationPositions} ap
+              where ap.annotation_id = a.id and ap.format in (${devicePositionFormat}, 'cfi') and ap.status <> 'failed'
+            )
+            and ${canPushXpointer(sql`a.id`, sql`a.version`, sql`p.book_file_id`, converterVersion, userId)}
+        )
+    `);
+    return new Set(rows.rows.map((row) => `${row.device_id}:${row.book_id}`));
+  }
+
   /** Active annotations of the book with no sync state for this device (push-down adds). */
   async findAddCandidates(
     userId: number,
@@ -233,6 +375,7 @@ export class AnnotationSyncRepository {
     bookId: number,
     limit: number,
     requiredPositionFormats?: AnnotationPositionFormat[],
+    target?: XpointerConversionTarget,
   ): Promise<AnnotationRow[]> {
     return this.db
       .select(getTableColumns(annotations))
@@ -242,6 +385,7 @@ export class AnnotationSyncRepository {
           eq(annotations.userId, userId),
           eq(annotations.bookId, bookId),
           isNull(annotations.deletedAt),
+          target ? canPushXpointer(annotations.id, annotations.version, target.bookFileId, target.converterVersion, userId) : undefined,
           notExists(
             this.db
               .select({ one: sql`1` })
@@ -259,7 +403,14 @@ export class AnnotationSyncRepository {
                 this.db
                   .select({ one: sql`1` })
                   .from(annotationPositions)
-                  .where(and(eq(annotationPositions.annotationId, annotations.id), inArray(annotationPositions.format, requiredPositionFormats))),
+                  .where(
+                    and(
+                      eq(annotationPositions.annotationId, annotations.id),
+                      inArray(annotationPositions.format, requiredPositionFormats),
+                      // A row can record that no place was found. A page full of those would hold back every highlight after them.
+                      isNotNull(annotationPositions.pos0),
+                    ),
+                  ),
               )
             : undefined,
         ),
@@ -275,6 +426,7 @@ export class AnnotationSyncRepository {
     deviceId: string,
     bookId: number,
     limit: number,
+    target?: XpointerConversionTarget,
   ): Promise<{ state: AnnotationSyncStateRow; annotation: AnnotationRow }[]> {
     return this.db
       .select({ state: annotationSyncState, annotation: annotations })
@@ -287,11 +439,29 @@ export class AnnotationSyncRepository {
           eq(annotationSyncState.deviceId, deviceId),
           eq(annotations.bookId, bookId),
           isNull(annotations.deletedAt),
-          sql`${annotations.version} > ${annotationSyncState.lastAppliedVersion}`,
+          deviceNeedsEdit(annotations.version, annotations.note, annotationSyncState.lastAppliedVersion, annotationSyncState.deviceContent, source),
+          target ? canPushXpointer(annotations.id, annotations.version, target.bookFileId, target.converterVersion, userId) : undefined,
         ),
       )
       .orderBy(asc(annotations.id))
       .limit(limit);
+  }
+
+  async recordXpointerFailures(rows: NewAnnotationXpointerFailure[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db
+      .insert(annotationXpointerFailures)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: [annotationXpointerFailures.annotationId, annotationXpointerFailures.bookFileId],
+        set: {
+          annotationVersion: sql`excluded.annotation_version`,
+          converterVersion: sql`excluded.converter_version`,
+          retryAfter: sql`excluded.retry_after`,
+        },
+        setWhere: sql`excluded.annotation_version >= ${annotationXpointerFailures.annotationVersion}
+          and excluded.converter_version >= ${annotationXpointerFailures.converterVersion}`,
+      });
   }
 
   /** Soft-deleted annotations this device has not acknowledged deleting yet. */
@@ -330,7 +500,7 @@ export class AnnotationSyncRepository {
 
   /** Bookkeeping writes that must NOT bump the version (no device-visible change). */
   async setDeviceIdentitySilent(annotationId: number, deviceCreatedAt: string, ex: Executor = this.db): Promise<void> {
-    await ex.update(annotations).set({ deviceCreatedAt }).where(eq(annotations.id, annotationId));
+    await ex.update(annotations).set({ deviceCreatedAt, updatedAt: keepUpdatedAt }).where(eq(annotations.id, annotationId));
   }
 
   async setDeviceIdentitiesSilent(entries: { annotationId: number; deviceCreatedAt: string }[], ex: Executor = this.db): Promise<void> {
@@ -347,13 +517,13 @@ export class AnnotationSyncRepository {
   }
 
   async setDeviceUpdatedAtSilent(annotationId: number, deviceUpdatedAt: string | null, ex: Executor = this.db): Promise<void> {
-    await ex.update(annotations).set({ deviceUpdatedAt }).where(eq(annotations.id, annotationId));
+    await ex.update(annotations).set({ deviceUpdatedAt, updatedAt: keepUpdatedAt }).where(eq(annotations.id, annotationId));
   }
 
   async setSourceCreatedAtSilent(annotationId: number, sourceCreatedAt: Date, ex: Executor = this.db): Promise<void> {
     await ex
       .update(annotations)
-      .set({ sourceCreatedAt })
+      .set({ sourceCreatedAt, updatedAt: keepUpdatedAt })
       .where(and(eq(annotations.id, annotationId), isNull(annotations.sourceCreatedAt)));
   }
 
@@ -392,6 +562,10 @@ export class AnnotationSyncRepository {
       .update(annotationSyncState)
       .set({ deleteAckedAt: sql`now()`, lastSyncedAt: sql`now()` })
       .where(eq(annotationSyncState.id, stateId));
+  }
+
+  async deleteState(stateId: number, ex: Executor = this.db): Promise<void> {
+    await ex.delete(annotationSyncState).where(eq(annotationSyncState.id, stateId));
   }
 
   async findStateByAnnotationAndDevice(
@@ -497,7 +671,7 @@ export class AnnotationSyncRepository {
   async findBookIdsWithPendingKoboChanges(
     userId: number,
     deviceId: string,
-    opts: { includeAllOrigins: boolean; resolverVersion: number },
+    opts: { includeAllOrigins: boolean; resolverVersion: number; servedClock: number },
   ): Promise<number[]> {
     const source: AnnotationSyncSource = 'kobo';
     const bookIds = new Set<number>();
@@ -527,7 +701,10 @@ export class AnnotationSyncRepository {
           eq(annotationSyncState.source, source),
           eq(annotationSyncState.deviceId, deviceId),
           isNull(annotations.deletedAt),
-          sql`${annotations.version} > ${annotationSyncState.lastAppliedVersion}`,
+          or(
+            sql`${annotations.version} > ${annotationSyncState.lastAppliedVersion}`,
+            and(lt(annotationSyncState.servedClock, opts.servedClock), isNotNull(annotations.contentUpdatedAt)),
+          ),
         ),
       );
     for (const row of edits) bookIds.add(row.bookId);

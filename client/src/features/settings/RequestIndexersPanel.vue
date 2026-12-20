@@ -16,6 +16,7 @@ import RequestSourceRow from './components/RequestSourceRow.vue'
 import PluginVersionBadge from './components/PluginVersionBadge.vue'
 import PluginUpdateControls from './components/PluginUpdateControls.vue'
 import RequestSourcesEmpty from './components/RequestSourcesEmpty.vue'
+import IndexerAccountSection from './components/IndexerAccountSection.vue'
 import IndexerManagersPanel from './IndexerManagersPanel.vue'
 import SettingsEditorSheet from './components/SettingsEditorSheet.vue'
 import SettingsField from './components/SettingsField.vue'
@@ -53,6 +54,8 @@ const {
   fetchPluginUpdates,
   inspectPluginUpdate,
   installPluginUpdate,
+  checkSinglePluginUpdate,
+  installLatestPluginUpdate,
   setPluginAutomaticUpdate,
 } = useIndexers()
 
@@ -192,6 +195,8 @@ const {
   handleRowPluginRemove,
   checkPluginUpdates,
   reviewPublishedUpdate,
+  checkOnePluginUpdate,
+  installLatestUpdate,
   setAutomaticUpdate,
   startPluginInstall,
   startPluginUpdate,
@@ -211,6 +216,8 @@ const {
   fetchPluginUpdates,
   inspectPluginUpdate,
   installPluginUpdate,
+  checkSinglePluginUpdate,
+  installLatestPluginUpdate,
   setPluginAutomaticUpdate,
   fetchIndexers,
   editingType,
@@ -538,7 +545,10 @@ function handleTestCurrent() {
                     :updateable="row.adapter.updateable === true"
                     :status="updateStatusFor(row.adapter.type)"
                     :busy="pluginBusy"
+                    :label="row.adapter.label"
                     @review="reviewPublishedUpdate(row.adapter.type)"
+                    @check="checkOnePluginUpdate(row.adapter.type)"
+                    @install="installLatestUpdate(row.adapter.type)"
                     @automatic="setAutomaticUpdate(row.adapter.type, $event)"
                   />
                 </div>
@@ -607,6 +617,8 @@ function handleTestCurrent() {
               @update-plugin="handleRowPluginUpdate(row.indexer.adapterType)"
               @remove-plugin="handleRowPluginRemove(row.indexer.adapterType)"
               @review-plugin-update="reviewPublishedUpdate(row.indexer.adapterType)"
+              @check-plugin-update="checkOnePluginUpdate(row.indexer.adapterType)"
+              @install-plugin-update="installLatestUpdate(row.indexer.adapterType)"
               @automatic-plugin-update="setAutomaticUpdate(row.indexer.adapterType, $event)"
             />
           </li>
@@ -829,6 +841,13 @@ function handleTestCurrent() {
             </template>
           </SettingsField>
         </SettingsSection>
+
+        <!-- The stored session's account, so it waits for a saved credential rather than reading a draft. -->
+        <IndexerAccountSection
+          v-if="editingIndexer && editingIndexer.hasCredential && currentAdapter?.reportsAccount"
+          :key="editingIndexer.id"
+          :indexer-id="editingIndexer.id"
+        />
 
         <SettingsSection :title="t('settings.system.requests.sections.search')">
           <fieldset v-if="canScopeMediaKinds">
@@ -1065,7 +1084,7 @@ function handleTestCurrent() {
         </SettingsSection>
 
         <details class="border-t border-border pt-4" :open="Boolean(draft.resolvers.length || draft.proxyUrl)">
-          <summary class="settings-label cursor-pointer rounded focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
+          <summary class="settings-label cursor-pointer rounded-xs focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none">
             {{ t('settings.system.requests.indexers.network.title') }}
           </summary>
           <p class="settings-hint mt-1">

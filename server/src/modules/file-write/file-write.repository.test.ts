@@ -81,7 +81,49 @@ describe('FileWriteRepository', () => {
 
     await expect(repo.findLibraryFileWriteConfig(10)).resolves.toEqual(settings);
     expect(db.select).toHaveBeenCalledWith(
-      expect.objectContaining({ fileWriteAudioEnabled: expect.anything(), fileWriteAudioMaxFileSizeMb: expect.anything() }),
+      expect.objectContaining({
+        fileWriteAudioEnabled: expect.anything(),
+        fileWriteAudioMaxFileSizeMb: expect.anything(),
+        fileWriteAllFiles: expect.anything(),
+        fileWriteReadAlongEnabled: expect.anything(),
+        fileWriteReadAlongMaxFileSizeMb: expect.anything(),
+      }),
+    );
+  });
+
+  it('findPrimaryFileForBook carries the library write scope', async () => {
+    const c = chain([]);
+    const db = { select: vi.fn().mockReturnValue(c) };
+
+    await new FileWriteRepository(db as never).findPrimaryFileForBook(1);
+
+    expect(db.select).toHaveBeenCalledWith(expect.objectContaining({ libraryId: expect.anything(), fileWriteAllFiles: expect.anything() }));
+    expect(c.innerJoin).toHaveBeenCalledTimes(2);
+  });
+
+  it('findFileWriteScopeForBook returns the library scope of a book with or without a primary file', async () => {
+    const scope = { libraryId: 10, fileWriteAllFiles: true };
+    const db = {
+      select: vi
+        .fn()
+        .mockReturnValueOnce(chain([scope]))
+        .mockReturnValueOnce(chain([])),
+    };
+    const repo = new FileWriteRepository(db as never);
+
+    await expect(repo.findFileWriteScopeForBook(1)).resolves.toEqual(scope);
+    await expect(repo.findFileWriteScopeForBook(2)).resolves.toBeNull();
+    expect(db.select).toHaveBeenCalledWith({ libraryId: expect.anything(), fileWriteAllFiles: expect.anything() });
+  });
+
+  it('findFilesForBook selects the role and order the target selector needs', async () => {
+    const c = chain([]);
+    const db = { select: vi.fn().mockReturnValue(c) };
+
+    await new FileWriteRepository(db as never).findFilesForBook(1);
+
+    expect(db.select).toHaveBeenCalledWith(
+      expect.objectContaining({ role: expect.anything(), sortOrder: expect.anything(), mediaOverlayAvailable: expect.anything() }),
     );
   });
 
@@ -94,9 +136,36 @@ describe('FileWriteRepository', () => {
     await expect(repo.loadPayload(11)).resolves.toBeNull();
   });
 
+  it('loadPayload normalizes an unknown zero page count to null', async () => {
+    const metadataChain = chain([{ title: 'Unknown length', pageCount: 0 }]);
+    const emptyRelatedRows = chain([]);
+    const db = {
+      select: vi.fn().mockReturnValue(emptyRelatedRows).mockReturnValueOnce(metadataChain),
+    };
+
+    const repo = new FileWriteRepository(db as never);
+
+    await expect(repo.loadPayload(12)).resolves.toMatchObject({ pageCount: null });
+  });
+
+  it('loadPayload says how exact the published date is', async () => {
+    const metadataChain = chain([{ title: 'July 1928', publishedDate: '1928-07-01', publishedDatePrecision: 'month', publishedYear: 1928 }]);
+    const db = { select: vi.fn().mockReturnValue(chain([])).mockReturnValueOnce(metadataChain) };
+
+    await expect(new FileWriteRepository(db as never).loadPayload(13)).resolves.toMatchObject({
+      publishedDate: '1928-07-01',
+      publishedDatePrecision: 'month',
+      publishedYear: 1928,
+    });
+  });
+
   it('loadPayload maps metadata, authors, genres, and tags', async () => {
     const meta = {
-      title: 'Dune',
+      title: 'The Dune',
+      sortTitle: 'Dune, The',
+      sortTitleSource: 'embedded',
+      publishedDate: null,
+      publishedDatePrecision: null,
       subtitle: 'Book One',
       description: 'Arrakis',
       publisher: 'Ace',
@@ -280,6 +349,16 @@ describe('FileWriteRepository', () => {
         triggeredBy: 'sync',
       }),
     );
+  });
+
+  it('findFieldsEverWritten returns the fields a successful write recorded, and asks nothing for none', async () => {
+    const c = { from: vi.fn().mockReturnThis(), where: vi.fn().mockResolvedValue([{ rating: true, pageCount: false, tags: null }]) };
+    const db = { select: vi.fn().mockReturnValue(c) };
+    const repo = new FileWriteRepository(db as never);
+
+    await expect(repo.findFieldsEverWritten(4, ['rating', 'pageCount', 'tags'])).resolves.toEqual(new Set(['rating']));
+    await expect(repo.findFieldsEverWritten(4, [])).resolves.toEqual(new Set());
+    expect(db.select).toHaveBeenCalledTimes(1);
   });
 
   it('findWriteLog normalizes fieldsWritten and writtenAt', async () => {

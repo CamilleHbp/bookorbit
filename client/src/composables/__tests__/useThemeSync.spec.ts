@@ -14,6 +14,10 @@ function createThemeStore() {
     background: 'vinyl' as ThemePreferences['background'],
     brightness: 35,
     surfaceOpacity: 92,
+    style: 'bookorbit' as NonNullable<ThemePreferences['style']>,
+    surfacePalette: 'ash' as NonNullable<ThemePreferences['surfacePalette']>,
+    glowReach: 100,
+    glowTexture: 'galaxy' as NonNullable<ThemePreferences['glowTexture']>,
     setTheme(nextTheme: ThemePreferences['theme']) {
       this.theme = nextTheme
     },
@@ -31,6 +35,18 @@ function createThemeStore() {
     },
     setSurfaceOpacity(nextSurfaceOpacity: number) {
       this.surfaceOpacity = nextSurfaceOpacity
+    },
+    setStyle(nextStyle: NonNullable<ThemePreferences['style']>) {
+      this.style = nextStyle
+    },
+    setSurfacePalette(nextPalette: NonNullable<ThemePreferences['surfacePalette']>) {
+      this.surfacePalette = nextPalette
+    },
+    setGlowReach(reach: number) {
+      this.glowReach = reach
+    },
+    setGlowTexture(texture: NonNullable<ThemePreferences['glowTexture']>) {
+      this.glowTexture = texture
     },
   })
 }
@@ -281,10 +297,113 @@ describe('useThemeSync', () => {
             background: 'vinyl',
             brightness: 35,
             surfaceOpacity: 92,
+            style: 'bookorbit',
+            surfacePalette: 'ash',
+            glowReach: 100,
+            glowTexture: 'galaxy',
           },
         }),
       }),
     )
+  })
+
+  it('saves a style or surface palette change like any other appearance setting', async () => {
+    user.value = { settings: { syncThemePreferences: true } }
+    apiMock.mockResolvedValue(mockJsonResponse({}, true))
+
+    const { initThemeSync } = await import('../useThemeSync')
+    initThemeSync()
+
+    themeStore.setStyle('nostalgia')
+    themeStore.setSurfacePalette('sepia')
+    await vi.advanceTimersByTimeAsync(1600)
+
+    expect(apiMock).toHaveBeenCalledTimes(1)
+    const body = JSON.parse((apiMock.mock.calls[0]![1] as { body: string }).body) as { settings: ThemePreferences }
+    expect(body.settings).toMatchObject({ style: 'nostalgia', surfacePalette: 'sepia' })
+  })
+
+  it('loadFromServer applies a synchronized style and surface palette', async () => {
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        settings: {
+          theme: 'dark',
+          accent: 'blue',
+          radius: 'rounded',
+          background: 'vinyl',
+          brightness: 35,
+          style: 'nostalgia',
+          surfacePalette: 'olive',
+        },
+      }),
+    )
+
+    const { loadFromServer } = await import('../useThemeSync')
+    await loadFromServer()
+
+    expect(themeStore.style).toBe('nostalgia')
+    expect(themeStore.surfacePalette).toBe('olive')
+  })
+
+  it('loadFromServer applies a synchronized glow reach and ignores one out of range', async () => {
+    const { loadFromServer } = await import('../useThemeSync')
+
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({ settings: { theme: 'dark', accent: 'blue', radius: 'rounded', background: 'vinyl', brightness: 35, glowReach: 40 } }),
+    )
+    await loadFromServer()
+    expect(themeStore.glowReach).toBe(40)
+
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({ settings: { theme: 'dark', accent: 'blue', radius: 'rounded', background: 'vinyl', brightness: 35, glowReach: 900 } }),
+    )
+    await loadFromServer()
+    expect(themeStore.glowReach).toBe(40)
+  })
+
+  it('saves a glow texture change and applies a synchronized one, ignoring one it does not know', async () => {
+    user.value = { settings: { syncThemePreferences: true } }
+    apiMock.mockResolvedValue(mockJsonResponse({}, true))
+
+    const { initThemeSync, loadFromServer } = await import('../useThemeSync')
+    initThemeSync()
+
+    themeStore.setGlowTexture('warp')
+    await vi.advanceTimersByTimeAsync(1600)
+
+    expect(apiMock).toHaveBeenCalledTimes(1)
+    const body = JSON.parse((apiMock.mock.calls[0]![1] as { body: string }).body) as { settings: ThemePreferences }
+    expect(body.settings).toMatchObject({ glowTexture: 'warp' })
+
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        settings: { theme: 'dark', accent: 'blue', radius: 'rounded', background: 'vinyl', brightness: 35, glowTexture: 'star-trails' },
+      }),
+    )
+    await loadFromServer()
+    expect(themeStore.glowTexture).toBe('star-trails')
+
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({
+        settings: { theme: 'dark', accent: 'blue', radius: 'rounded', background: 'vinyl', brightness: 35, glowTexture: 'nebula' },
+      }),
+    )
+    await loadFromServer()
+    expect(themeStore.glowTexture).toBe('star-trails')
+  })
+
+  it('loadFromServer keeps the local style when the server value is unknown or absent', async () => {
+    themeStore.style = 'nostalgia'
+    themeStore.surfacePalette = 'pine'
+    apiMock.mockResolvedValueOnce(
+      mockJsonResponse({ settings: { theme: 'dark', accent: 'blue', radius: 'rounded', background: 'vinyl', brightness: 35, style: 'retro' } }),
+    )
+
+    const { loadFromServer } = await import('../useThemeSync')
+    await loadFromServer()
+
+    expect(themeStore.style).toBe('nostalgia')
+    expect(themeStore.surfacePalette).toBe('pine')
   })
 
   it('cancelPendingThemeSync prevents a scheduled save from firing', async () => {

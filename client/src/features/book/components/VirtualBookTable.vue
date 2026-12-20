@@ -24,7 +24,7 @@ import { usePublisherSearch, useSeriesNameSearch, useLanguageSearch } from '@/fe
 import { useRefreshMetadata } from '@/features/book/composables/useRefreshMetadata'
 import { useRefreshingBooks } from '@/features/book/composables/useRefreshingBooks'
 import { useBookRefreshFeedback } from '@/features/book/composables/useBookRefreshFeedback'
-import type { InFlightOp } from '@/features/book/composables/useBookBulkActions'
+import type { BulkRunInFlight } from '@/features/jobs/composables/useBulkRunTracker'
 import { useRouter } from 'vue-router'
 import { detectChangedColumns, mergeBookCardWithDetail } from '@/features/book/lib/book-card-mapper'
 import { buildLockStateBookUpdate, mergeBookPatchWithLatest, sameLockFields } from '@/features/book/lib/table-row-state-sync'
@@ -35,13 +35,15 @@ import BookTableContextMenu from './table/BookTableContextMenu.vue'
 import BookTableHeader from './table/BookTableHeader.vue'
 import BookTableHeaderContextMenu from './table/BookTableHeaderContextMenu.vue'
 import type { BookCard, Rule, SortSpec, TableLayoutState, TableViewType } from '@bookorbit/types'
-import { BOOK_METADATA_LOCK_FIELDS } from '@bookorbit/types'
+import { BOOK_METADATA_LOCK_FIELDS, Permission } from '@bookorbit/types'
 import { isBookPlaceholder, type BookSlot } from '@/features/book/composables/useBookWindow'
 import { useNarratorSearch } from '@/features/book/composables/useNarratorSearch'
 import { sortFieldLabel } from '@/features/book/lib/filter-labels'
 import { DEFAULT_SORT } from '@/features/book/lib/sort-defaults'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import { useActiveCustomFields } from '@/features/book/composables/useActiveCustomFields'
+import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
+import { bookSeriesKind, seriesLocation } from '@/features/series/lib/series-location'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -62,7 +64,7 @@ const props = withDefaults(
     selectedCount?: number
     filterActive?: boolean
     initialized?: boolean
-    inFlight?: InFlightOp | null
+    inFlight?: BulkRunInFlight | null
   }>(),
   { sortable: true, initialized: true },
 )
@@ -144,16 +146,22 @@ const { getSortDir, handleColumnSort, removeSortField } = useTableSorting(
   () => props.defaultSort ?? DEFAULT_SORT,
 )
 const { getQuickFilterOptions, buildQuickFilterRule } = useTableQuickFilters(props.viewType)
+const { hasLibraryPermission } = useLibraryPermissions()
+function canEditBookMetadata(book: BookCard): boolean {
+  return hasLibraryPermission(Permission.LibraryEditMetadata, book.libraryId, 'editor')
+}
 const { getCellValue, isCellLocked, isCellReadOnly, isMandatoryFieldEmpty, isBookFileMissing, getPinnedCellBackground } = useTableCellHelpers(
   locks,
   () => isReadOnly.value,
   () => combinedColumnMap.value,
+  canEditBookMetadata,
 )
 const { coverDialogBook, handleCoverClick, handleCoverDialogUpdateBook } = useTableCoverDialog(
   () => props.selectionMode ?? false,
   (updated) => emit('update:book', updated),
   () => loadedBooks.value,
 )
+const isCoverDialogReadOnly = computed(() => isReadOnly.value || (coverDialogBook.value !== null && !canEditBookMetadata(coverDialogBook.value)))
 
 function getChipsSearchFn(colId: string): (q: string) => Promise<string[]> {
   if (colId === 'authors') return searchAuthors
@@ -179,9 +187,14 @@ function getChipsActionFn(colId: string): ((chip: string) => void) | undefined {
   return undefined
 }
 
+/** A magazine's row stands for all its issues, not for the newest one whose record it carries. */
+function rowLabel(book: BookCard): string | undefined {
+  return (book.collapsedSeries?.kind === 'periodical' ? book.seriesName : book.title) ?? undefined
+}
+
 function getTextCellOpenLink(book: BookCard, colId: string): string | null {
   if (colId === 'title') return `/book/${book.id}`
-  if (colId === 'seriesName' && book.seriesId != null) return `/series/${book.seriesId}`
+  if (colId === 'seriesName' && book.seriesId != null) return `/${bookSeriesKind(book) === 'periodical' ? 'magazines' : 'series'}/${book.seriesId}`
   return null
 }
 
@@ -191,9 +204,9 @@ const rowPaddingClass = computed(() => {
   return 'py-1.5'
 })
 
-function getTextCellOpenLinkLabel(colId: string): string | null {
+function getTextCellOpenLinkLabel(book: BookCard, colId: string): string | null {
   if (colId === 'title') return t('book.tableView.openBookDetails')
-  if (colId === 'seriesName') return t('book.tableView.openSeries')
+  if (colId === 'seriesName') return bookSeriesKind(book) === 'periodical' ? t('magazines.card.open') : t('book.tableView.openSeries')
   return null
 }
 
@@ -204,7 +217,7 @@ function getTextSearchFn(colId: string): ((q: string) => Promise<string[]>) | un
   return undefined
 }
 
-const metadataInFlight = computed(() => (props.inFlight?.label === 'Refreshing metadata' ? props.inFlight : null))
+const metadataInFlight = computed(() => (props.inFlight?.kind === 'book-refresh-metadata' ? props.inFlight : null))
 const metadataFailed = computed(() => metadataInFlight.value?.failed ?? 0)
 const metadataRemaining = computed(() => {
   if (!metadataInFlight.value) return 0
@@ -595,7 +608,7 @@ function handleRowClick(book: BookCard, e: MouseEvent) {
 
 function handleOpenSeries(book: BookCard) {
   if (book.seriesId == null) return
-  void router.push({ name: 'series-detail', params: { seriesId: book.seriesId } })
+  void router.push(seriesLocation(book.seriesId, bookSeriesKind(book)))
 }
 
 function emitLockStateUpdate(book: BookCard, nextFields: BookCard['lockedFields']) {
@@ -605,6 +618,7 @@ function emitLockStateUpdate(book: BookCard, nextFields: BookCard['lockedFields'
 }
 
 async function handleToggleCellLock(book: BookCard, colId: string) {
+  if (!canEditBookMetadata(book)) return
   const lockField = COLUMN_DEF_MAP.get(colId)?.lockField
   if (!lockField) return
   const beforeFields = [...locks.getFields(book.id)]
@@ -615,6 +629,7 @@ async function handleToggleCellLock(book: BookCard, colId: string) {
 }
 
 async function handleLockAllRow(book: BookCard) {
+  if (!canEditBookMetadata(book)) return
   const beforeFields = [...locks.getFields(book.id)]
   await locks.lockAll(book.id)
   const afterFields = [...locks.getFields(book.id)]
@@ -623,6 +638,7 @@ async function handleLockAllRow(book: BookCard) {
 }
 
 async function handleUnlockAllRow(book: BookCard) {
+  if (!canEditBookMetadata(book)) return
   const beforeFields = [...locks.getFields(book.id)]
   await locks.unlockAll(book.id)
   const afterFields = [...locks.getFields(book.id)]
@@ -756,7 +772,7 @@ defineExpose({
         <tbody v-if="!initialized && loading" role="rowgroup">
           <tr v-for="i in SKELETON_ROW_COUNT" :key="`skeleton-${i}`" role="row" class="border-b border-border/50">
             <td v-if="selectionMode" role="gridcell" class="px-2 align-middle" :class="rowPaddingClass" :style="{ width: '36px', minWidth: '36px' }">
-              <div class="mx-auto h-4 w-4 rounded bg-muted animate-pulse" />
+              <div class="mx-auto h-4 w-4 rounded-xs bg-muted animate-pulse" />
             </td>
             <td
               v-for="col in displayColumns"
@@ -771,8 +787,8 @@ defineExpose({
                 <div v-for="s in 5" :key="s" class="h-3 w-3 rounded-full bg-muted animate-pulse" />
               </div>
               <div v-else-if="col.cellType === 'progress'" class="h-1.5 w-full rounded-full bg-muted animate-pulse" />
-              <div v-else-if="col.cellType === 'actions'" class="h-5 w-5 rounded bg-muted animate-pulse" />
-              <div v-else class="h-4 rounded bg-muted animate-pulse" :style="{ width: `${40 + ((i * 17 + col.defaultWidth) % 60)}%` }" />
+              <div v-else-if="col.cellType === 'actions'" class="h-5 w-5 rounded-xs bg-muted animate-pulse" />
+              <div v-else class="h-4 rounded-xs bg-muted animate-pulse" :style="{ width: `${40 + ((i * 17 + col.defaultWidth) % 60)}%` }" />
             </td>
           </tr>
         </tbody>
@@ -793,13 +809,13 @@ defineExpose({
                 :class="rowPaddingClass"
                 :style="{ width: `${col.defaultWidth}px`, minWidth: `${col.minWidth}px` }"
               >
-                <div class="h-3.5 max-w-32 animate-pulse rounded bg-foreground/5" data-testid="book-row-skeleton" />
+                <div class="h-3.5 max-w-32 animate-pulse rounded-xs bg-foreground/5" data-testid="book-row-skeleton" />
               </td>
             </tr>
             <tr
               v-else
               role="row"
-              :aria-label="rowBook(vItem.index).title ?? undefined"
+              :aria-label="rowLabel(rowBook(vItem.index))"
               class="group border-b border-border/50 transition-colors"
               :class="[
                 selectionMode && isSelected?.(rowBook(vItem.index).id) ? 'bg-primary/8' : 'hover:bg-muted/40',
@@ -878,7 +894,12 @@ defineExpose({
                 @click="focusTableCell(vItem.index, colIdx, $event, rowBook(vItem.index).id, col.id)"
               >
                 <template v-if="rowBook(vItem.index).collapsedSeries">
-                  <BookTableCollapsedSeriesCell :book="rowBook(vItem.index)" :col-id="col.id" @open-series="handleOpenSeries(rowBook(vItem.index))" />
+                  <BookTableCollapsedSeriesCell
+                    :book="rowBook(vItem.index)"
+                    :col-id="col.id"
+                    :link-fn="getChipsLinkFn(col.id)"
+                    @open-series="handleOpenSeries(rowBook(vItem.index))"
+                  />
                 </template>
                 <template v-else>
                   <BookTableCellDispatcher
@@ -889,6 +910,7 @@ defineExpose({
                     :is-locked="isCellLocked(rowBook(vItem.index), col.id)"
                     :is-active="editor.isActive(rowBook(vItem.index).id, col.id)"
                     :is-read-only="isCellReadOnly(rowBook(vItem.index), col)"
+                    :can-edit-metadata="canEditBookMetadata(rowBook(vItem.index))"
                     :is-fully-locked="isRowFullyLocked(rowBook(vItem.index))"
                     :locked-field-count="getRowLockedFieldCount(rowBook(vItem.index))"
                     :selection-mode="props.selectionMode ?? false"
@@ -896,7 +918,7 @@ defineExpose({
                     :value="getCellValue(rowBook(vItem.index), col.id)"
                     :search-fn="col.cellType === 'text' ? getTextSearchFn(col.id) : col.cellType === 'chips' ? getChipsSearchFn(col.id) : undefined"
                     :open-link="col.cellType === 'text' ? getTextCellOpenLink(rowBook(vItem.index), col.id) : undefined"
-                    :open-link-label="col.cellType === 'text' ? getTextCellOpenLinkLabel(col.id) : undefined"
+                    :open-link-label="col.cellType === 'text' ? getTextCellOpenLinkLabel(rowBook(vItem.index), col.id) : undefined"
                     :link-fn="col.cellType === 'chips' ? getChipsLinkFn(col.id) : undefined"
                     :chip-action-fn="col.cellType === 'chips' ? getChipsActionFn(col.id) : undefined"
                     :allow-decimal="col.id === 'seriesIndex'"
@@ -1002,7 +1024,7 @@ defineExpose({
       </div>
       <div class="flex items-center gap-3">
         <button
-          class="inline-flex h-5 w-5 items-center justify-center rounded border border-border/70 bg-background text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          class="inline-flex h-5 w-5 items-center justify-center rounded-xs border border-border/70 bg-background text-[11px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           :title="t('book.tableView.keyboardShortcutsTitle')"
           :aria-label="t('book.tableView.showKeyboardShortcuts')"
           @click="shortcutOverlayOpen = true"
@@ -1045,7 +1067,12 @@ defineExpose({
     />
   </div>
 
-  <BookCoverDialog :book="coverDialogBook" :read-only="isReadOnly" @close="coverDialogBook = null" @update:book="handleCoverDialogUpdateBook" />
+  <BookCoverDialog
+    :book="coverDialogBook"
+    :read-only="isCoverDialogReadOnly"
+    @close="coverDialogBook = null"
+    @update:book="handleCoverDialogUpdateBook"
+  />
   <KeyboardShortcutOverlay v-model:open="shortcutOverlayOpen" />
 </template>
 

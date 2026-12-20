@@ -9,8 +9,11 @@ export interface BookEligibilityData {
   description: string | null;
   publisher: string | null;
   publishedYear: number | null;
+  originalPublishedYear: number | null;
   language: string | null;
   pageCount: number | null;
+  isbn10: string | null;
+  isbn13: string | null;
   communityRating: readonly unknown[];
   seriesName: string | null;
   seriesIndex: string | null;
@@ -56,12 +59,14 @@ export class BookMetadataFetchEligibilityService {
         return !book.hasAuthors;
       case 'genres':
         return !book.hasGenres;
+      // Only a book with audio can be missing these; an ebook has nothing for them to describe, and
+      // counting them sent every ebook back into the queue on every pass.
       case 'narrators':
-        return !book.hasNarrators;
+        return book.hasAudioCoverMedia && !book.hasNarrators;
       case 'duration':
-        return book.durationSeconds === null;
+        return book.hasAudioCoverMedia && book.durationSeconds === null;
       case 'abridged':
-        return book.abridged === null;
+        return book.hasAudioCoverMedia && book.abridged === null;
       case 'cover':
         return book.coverSource === null;
       case 'audioCover':
@@ -76,10 +81,14 @@ export class BookMetadataFetchEligibilityService {
         return book.publisher === null || book.publisher === '';
       case 'publishedYear':
         return book.publishedYear === null;
+      case 'originalPublishedYear':
+        return book.originalPublishedYear === null;
       case 'language':
         return book.language === null || book.language === '';
       case 'pageCount':
         return book.pageCount === null;
+      case 'isbn':
+        return !book.isbn10?.trim() && !book.isbn13?.trim();
       case 'communityRating':
         return book.communityRating.length === 0;
       case 'seriesName':

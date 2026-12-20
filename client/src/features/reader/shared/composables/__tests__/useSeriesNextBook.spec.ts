@@ -21,7 +21,7 @@ describe('useSeriesNextBook', () => {
 
     await load(42, 90)
 
-    expect(api).toHaveBeenCalledWith('/api/v1/series/42/books/90/next?formatGroup=cbx')
+    expect(api).toHaveBeenCalledWith('/api/v1/series/42/books/90/next?formatGroup=cbx&includeDjvu=true')
   })
 
   it('exposes the resolved next book', async () => {
@@ -52,5 +52,14 @@ describe('useSeriesNextBook', () => {
     await load(42, 91)
 
     expect(nextBook.value).toBeNull()
+  })
+
+  it('asks for a book in any format for an issue, whose neighbours may be PDFs', async () => {
+    api.mockResolvedValue(jsonResponse({ next: null }))
+
+    await useSeriesNextBook('cbx').load(42, 90, null)
+    await useSeriesNextBook(null).load(42, 90)
+
+    expect(api.mock.calls).toEqual([['/api/v1/series/42/books/90/next?includeDjvu=true'], ['/api/v1/series/42/books/90/next?includeDjvu=true']])
   })
 })

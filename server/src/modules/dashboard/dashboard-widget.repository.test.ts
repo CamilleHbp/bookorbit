@@ -1,7 +1,7 @@
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
-import { readingAttempts } from '../../db/schema';
+import { readingAttempts, readingSessions, userReadingDailyStats } from '../../db/schema';
 import { computeLongestStreak, computeStreakData, resolveResumeModes } from './dashboard-widget.calculations';
 import { DashboardWidgetRepository } from './dashboard-widget.repository';
 
@@ -19,6 +19,13 @@ function makeQuery(rows: unknown[]) {
 
 function render(fragment: unknown) {
   return dialect.sqlToQuery(fragment as SQL);
+}
+
+/** Linked editions of one book are one work, so read-book totals count work keys rather than status rows. */
+const READ_WORKS = `count(distinct coalesce('g' || (SELECT bl.group_id FROM book_links bl WHERE bl.book_id = "user_book_status"."book_id"), 'b' || "user_book_status"."book_id"))::int`;
+
+function selectedField(db: { select: ReturnType<typeof vi.fn> }, call: number, field: string) {
+  return render((db.select.mock.calls[call]![0] as Record<string, unknown>)[field]).sql.replace(/\s+/g, ' ');
 }
 
 describe('computeLongestStreak', () => {
@@ -153,6 +160,12 @@ describe('resolveResumeModes', () => {
     expect(resolveResumeModes(files, 1)).toMatchObject({ readFileId: 1, readFileFormat: 'pdf' });
   });
 
+  it('never offers DjVu, which released iOS builds cannot open, and keeps a readable edition beside it', () => {
+    expect(resolveResumeModes([file(1, 'djvu')], 1)).toMatchObject({ readFileId: null, readFileFormat: null });
+    expect(resolveResumeModes([file(1, 'djvu'), file(2, 'cbz')], 1)).toMatchObject({ readFileId: 2, readFileFormat: 'cbz' });
+    expect(resolveResumeModes([file(1, 'm4b'), file(2, 'djvu')], 1)).toMatchObject({ readFileId: null, hasAudio: true });
+  });
+
   it("falls back to the library's best readable file when the primary is an audiobook", () => {
     const files = [file(1, 'm4b'), file(2, 'pdf'), file(3, 'mobi')];
 
@@ -210,6 +223,42 @@ describe('resolveResumeModes', () => {
   });
 });
 
+describe('DashboardWidgetRepository.getCurrentlyReadingBooks', () => {
+  it('names an issue of a magazine and leaves any other book as it was, with one query for the books', async () => {
+    const row = { progress: 40, coverSource: 'extracted', fileId: null, fileFormat: null, primaryFileId: null, formatPriority: null };
+    const dates = { publishedDate: '1928-07-01', publishedYear: 1928, publishedDatePrecision: 'month', issueEndDate: null, issueNumberEnd: null };
+    const issue = { ...row, ...dates, issueLabel: null, issueSpecial: false, seriesIndex: '4', seriesVolumeIndex: '3' };
+    const books = makeQuery([
+      { ...issue, bookId: 1, title: 'scan', seriesKind: 'periodical', seriesName: 'Amazing Stories' },
+      { ...issue, bookId: 2, title: 'Dune', seriesKind: 'books', seriesName: 'Dune' },
+    ]);
+    const db = { select: vi.fn().mockReturnValueOnce(books).mockReturnValue(makeQuery([])) };
+
+    const result = await new DashboardWidgetRepository(db as never).getCurrentlyReadingBooks(7, [3]);
+
+    expect(result.books[0]).toMatchObject({
+      bookId: 1,
+      authors: [],
+      seriesName: 'Amazing Stories',
+      issue: { date: '1928-07-01', precision: 'month', number: '4', volume: '3' },
+    });
+    expect(result.books[1]).toEqual({
+      bookId: 2,
+      title: 'Dune',
+      authors: [],
+      progress: 40,
+      hasCover: true,
+      fileId: null,
+      fileFormat: null,
+      readFileId: null,
+      readFileFormat: null,
+      readAlongFileId: null,
+      hasAudio: false,
+    });
+    expect(db.select).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('DashboardWidgetRepository.countCompletedBooks', () => {
   it('counts every completed attempt between two local days rather than one status row per book', async () => {
     const query = makeQuery([{ count: 44 }]);
@@ -225,7 +274,10 @@ describe('DashboardWidgetRepository.countCompletedBooks', () => {
     expect(where.sql).toContain('"reading_attempts"."ended_on" >= $3');
     expect(where.sql).toContain('"reading_attempts"."ended_on" < $4');
     expect(where.sql).not.toContain('user_book_status');
-    expect(where.params).toEqual([1, 'completed', '2026-01-01', '2027-01-01', 3, 4]);
+    // A read whose book was deleted still counts, scoped by the library the book was in.
+    expect(where.sql).toContain('"reading_attempts"."book_library_id_snapshot" in');
+    expect(where.params).toEqual([1, 'completed', '2026-01-01', '2027-01-01', 3, 4, 3, 4]);
+    expect(query.leftJoin).toHaveBeenCalled();
   });
 
   it('does not query without accessible libraries', async () => {
@@ -234,6 +286,87 @@ describe('DashboardWidgetRepository.countCompletedBooks', () => {
 
     await expect(repository.countCompletedBooks(1, [], '2026-01-01', '2027-01-01')).resolves.toBe(0);
     expect(db.select).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardWidgetRepository.getReadingSecondsByDay', () => {
+  it('sums each local day across the accessible libraries, both ends inclusive', async () => {
+    const query = makeQuery([{ day: '2026-09-27', seconds: 900 }]);
+    const db = { select: vi.fn(() => query) };
+    const repository = new DashboardWidgetRepository(db as never);
+
+    await expect(repository.getReadingSecondsByDay(1, [3, 4], '2025-09-22', '2026-09-27')).resolves.toEqual([{ day: '2026-09-27', seconds: 900 }]);
+
+    expect(query.from).toHaveBeenCalledWith(userReadingDailyStats);
+    expect(query.groupBy).toHaveBeenCalledWith(userReadingDailyStats.day);
+    const where = render(query.where!.mock.calls[0]![0]);
+    expect(where.sql).toContain('"user_reading_daily_stats"."user_id" = $1');
+    expect(where.sql).toContain('"user_reading_daily_stats"."day" >= $4');
+    expect(where.sql).toContain('"user_reading_daily_stats"."day" <= $5');
+    expect(where.params).toEqual([1, 3, 4, '2025-09-22', '2026-09-27']);
+  });
+
+  it('does not query without accessible libraries', async () => {
+    const db = { select: vi.fn() };
+    const repository = new DashboardWidgetRepository(db as never);
+
+    await expect(repository.getReadingSecondsByDay(1, [], '2025-09-22', '2026-09-27')).resolves.toEqual([]);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardWidgetRepository.getRecentlyFinishedBookIds', () => {
+  it('lists each book finished between two local days once, most recently finished first', async () => {
+    const query = makeQuery([{ bookId: 9 }, { bookId: 4 }]);
+    const db = { select: vi.fn(() => query) };
+    const repository = new DashboardWidgetRepository(db as never);
+
+    await expect(repository.getRecentlyFinishedBookIds(1, [3], '2026-01-01', '2027-01-01', 12)).resolves.toEqual([9, 4]);
+
+    expect(query.from).toHaveBeenCalledWith(readingAttempts);
+    expect(query.groupBy).toHaveBeenCalledWith(readingAttempts.bookId);
+    expect(query.limit).toHaveBeenCalledWith(12);
+    const where = render(query.where!.mock.calls[0]![0]);
+    expect(where.sql).toContain('"reading_attempts"."outcome" = $2');
+    expect(where.sql).toContain('"reading_attempts"."deleted_at" is null');
+    expect(where.sql).toContain('"reading_attempts"."ended_on" >= $3');
+    expect(where.sql).toContain('"reading_attempts"."ended_on" < $4');
+    expect(where.params).toEqual([1, 'completed', '2026-01-01', '2027-01-01', 3]);
+    expect(render(query.orderBy!.mock.calls[0]![0]).sql).toContain('max("reading_attempts"."ended_on") desc');
+  });
+
+  it('does not query without accessible libraries', async () => {
+    const db = { select: vi.fn() };
+    const repository = new DashboardWidgetRepository(db as never);
+
+    await expect(repository.getRecentlyFinishedBookIds(1, [], '2026-01-01', '2027-01-01', 12)).resolves.toEqual([]);
+    expect(db.select).not.toHaveBeenCalled();
+  });
+});
+
+describe('DashboardWidgetRepository.getTopBooksReadBetween', () => {
+  it("ranks the reader's own sessions in a half-open window by time read", async () => {
+    const query = makeQuery([]);
+    const db = { select: vi.fn(() => query) };
+    const repository = new DashboardWidgetRepository(db as never);
+    const start = new Date('2025-09-13T06:00:00Z');
+    const end = new Date('2025-10-12T06:00:00Z');
+
+    await repository.getTopBooksReadBetween(1, start, end, 'America/Denver', 5);
+
+    expect(query.from).toHaveBeenCalledWith(readingSessions);
+    expect(query.groupBy).toHaveBeenCalledWith(readingSessions.bookId);
+    expect(query.limit).toHaveBeenCalledWith(5);
+    const where = render(query.where!.mock.calls[0]![0]);
+    expect(where.sql).toContain('"reading_sessions"."user_id" = $1');
+    expect(where.sql).toContain('"reading_sessions"."started_at" >= $2');
+    expect(where.sql).toContain('"reading_sessions"."started_at" < $3');
+    expect(where.params).toEqual([1, start.toISOString(), end.toISOString()]);
+    expect(render(query.orderBy!.mock.calls[0]![0]).sql).toContain('sum("reading_sessions"."duration_seconds") desc');
+    const fields = (db.select.mock.calls[0] as unknown[])[0] as Record<string, unknown>;
+    const days = render(fields.days);
+    expect(days.sql).toContain('at time zone $1');
+    expect(days.params).toEqual(['America/Denver']);
   });
 });
 
@@ -309,5 +442,40 @@ describe('DashboardWidgetRepository.getReadingDnaData', () => {
     expect(render(peakQuery.groupBy!.mock.calls[0]![0]).sql).toBe('1');
     expect(render(dailyQuery.where!.mock.calls[0]![0]).params).toContain('2026-03-27');
     expect(result.peakHour).toBe(20);
+    expect(selectedField(db, 0, 'total')).toBe(READ_WORKS);
+  });
+});
+
+describe('DashboardWidgetRepository.getChallengePatternData', () => {
+  it('counts linked editions once in the books-read, short-books and per-author totals', async () => {
+    const db = { select: vi.fn() };
+    db.select.mockImplementation(() => Object.assign(makeQuery([{ count: 0 }]), { as: vi.fn(() => ({ c: 0 })) }));
+    const repository = new DashboardWidgetRepository(db as never);
+    vi.spyOn(repository as unknown as { estimatePagesReadSince: () => Promise<unknown> }, 'estimatePagesReadSince').mockResolvedValue({
+      pagesRead: 0,
+      avgPageCount: 0,
+    });
+    vi.spyOn(repository, 'getReadingStreak').mockResolvedValue({ currentStreak: 0 } as never);
+    const month = { start: new Date('2026-11-01T06:00:00Z'), startDay: '2026-11-01', today: '2026-11-22' };
+
+    await repository.getChallengePatternData(1, [3], month, new Date('2026-05-01T06:00:00Z'));
+
+    // In build order: per-author counts, genres, stale, top author, books read, short books, ...
+    expect(render((db.select.mock.calls[0]![0] as { c: { sql: SQL } }).c.sql).sql.replace(/\s+/g, ' ')).toBe(READ_WORKS);
+    expect(selectedField(db, 4, 'count')).toBe(READ_WORKS);
+    expect(selectedField(db, 5, 'count')).toBe(READ_WORKS);
+    // Whether anything was finished this month needs no regrouping.
+    expect(selectedField(db, 8, 'count')).toBe('count(*)::int');
+  });
+});
+
+describe('DashboardWidgetRepository.getDiversityData', () => {
+  it('counts linked editions once in the books-read total', async () => {
+    const db = { select: vi.fn(() => makeQuery([{ count: 0 }])) };
+    const repository = new DashboardWidgetRepository(db as never);
+
+    await repository.getDiversityData(1, [3]);
+
+    expect(selectedField(db, 3, 'count')).toBe(READ_WORKS);
   });
 });

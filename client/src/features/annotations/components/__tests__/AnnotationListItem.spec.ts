@@ -61,7 +61,7 @@ describe('AnnotationListItem', () => {
     const wrapper = mountItem({ annotation: makeHubAnnotation(), mode: 'hub' })
     const pill = wrapper.findAll('span').find((span) => span.text() === 'MOBI')
 
-    expect(pill?.attributes('style')).toContain('color: var(--pill-format-mobi)')
+    expect(pill?.attributes('style')).toContain('color: var(--format-chip-ink, var(--pill-format-mobi))')
   })
 
   it('renders the quote and the note', () => {
@@ -126,6 +126,22 @@ describe('AnnotationListItem', () => {
     const wrapper = mountItem()
     await iconButton(wrapper, 'lucide-copy')!.trigger('click')
     expect(writeText).toHaveBeenCalledWith('a short highlight')
+  })
+
+  it('shows a placeholder and no copy action for a highlight without text', () => {
+    const wrapper = mountItem({ annotation: makeAnnotation({ text: '', cfi: null }) })
+    expect(wrapper.text()).toContain('Text not available for this highlight')
+    expect(iconButton(wrapper, 'lucide-copy')).toBeUndefined()
+  })
+
+  it('names the page of a note on a comic page instead of a missing quote', () => {
+    const wrapper = mountItem({
+      annotation: makeHubAnnotation({ text: '', cfi: null, pageno: 4, page: { page: 3 }, jumpFileFormat: 'cbz' }),
+      mode: 'hub',
+    })
+    expect(wrapper.get('[data-testid="annotation-page-note"]').text()).toBe('Note on page 4')
+    expect(wrapper.text()).not.toContain('Text not available for this highlight')
+    expect(wrapper.text()).toContain('my note')
   })
 
   it('toggles expansion for long quotes', async () => {

@@ -10,7 +10,7 @@ import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fa
 import { Test } from '@nestjs/testing';
 import { and, count, eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { DEFAULT_FORMAT_PRIORITY, MetadataProviderKey } from '@bookorbit/types';
+import { DEFAULT_FORMAT_PRIORITY, MetadataProviderKey, type CoverMedium } from '@bookorbit/types';
 
 import { AppModule } from '../../../src/app.module';
 import { GlobalExceptionFilter } from '../../../src/common/filters/http-exception.filter';
@@ -22,6 +22,7 @@ import {
   bookMetadata,
   bookMetadataFetchQueue,
   bookNarrators,
+  bookTags,
   books,
   comicMetadata,
   genres,
@@ -29,6 +30,7 @@ import {
   libraryFolders,
   narrators,
   scanJobs,
+  tags,
 } from '../../../src/db/schema';
 import { COVER_CUSTOM_FILE_PREFIX, COVER_EXTRACTED_FILE_PREFIX } from '../../../src/modules/cover/constants';
 import { coverDirPath } from '../../../src/modules/metadata/lib/cover';
@@ -94,16 +96,20 @@ export interface BookMutationState {
     publishedYear: number | null;
     language: string | null;
     pageCount: number | null;
+    isbn10: string | null;
+    isbn13: string | null;
     coverSource: string | null;
     goodreadsId: string | null;
     openLibraryId: string | null;
     durationSeconds: number | null;
     abridged: boolean;
     chapters: unknown;
+    chaptersSource: string | null;
     lockedFields: string[];
     lastMetadataFetchAt: Date | null;
   } | null;
   genres: string[];
+  tags: string[];
   narrators: string[];
   comicMetadata: {
     issueNumber: string | null;
@@ -267,7 +273,7 @@ export async function locateBookFileByRelPath(ctx: MetadataLockE2EContext, libra
 }
 
 export async function readBookMutationState(ctx: MetadataLockE2EContext, bookId: number): Promise<BookMutationState> {
-  const [metadataRows, genreRows, narratorRows, comicRows] = await Promise.all([
+  const [metadataRows, genreRows, tagRows, narratorRows, comicRows] = await Promise.all([
     ctx.db
       .select({
         title: bookMetadata.title,
@@ -277,12 +283,15 @@ export async function readBookMutationState(ctx: MetadataLockE2EContext, bookId:
         publishedYear: bookMetadata.publishedYear,
         language: bookMetadata.language,
         pageCount: bookMetadata.pageCount,
+        isbn10: bookMetadata.isbn10,
+        isbn13: bookMetadata.isbn13,
         coverSource: bookMetadata.coverSource,
         goodreadsId: bookMetadata.goodreadsId,
         openLibraryId: bookMetadata.openLibraryId,
         durationSeconds: bookMetadata.durationSeconds,
         abridged: bookMetadata.abridged,
         chapters: bookMetadata.chapters,
+        chaptersSource: bookMetadata.chaptersSource,
         lockedFields: bookMetadata.lockedFields,
         lastMetadataFetchAt: bookMetadata.lastMetadataFetchAt,
       })
@@ -290,6 +299,7 @@ export async function readBookMutationState(ctx: MetadataLockE2EContext, bookId:
       .where(eq(bookMetadata.bookId, bookId))
       .limit(1),
     ctx.db.select({ name: genres.name }).from(bookGenres).innerJoin(genres, eq(genres.id, bookGenres.genreId)).where(eq(bookGenres.bookId, bookId)),
+    ctx.db.select({ name: tags.name }).from(bookTags).innerJoin(tags, eq(tags.id, bookTags.tagId)).where(eq(bookTags.bookId, bookId)),
     ctx.db
       .select({ name: narrators.name })
       .from(bookNarrators)
@@ -311,17 +321,21 @@ export async function readBookMutationState(ctx: MetadataLockE2EContext, bookId:
           publishedYear: meta.publishedYear,
           language: meta.language,
           pageCount: meta.pageCount,
+          isbn10: meta.isbn10,
+          isbn13: meta.isbn13,
           coverSource: meta.coverSource,
           goodreadsId: meta.goodreadsId,
           openLibraryId: meta.openLibraryId,
           durationSeconds: meta.durationSeconds,
           abridged: meta.abridged,
           chapters: meta.chapters,
+          chaptersSource: meta.chaptersSource,
           lockedFields: [...meta.lockedFields],
           lastMetadataFetchAt: meta.lastMetadataFetchAt,
         }
       : null,
     genres: genreRows.map((row) => row.name).sort(),
+    tags: tagRows.map((row) => row.name).sort(),
     narrators: narratorRows.map((row) => row.name),
     comicMetadata: comic
       ? {
@@ -353,11 +367,12 @@ export async function uploadBookCover(
   buffer: Buffer,
   fileName = 'cover.png',
   contentType = 'image/png',
+  medium?: CoverMedium,
 ) {
   const { body, boundary } = buildMultipartBody(fileName, buffer, contentType);
   return ctx.app.inject({
     method: 'POST',
-    url: `/api/v1/books/${bookId}/cover`,
+    url: `/api/v1/books/${bookId}/cover${medium ? `?medium=${medium}` : ''}`,
     headers: {
       ...authHeader(ctx.adminToken),
       'content-type': `multipart/form-data; boundary=${boundary}`,

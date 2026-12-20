@@ -15,7 +15,7 @@ function baseConfig(enabled = true, triggerOnImport = true) {
   };
 }
 
-function makeService(withGateway = true) {
+function makeService(withGateway = true, withJobChanges = false) {
   const queueRepo = {
     resetAllProcessingOnBoot: vi.fn().mockResolvedValue(0),
     recoverStuckProcessing: vi.fn().mockResolvedValue(0),
@@ -33,6 +33,7 @@ function makeService(withGateway = true) {
   const configService = {
     getEffectiveConfig: vi.fn().mockResolvedValue(baseConfig()),
     getGlobalConfig: vi.fn().mockResolvedValue(baseConfig()),
+    bookLibraryIds: vi.fn().mockResolvedValue([1]),
     isPaused: vi.fn().mockResolvedValue(false),
     setPaused: vi.fn().mockResolvedValue(undefined),
     recordLibraryRun: vi.fn().mockResolvedValue(undefined),
@@ -46,7 +47,7 @@ function makeService(withGateway = true) {
     replaceCommunityRatings: vi.fn().mockResolvedValue(undefined),
   };
   const pipeline = {
-    runWithSources: vi.fn().mockResolvedValue({ resolved: {}, providerIds: {} }),
+    runWithSources: vi.fn().mockResolvedValue({ resolved: {}, providerIds: {}, cache: { servedProviders: [], outboundRequests: 0 } }),
   };
   const metadataService = {
     replaceAuthors: vi.fn().mockResolvedValue(undefined),
@@ -75,6 +76,9 @@ function makeService(withGateway = true) {
   const gateway = {
     emitStatus: vi.fn(),
   };
+  const jobChanges = {
+    notify: vi.fn(),
+  };
   const notificationService = {
     notify: vi.fn().mockResolvedValue(undefined),
   };
@@ -97,6 +101,9 @@ function makeService(withGateway = true) {
     notificationService as never,
     coverStore as never,
     withGateway ? (gateway as never) : undefined,
+    undefined,
+    undefined,
+    withJobChanges ? (jobChanges as never) : undefined,
   );
 
   return {
@@ -113,6 +120,7 @@ function makeService(withGateway = true) {
     session,
     throttleTracker,
     gateway,
+    jobChanges,
     notificationService,
     coverStore,
   };
@@ -141,6 +149,32 @@ describe('BookMetadataFetchOrchestratorService', () => {
     expect((service as any).paused).toBe(false);
   });
 
+  it('triggerGlobal runs each books library with its own effective rule and records its run', async () => {
+    const { service, queueRepo, configService } = makeService();
+    const ownRule = { ...baseConfig(), conditions: { ...baseConfig().conditions, scoreThreshold: { enabled: true, threshold: 75 } } };
+    configService.bookLibraryIds.mockResolvedValue([2, 6]);
+    configService.getEffectiveConfig.mockImplementation((libraryId: number) => Promise.resolve(libraryId === 6 ? ownRule : baseConfig()));
+    queueRepo.scheduleEligibleBooksInBatches.mockResolvedValueOnce(4).mockResolvedValueOnce(10);
+    vi.spyOn(service as any, 'pollOnce').mockResolvedValue(undefined);
+
+    await expect(service.triggerGlobal(true)).resolves.toBe(14);
+
+    expect(queueRepo.scheduleEligibleBooksInBatches).toHaveBeenNthCalledWith(1, baseConfig(), 'manual_trigger', 2, 1000, true);
+    expect(queueRepo.scheduleEligibleBooksInBatches).toHaveBeenNthCalledWith(2, ownRule, 'manual_trigger', 6, 1000, true);
+    expect(configService.recordLibraryRun).toHaveBeenCalledWith(2, 4);
+    expect(configService.recordLibraryRun).toHaveBeenCalledWith(6, 10);
+    expect(configService.getGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('triggerGlobal queues nothing when there are no books libraries', async () => {
+    const { service, queueRepo, configService } = makeService();
+    configService.bookLibraryIds.mockResolvedValue([]);
+
+    await expect(service.triggerGlobal()).resolves.toBe(0);
+    expect(queueRepo.scheduleEligibleBooksInBatches).not.toHaveBeenCalled();
+    expect(configService.recordLibraryRun).not.toHaveBeenCalled();
+  });
+
   it('triggerGlobal increments session and emits status when jobs are queued', async () => {
     const { service, queueRepo, session, gateway } = makeService();
     queueRepo.scheduleEligibleBooksInBatches.mockResolvedValue(3);
@@ -157,7 +191,7 @@ describe('BookMetadataFetchOrchestratorService', () => {
     queueRepo.scheduleEligibleBooksInBatches.mockResolvedValue(0);
 
     await expect(service.triggerForLibrary(11)).resolves.toBe(0);
-    expect(queueRepo.scheduleEligibleBooksInBatches).toHaveBeenCalledWith(baseConfig(false, true), 'manual_trigger', 11, 1000);
+    expect(queueRepo.scheduleEligibleBooksInBatches).toHaveBeenCalledWith(baseConfig(false, true), 'manual_trigger', 11, 1000, false);
     expect(configService.recordLibraryRun).toHaveBeenCalledWith(11, 0);
   });
 
@@ -257,7 +291,7 @@ describe('BookMetadataFetchOrchestratorService', () => {
       communityRatingRows: [],
     });
     coverStore.fetchState.mockResolvedValue({ media: { hasEbook: true, hasAudio: true }, filled: { ebook: false, audio: true }, locked: ['ebook'] });
-    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(undefined);
+    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(0);
 
     await (service as any).processOne(17, 'Both media');
 
@@ -265,6 +299,7 @@ describe('BookMetadataFetchOrchestratorService', () => {
     expect(pipeline.runWithSources).toHaveBeenCalledWith(expect.any(Object), expect.objectContaining({ cover: null, audioCover: true }), 2, {
       coverMedia: { hasEbook: true, hasAudio: true },
       lockedCoverSlots: ['ebook'],
+      cacheDirective: { policy: 'default', allowFallback: true },
     });
   });
 
@@ -279,6 +314,8 @@ describe('BookMetadataFetchOrchestratorService', () => {
         publishedYear: 2020,
         language: 'en',
         pageCount: 200,
+        isbn10: '0306406152',
+        isbn13: '9780306406157',
         communityRatings: [{ provider: MetadataProviderKey.HARDCOVER, rating: 4.25, ratingCount: 12345, updatedAt: '2026-06-25T00:00:00.000Z' }],
         seriesName: 'Series',
         seriesIndex: '2',
@@ -310,6 +347,8 @@ describe('BookMetadataFetchOrchestratorService', () => {
         title: 'Resolved',
         subtitle: 'Sub',
         publisher: 'Pub',
+        isbn10: '0306406152',
+        isbn13: '9780306406157',
         durationSeconds: 3600,
         abridged: false,
         googleBooksId: 'g1',
@@ -318,6 +357,10 @@ describe('BookMetadataFetchOrchestratorService', () => {
         audibleId: 'a1',
         librofmId: '9781234567890',
         koboId: 'kobo-1',
+        chapters: [{ title: 'Ch 1', startMs: 0 }],
+        chaptersSource: 'provider',
+        chaptersUpdatedAt: expect.any(Date),
+        chaptersUpdatedBy: null,
       }),
     );
     expect(bookReadService.replaceCommunityRatings).toHaveBeenCalledWith(88, [
@@ -328,6 +371,29 @@ describe('BookMetadataFetchOrchestratorService', () => {
     expect(metadataService.replaceNarrators).toHaveBeenCalledWith(88, [{ name: 'Narrator A', sortName: null }]);
     expect(metadataService.upsertComicMetadata).toHaveBeenCalledWith(88, { issueNumber: '12' });
     expect(metadataService.downloadAndSaveCover).toHaveBeenCalledWith([{ url: 'https://cover' }], 88, 'ebook');
+  });
+
+  it('persists a fetched first published year beside the published year, and skips one outside the stored range', async () => {
+    const { service, bookMetadataLockService, bookReadService } = makeService();
+    bookMetadataLockService.filterResolvedMetadata.mockResolvedValueOnce({
+      resolved: { publishedYear: 2020, publishedDate: '2020-09-01', originalPublishedYear: 1954 },
+      providerIds: {},
+      skippedFields: [],
+    });
+    bookMetadataLockService.filterResolvedMetadata.mockResolvedValueOnce({
+      resolved: { originalPublishedYear: 54 },
+      providerIds: {},
+      skippedFields: [],
+    });
+
+    await (service as any).persistResolved(88, {}, {}, [], [], []);
+    await (service as any).persistResolved(89, {}, {}, [], [], []);
+
+    expect(bookReadService.updateMetadataFields).toHaveBeenCalledWith(
+      88,
+      expect.objectContaining({ publishedDate: '2020-09-01', publishedYear: 2020, originalPublishedYear: 1954 }),
+    );
+    expect(bookReadService.updateMetadataFields.mock.calls[1]![1]).not.toHaveProperty('originalPublishedYear');
   });
 
   it('processOne marks failures with extracted http status', async () => {
@@ -372,6 +438,55 @@ describe('BookMetadataFetchOrchestratorService', () => {
     await expect((service as any).emitStatus()).resolves.toBeUndefined();
   });
 
+  it('tells the Jobs area about a status change as state and about moved numbers as progress', async () => {
+    const { service, queueRepo, jobChanges } = makeService(false, true);
+    queueRepo.getStatusSummary.mockResolvedValue({ queued: 4, processing: 1, failed: 0, latestFailureAt: null });
+
+    await (service as any).emitStatusNow();
+    await (service as any).emitStatusNow();
+    queueRepo.getStatusSummary.mockResolvedValue({ queued: 3, processing: 1, failed: 1, latestFailureAt: '2026-11-15T10:00:00.000Z' });
+    await (service as any).emitStatusNow();
+    queueRepo.getStatusSummary.mockResolvedValue({ queued: 2, processing: 1, failed: 2, latestFailureAt: '2026-11-15T10:00:01.000Z' });
+    await (service as any).emitStatusNow();
+    queueRepo.getStatusSummary.mockResolvedValue({ queued: 2, processing: 0, failed: 2, latestFailureAt: '2026-11-15T10:00:01.000Z' });
+    await (service as any).emitStatusNow();
+
+    expect(jobChanges.notify.mock.calls.map(([change]) => change)).toEqual([
+      { type: 'metadata-fetch', ownerId: null, state: true },
+      { type: 'metadata-fetch', ownerId: null, state: false },
+      { type: 'metadata-fetch', ownerId: null, state: true },
+      { type: 'metadata-fetch', ownerId: null, state: false },
+      { type: 'metadata-fetch', ownerId: null, state: true },
+    ]);
+  });
+
+  it('sends pause, resume, cancel and retry to the Jobs area as state changes through the coalesced emit', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, queueRepo, jobChanges } = makeService(false, true);
+      vi.spyOn(service as any, 'pollOnce').mockResolvedValue(undefined);
+      queueRepo.getStatusSummary.mockResolvedValue({ queued: 0, processing: 0, failed: 3, latestFailureAt: '2026-11-15T10:00:00.000Z' });
+      queueRepo.requeueFailed.mockResolvedValue(3);
+
+      await (service as any).emitStatusNow();
+      // A pause with nothing waiting changes no row, but is still a state change.
+      await service.pause();
+      expect(jobChanges.notify).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(jobChanges.notify).toHaveBeenLastCalledWith({ type: 'metadata-fetch', ownerId: null, state: true });
+
+      await vi.advanceTimersByTimeAsync(500);
+      await service.resume();
+      await service.requeueFailed();
+      await service.cancelPending();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(jobChanges.notify.mock.calls.map(([change]) => change.state)).toEqual([true, true, true, true]);
+      service.onModuleDestroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('onApplicationBootstrap resets processing rows and schedules polling', async () => {
     vi.useFakeTimers();
     try {
@@ -387,6 +502,49 @@ describe('BookMetadataFetchOrchestratorService', () => {
       vi.advanceTimersByTime(4_000);
       expect(pollSpy).toHaveBeenCalledTimes(2);
       service.onModuleDestroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('backs off an empty queue and resumes polling when an import queues books', async () => {
+    const { service, configService, queueRepo } = makeService();
+    configService.getEffectiveConfig.mockResolvedValue({ ...baseConfig(), enabled: true, triggerOnImport: true });
+    await (service as any).pollOnce();
+    await (service as any).pollOnce();
+    expect(queueRepo.fetchDue).toHaveBeenCalledTimes(1);
+
+    queueRepo.scheduleEligibleBookIdsInBatches.mockResolvedValue(1);
+    await expect(service.scheduleImportedBooksIfEligible(1, [7])).resolves.toBe(1);
+    await (service as any).pollOnce();
+    expect(queueRepo.fetchDue).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops polling while paused and wakes on resume', async () => {
+    const { service, configService, queueRepo } = makeService();
+    (service as any).paused = true;
+    await (service as any).pollOnce();
+    await (service as any).pollOnce();
+    expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledOnce();
+
+    await service.resume();
+    expect(configService.setPaused).toHaveBeenCalledWith(false);
+    await vi.waitFor(() => expect(queueRepo.fetchDue).toHaveBeenCalledOnce());
+  });
+
+  it('looks for stuck rows at most every five minutes', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, queueRepo } = makeService();
+      await (service as any).pollOnce();
+      service['idlePoll'].wake();
+      await (service as any).pollOnce();
+      expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledOnce();
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      service['idlePoll'].wake();
+      await (service as any).pollOnce();
+      expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }
@@ -414,14 +572,70 @@ describe('BookMetadataFetchOrchestratorService', () => {
 
   it('pollOnce processes due items and waits random delay', async () => {
     const { service, queueRepo } = makeService();
-    queueRepo.fetchDue.mockResolvedValue([{ bookId: 44, title: 'Queued Book', reason: 'manual_trigger' }]);
-    const processSpy = vi.spyOn(service as any, 'processOne').mockResolvedValue(undefined);
+    queueRepo.fetchDue.mockResolvedValue([{ bookId: 44, title: 'Queued Book', reason: 'manual_trigger', ignoreCache: false }]);
+    const processSpy = vi.spyOn(service as any, 'processOne').mockResolvedValue({ outboundRequests: 3, deferred: false });
     const delaySpy = vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
 
     await (service as any).pollOnce();
 
-    expect(processSpy).toHaveBeenCalledWith(44, 'Queued Book', 'manual_trigger');
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(processSpy).toHaveBeenCalledWith(44, 'Queued Book', 'manual_trigger', false);
     expect(delaySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('pollOnce moves straight on to the next book when one was answered entirely from the cache', async () => {
+    const { service, queueRepo } = makeService();
+    queueRepo.fetchDue
+      .mockResolvedValueOnce([{ bookId: 1, title: 'Cached', reason: 'manual_trigger', ignoreCache: false }])
+      .mockResolvedValueOnce([{ bookId: 2, title: 'Live', reason: 'manual_trigger', ignoreCache: true }])
+      .mockResolvedValue([]);
+    const processSpy = vi
+      .spyOn(service as any, 'processOne')
+      .mockResolvedValueOnce({ outboundRequests: 0, deferred: false })
+      .mockResolvedValueOnce({ outboundRequests: 2, deferred: false });
+    const delaySpy = vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
+
+    await (service as any).pollOnce();
+
+    expect(processSpy).toHaveBeenNthCalledWith(1, 1, 'Cached', 'manual_trigger', false);
+    expect(processSpy).toHaveBeenNthCalledWith(2, 2, 'Live', 'manual_trigger', true);
+    expect(delaySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('pollOnce does not chain onto a book handed back while it is still importing', async () => {
+    const { service, queueRepo } = makeService();
+    queueRepo.fetchDue.mockResolvedValue([{ bookId: 5, title: 'Importing', reason: 'manual_trigger', ignoreCache: false }]);
+    const processSpy = vi.spyOn(service as any, 'processOne').mockResolvedValue({ outboundRequests: 0, deferred: true });
+    const delaySpy = vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
+
+    await (service as any).pollOnce();
+
+    expect(processSpy).toHaveBeenCalledTimes(1);
+    expect(delaySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('processOne asks providers live when the queue row asked to ignore the cache', async () => {
+    const { service, bookReadService, coverStore, pipeline } = makeService();
+    bookReadService.findById.mockResolvedValue({
+      book: { books: { libraryId: 2, status: 'present', primaryFileId: null }, book_metadata: { title: 'Fresh' } },
+      authorRows: [],
+      genreRows: [],
+      narratorRows: [],
+      communityRatingRows: [],
+      fileRows: [],
+    });
+    coverStore.fetchState.mockResolvedValue({ media: { hasEbook: true, hasAudio: false }, filled: { ebook: true, audio: false }, locked: [] });
+    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(1);
+
+    const outcome = await (service as any).processOne(8, 'Fresh', 'manual_trigger', true);
+
+    expect(pipeline.runWithSources).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.any(Object),
+      2,
+      expect.objectContaining({ cacheDirective: { policy: 'refresh', allowFallback: true } }),
+    );
+    expect(outcome).toEqual({ outboundRequests: 1, deferred: false });
   });
 
   it('processOne exits early when queue row cannot be claimed', async () => {
@@ -496,8 +710,8 @@ describe('BookMetadataFetchOrchestratorService', () => {
       communityRatingRows: [],
     });
     comicMetadataRepository.findByBookId.mockResolvedValue({ issueNumber: '28', volumeName: null });
-    pipeline.runWithSources.mockResolvedValue({ resolved: {}, providerIds: {} });
-    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(undefined);
+    pipeline.runWithSources.mockResolvedValue({ resolved: {}, providerIds: {}, cache: { servedProviders: [], outboundRequests: 0 } });
+    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(0);
 
     await (service as any).processOne(33, 'Akira', 'event_import');
 
@@ -528,8 +742,8 @@ describe('BookMetadataFetchOrchestratorService', () => {
       narratorRows: [],
       communityRatingRows: [],
     });
-    pipeline.runWithSources.mockResolvedValue({ resolved: {}, providerIds: {} });
-    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(undefined);
+    pipeline.runWithSources.mockResolvedValue({ resolved: {}, providerIds: {}, cache: { servedProviders: [], outboundRequests: 0 } });
+    vi.spyOn(service as any, 'persistResolved').mockResolvedValue(0);
     scoreService.calculateAndSave.mockRejectedValue(new Error('score delayed'));
 
     await (service as any).processOne(90, 'Book');
@@ -573,13 +787,26 @@ describe('BookMetadataFetchOrchestratorService', () => {
     await (service as any).unpauseIfNeeded();
     expect(configService.setPaused).toHaveBeenCalledWith(false);
 
+    session.addToTotal(1);
     queueRepo.getStatusSummary.mockResolvedValueOnce({ queued: 0, processing: 0, failed: 0, latestFailureAt: null });
     await (service as any).checkAndResetSession();
     expect(resetSpy).toHaveBeenCalledTimes(1);
 
+    session.addToTotal(1);
     queueRepo.getStatusSummary.mockResolvedValueOnce({ queued: 1, processing: 0, failed: 0, latestFailureAt: null });
     await (service as any).checkAndResetSession();
     expect(resetSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the status count while no session is open or item named', async () => {
+    const { service, queueRepo, session } = makeService();
+    await (service as any).checkAndResetSession();
+    expect(queueRepo.getStatusSummary).not.toHaveBeenCalled();
+
+    session.setCurrentItemName('Left over');
+    await (service as any).checkAndResetSession();
+    expect(queueRepo.getStatusSummary).toHaveBeenCalledOnce();
+    expect(session.getSnapshot().currentItemName).toBeNull();
   });
 
   it('does not schedule imported books when auto-fetch or its import trigger is disabled', async () => {

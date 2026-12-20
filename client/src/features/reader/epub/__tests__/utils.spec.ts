@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { i18n } from '@/i18n'
 import {
   cfiRangesMatch,
   cfiRangesOverlap,
@@ -18,8 +19,10 @@ describe('epub utils', () => {
   })
 
   it('formats dates using locale short month/day/year format', () => {
+    // Dates follow the app locale, not the machine's, so pin both sides to it.
+    i18n.global.locale.value = 'en'
     const iso = '2026-02-14T12:00:00.000Z'
-    const expected = new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    const expected = new Date(iso).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' })
 
     expect(formatDate(iso)).toBe(expected)
   })
@@ -100,6 +103,25 @@ describe('cfiRangesOverlap', () => {
     expect(cfiRangesOverlap(otherSpine, ann)).toBe(false)
   })
 
+  it('orders paths step by step, not by how many digits they have', () => {
+    const endsInDeeperNode = 'epubcfi(/6/4!/4,/2,/2/1:20)'
+    const laterSibling = 'epubcfi(/6/4!/4,/4,/6)'
+
+    expect(cfiRangesOverlap(endsInDeeperNode, laterSibling)).toBe(false)
+    expect(cfiRangesOverlap(laterSibling, endsInDeeperNode)).toBe(false)
+  })
+
+  it('tells apart ranges in the same deeply nested text node', () => {
+    const parent = '/6/2!/4/8/2/2/2/2/2/2'
+    const first = `epubcfi(${parent},/1:17,/1:42)`
+    const second = `epubcfi(${parent},/1:118,/1:143)`
+    const straddling = `epubcfi(${parent},/1:30,/1:130)`
+
+    expect(cfiRangesOverlap(first, second)).toBe(false)
+    expect(cfiRangesOverlap(straddling, first)).toBe(true)
+    expect(cfiRangesOverlap(straddling, second)).toBe(true)
+  })
+
   it('returns false for non-range (point) CFIs', () => {
     const point = 'epubcfi(/6/4!/4/2/2/1:5)'
     expect(cfiRangesOverlap(point, ann)).toBe(false)
@@ -134,6 +156,22 @@ describe('cfiRangesMatch', () => {
     expect(cfiRangesMatch(partial, ann)).toBe(false)
   })
 
+  it.each([2, 6, 8, 9, 10, 14])('keeps the character offset when the content path has %i steps', (steps) => {
+    const parent = `/6/2!${'/2'.repeat(steps)}`
+    const first = `epubcfi(${parent},/1:17,/1:42)`
+    const second = `epubcfi(${parent},/1:118,/1:143)`
+
+    expect(cfiRangesMatch(first, first)).toBe(true)
+    expect(cfiRangesMatch(first, second)).toBe(false)
+  })
+
+  it('ignores element id assertions and the point where the parent path ends', () => {
+    const split = 'epubcfi(/6/4[chap]!/4/2[intro]/8,/2/1:0,/2/1:20)'
+    const joined = 'epubcfi(/6/4!/4/2/8/2,/1:0,/1:20)'
+
+    expect(cfiRangesMatch(split, joined)).toBe(true)
+  })
+
   it('returns false for different spine items and invalid CFI strings', () => {
     expect(cfiRangesMatch('epubcfi(/6/6!/4/2,/2/1:0,/2/1:20)', ann)).toBe(false)
     expect(cfiRangesMatch('not-a-cfi', ann)).toBe(false)
@@ -153,6 +191,15 @@ describe('findMatchingCfiRange', () => {
 
     expect(cfiRangesOverlap(subset, ann.cfi)).toBe(true)
     expect(findMatchingCfiRange([ann], subset)).toBeNull()
+  })
+
+  it('does not return a neighbouring highlight in the same deeply nested text node', () => {
+    const parent = '/6/2!/4/8/2/2/2/2/2/2'
+    const neighbour = { id: 2, cfi: `epubcfi(${parent},/1:17,/1:42)` }
+    const selected = `epubcfi(${parent},/1:141,/1:163)`
+
+    expect(findMatchingCfiRange([neighbour], selected)).toBeNull()
+    expect(findMatchingCfiRange([neighbour], neighbour.cfi)?.id).toBe(2)
   })
 
   it('returns null when there is no selected CFI', () => {

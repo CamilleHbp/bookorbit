@@ -1,5 +1,7 @@
+import { Logger } from '@nestjs/common';
 import { NotificationType } from '@bookorbit/types';
 
+import { METADATA_AUTHORS_REPLACED } from '../metadata/metadata-events.service';
 import { AUTHOR_ENRICHMENT_REASONS } from './author-enrichment-reasons';
 import { AuthorEnrichmentSessionService } from './author-enrichment-session.service';
 import { AuthorMetadataPreferenceResolver } from './metadata/author-metadata-preference-resolver';
@@ -50,6 +52,10 @@ describe('AuthorEnrichmentOrchestratorService', () => {
     notify: vi.fn(),
   };
 
+  const jobChanges = {
+    notify: vi.fn(),
+  };
+
   let session: AuthorEnrichmentSessionService;
   let service: AuthorEnrichmentOrchestratorService;
 
@@ -85,6 +91,8 @@ describe('AuthorEnrichmentOrchestratorService', () => {
       provider: 'audnexus',
       descriptionUpdated: true,
       imageUpdated: false,
+      outboundRequests: 1,
+      cacheServed: [],
     });
 
     metadataPreferences.getPreferences.mockResolvedValue(new AuthorMetadataPreferenceResolver().getDefaultPreferences());
@@ -105,8 +113,74 @@ describe('AuthorEnrichmentOrchestratorService', () => {
       metadataEvents as never,
       session,
       notificationService as never,
+      jobChanges as never,
       gateway as never,
     );
+  });
+
+  describe('authors replaced by imported books', () => {
+    function replacedHandler(): (event: { bookId: number; authorIds: number[] }) => void {
+      service.onModuleInit();
+      const [, handler] = metadataEvents.on.mock.calls.find(([name]) => name === METADATA_AUTHORS_REPLACED)!;
+      return handler;
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('schedules a burst of books with one look at the settings and the queue', async () => {
+      vi.useFakeTimers();
+      const handle = replacedHandler();
+
+      handle({ bookId: 1, authorIds: [10, 11] });
+      handle({ bookId: 2, authorIds: [11] });
+      handle({ bookId: 3, authorIds: [12] });
+      expect(enrichmentConfig.getConfig).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(250);
+
+      expect(enrichmentConfig.getConfig).toHaveBeenCalledTimes(1);
+      expect(queueRepo.filterEligibleAuthorIds).toHaveBeenCalledTimes(1);
+      expect(queueRepo.filterEligibleAuthorIds).toHaveBeenCalledWith([10, 11, 12], expect.anything());
+      expect(queueRepo.upsertSchedule).toHaveBeenCalledWith([10, 11, 12], AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+    });
+
+    it('schedules a large burst without waiting for the window to close', async () => {
+      vi.useFakeTimers();
+      const handle = replacedHandler();
+
+      handle({ bookId: 1, authorIds: Array.from({ length: 500 }, (_, index) => index + 1) });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(queueRepo.upsertSchedule).toHaveBeenCalledTimes(1);
+      expect(queueRepo.upsertSchedule.mock.calls[0][0]).toHaveLength(500);
+    });
+
+    it('still schedules authors gathered just before shutdown', async () => {
+      vi.useFakeTimers();
+      const handle = replacedHandler();
+
+      handle({ bookId: 1, authorIds: [21] });
+      await service.onModuleDestroy();
+
+      expect(queueRepo.upsertSchedule).toHaveBeenCalledWith([21], AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(queueRepo.upsertSchedule).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs a burst that could not be scheduled instead of leaving the rejection unhandled', async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      enrichmentConfig.getConfig.mockRejectedValue(new Error('settings unavailable'));
+      const handle = replacedHandler();
+
+      handle({ bookId: 1, authorIds: [31, 32] });
+      await vi.advanceTimersByTimeAsync(250);
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[author.enrichment.queue] [fail] reason=metadata_replace authorCount=2'));
+      expect(queueRepo.upsertSchedule).not.toHaveBeenCalled();
+    });
   });
 
   it('does not auto-schedule when auto enrichment is disabled', async () => {
@@ -120,6 +194,54 @@ describe('AuthorEnrichmentOrchestratorService', () => {
     expect(queueRepo.upsertSchedule).not.toHaveBeenCalled();
   });
 
+  it('backs off an empty queue and wakes for authors added by a metadata import', async () => {
+    await (service as any).pollOnce();
+    await (service as any).pollOnce();
+    expect(queueRepo.fetchDue).toHaveBeenCalledTimes(1);
+
+    queueRepo.upsertSchedule.mockResolvedValue(1);
+    await service.schedule(21, AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+    await (service as any).pollOnce();
+    expect(queueRepo.fetchDue).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off while a rate-limited author waits, and skips the status count with no session open', async () => {
+    queueRepo.getStatusSummary.mockResolvedValue({ queued: 0, processing: 0, rateLimited: 1, failed: 0, total: 1 });
+    await (service as any).pollOnce();
+    await (service as any).pollOnce();
+    expect(queueRepo.fetchDue).toHaveBeenCalledTimes(1);
+    expect(queueRepo.getStatusSummary).not.toHaveBeenCalled();
+  });
+
+  it('stops polling while paused and wakes when a backfill unpauses it', async () => {
+    (service as any).paused = true;
+    await (service as any).pollOnce();
+    await (service as any).pollOnce();
+    expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledTimes(1);
+    expect(queueRepo.fetchDue).not.toHaveBeenCalled();
+
+    queueRepo.enqueueEligibleLinkedAuthors.mockResolvedValue(2);
+    await service.backfillLinkedAuthors();
+    await vi.waitFor(() => expect(queueRepo.fetchDue).toHaveBeenCalledOnce());
+  });
+
+  it('looks for stuck rows at most every five minutes', async () => {
+    vi.useFakeTimers();
+    try {
+      await (service as any).pollOnce();
+      service['idlePoll'].wake();
+      await (service as any).pollOnce();
+      expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      service['idlePoll'].wake();
+      await (service as any).pollOnce();
+      expect(queueRepo.recoverStuckProcessing).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('pollOnce processes due rows and marks them done on success', async () => {
     queueRepo.fetchDue.mockResolvedValue([{ authorId: 22, attemptCount: 0, authorName: null }]);
     vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
@@ -127,12 +249,137 @@ describe('AuthorEnrichmentOrchestratorService', () => {
     await (service as any).pollOnce();
 
     expect(queueRepo.markProcessing).toHaveBeenCalledWith(22);
-    expect(executor.execute).toHaveBeenCalledWith({
-      authorId: 22,
-      preferences: expect.objectContaining({ fields: expect.any(Object) }),
-    });
+    expect(executor.execute).toHaveBeenCalledWith(
+      {
+        authorId: 22,
+        preferences: expect.objectContaining({ fields: expect.any(Object) }),
+      },
+      { policy: 'default', allowFallback: false },
+    );
     expect(queueRepo.markDone).toHaveBeenCalledWith(22, false);
     expect(queueRepo.markFailed).not.toHaveBeenCalled();
+  });
+
+  describe('metadata cache directive', () => {
+    it('uses the cache without fallback before the final attempt', async () => {
+      await (service as any).processOne(10, 0);
+      await (service as any).processOne(11, 4);
+
+      expect(executor.execute).toHaveBeenNthCalledWith(1, expect.anything(), { policy: 'default', allowFallback: false });
+      expect(executor.execute).toHaveBeenNthCalledWith(2, expect.anything(), { policy: 'default', allowFallback: false });
+    });
+
+    it('allows a saved answer to stand in for a failing provider only on the final attempt', async () => {
+      await (service as any).processOne(12, 5);
+
+      expect(executor.execute).toHaveBeenCalledWith(expect.anything(), { policy: 'default', allowFallback: true });
+    });
+
+    it('still requeues a transient failure before the final attempt', async () => {
+      executor.execute.mockResolvedValue({
+        kind: 'failed',
+        message: 'provider unavailable',
+        provider: 'audnexus',
+        httpStatus: 503,
+        retryAfterMs: null,
+        transient: true,
+        descriptionUpdated: false,
+        imageUpdated: false,
+        outboundRequests: 1,
+        cacheServed: [],
+      });
+
+      await (service as any).processOne(13, 4);
+
+      expect(queueRepo.markFailed).toHaveBeenCalledWith(expect.objectContaining({ authorId: 13, nextAttemptAt: expect.any(Date) }));
+    });
+
+    it('goes live for rows queued with ignore_cache', async () => {
+      queueRepo.fetchDue.mockResolvedValue([{ authorId: 23, attemptCount: 0, authorName: null, reason: 'manual_backfill', ignoreCache: true }]);
+      vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
+
+      await (service as any).pollOnce();
+
+      expect(executor.execute).toHaveBeenCalledWith(expect.objectContaining({ authorId: 23 }), { policy: 'refresh', allowFallback: false });
+    });
+
+    it('keeps fallback on the final attempt of an ignore_cache row', async () => {
+      await (service as any).processOne(24, 5, null, AUTHOR_ENRICHMENT_REASONS.MANUAL_BACKFILL, true);
+
+      expect(executor.execute).toHaveBeenCalledWith(expect.anything(), { policy: 'refresh', allowFallback: true });
+    });
+  });
+
+  describe('pacing', () => {
+    it('skips the provider delay when an item made no outbound requests', async () => {
+      queueRepo.fetchDue.mockResolvedValue([{ authorId: 30, attemptCount: 0, authorName: null, reason: 'manual_backfill', ignoreCache: false }]);
+      executor.execute.mockResolvedValue({
+        kind: 'done',
+        provider: 'audnexus',
+        descriptionUpdated: true,
+        imageUpdated: false,
+        outboundRequests: 0,
+        cacheServed: [{ provider: 'audnexus', source: 'cache', stale: false, cachedAt: '2026-09-01T00:00:00.000Z' }],
+      });
+      const randomDelay = vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
+      const cacheOnlyYield = vi.spyOn(service as any, 'cacheOnlyYield').mockResolvedValue(undefined);
+
+      await (service as any).pollOnce();
+
+      expect(cacheOnlyYield).toHaveBeenCalledTimes(1);
+      expect(randomDelay).not.toHaveBeenCalled();
+    });
+
+    it('keeps the provider delay when an item went out', async () => {
+      queueRepo.fetchDue.mockResolvedValue([{ authorId: 31, attemptCount: 0, authorName: null, reason: 'manual_backfill', ignoreCache: false }]);
+      executor.execute.mockResolvedValue({
+        kind: 'skipped',
+        reason: 'no_match',
+        provider: null,
+        descriptionUpdated: false,
+        imageUpdated: false,
+        outboundRequests: 2,
+        cacheServed: [],
+      });
+      const randomDelay = vi.spyOn(service as any, 'randomDelay').mockResolvedValue(undefined);
+      const cacheOnlyYield = vi.spyOn(service as any, 'cacheOnlyYield').mockResolvedValue(undefined);
+
+      await (service as any).pollOnce();
+
+      expect(randomDelay).toHaveBeenCalledTimes(1);
+      expect(cacheOnlyYield).not.toHaveBeenCalled();
+    });
+
+    it('yields for about 100 ms instead of the 1-3 s provider delay', async () => {
+      vi.useFakeTimers();
+      try {
+        let resolved = false;
+        void (service as any).cacheOnlyYield().then(() => {
+          resolved = true;
+        });
+        await vi.advanceTimersByTimeAsync(99);
+        expect(resolved).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(resolved).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  it('backfills pass ignoreCache through to the queue', async () => {
+    queueRepo.enqueueEligibleLinkedAuthors.mockResolvedValue(2);
+    queueRepo.enqueueAllLinkedAuthors.mockResolvedValue(3);
+
+    await service.backfillLinkedAuthors({ ignoreCache: true });
+    await service.backfillAllLinkedAuthors({ ignoreCache: true });
+    await service.backfillLinkedAuthors();
+
+    expect(queueRepo.enqueueEligibleLinkedAuthors).toHaveBeenNthCalledWith(1, AUTHOR_ENRICHMENT_REASONS.MANUAL_BACKFILL, expect.any(Object), {
+      ignoreCache: true,
+    });
+    expect(queueRepo.enqueueAllLinkedAuthors).toHaveBeenCalledWith(AUTHOR_ENRICHMENT_REASONS.MANUAL_BACKFILL_ALL, { ignoreCache: true });
+    expect(queueRepo.enqueueEligibleLinkedAuthors).toHaveBeenNthCalledWith(2, AUTHOR_ENRICHMENT_REASONS.MANUAL_BACKFILL, expect.any(Object), {});
   });
 
   it('marks rate-limited failures for retry with delayed nextAttemptAt', async () => {
@@ -230,7 +477,7 @@ describe('AuthorEnrichmentOrchestratorService', () => {
 
   it('resets processing rows and starts polling on bootstrap', async () => {
     await service.onApplicationBootstrap();
-    service.onModuleDestroy();
+    await service.onModuleDestroy();
 
     expect(queueRepo.resetAllProcessingOnBoot).toHaveBeenCalled();
     expect(enrichmentConfig.isPaused).toHaveBeenCalled();
@@ -437,6 +684,67 @@ describe('AuthorEnrichmentOrchestratorService', () => {
       currentItemName: null,
     });
     expect(gateway.emitStatus).not.toHaveBeenCalled();
+  });
+
+  it('tells the Jobs area about every tracked transition as an ownerless state change', async () => {
+    await service.pause();
+    await service.resume();
+    await service.cancelPending();
+
+    expect(jobChanges.notify).toHaveBeenCalledTimes(3);
+    expect(jobChanges.notify).toHaveBeenCalledWith({ type: 'author-enrichment', ownerId: null, state: true });
+  });
+
+  it('tells the Jobs area even without the status socket', async () => {
+    const headless = new AuthorEnrichmentOrchestratorService(
+      queueRepo as never,
+      executor as never,
+      enrichmentConfig as never,
+      metadataPreferences as never,
+      metadataEvents as never,
+      session,
+      notificationService as never,
+      jobChanges as never,
+    );
+
+    await headless.pause();
+
+    expect(jobChanges.notify).toHaveBeenCalledWith({ type: 'author-enrichment', ownerId: null, state: true });
+    expect(queueRepo.getStatusSummary).not.toHaveBeenCalled();
+  });
+
+  it('tells the Jobs area when silent work finally fails, since the failed row counts it, but not when it succeeds', async () => {
+    await (service as any).processOne(91, 0, 'Background Author', AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+    expect(jobChanges.notify).not.toHaveBeenCalled();
+
+    executor.execute.mockResolvedValue({
+      kind: 'failed',
+      transient: false,
+      message: 'gone',
+      httpStatus: 404,
+      retryAfterMs: null,
+      outboundRequests: 1,
+    });
+    await (service as any).processOne(92, 0, 'Background Author', AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+
+    expect(jobChanges.notify).toHaveBeenCalledTimes(1);
+    expect(gateway.emitStatus).not.toHaveBeenCalled();
+  });
+
+  it('keeps a silent retry out of the Jobs area until it gives up', async () => {
+    executor.execute.mockResolvedValue({
+      kind: 'failed',
+      transient: true,
+      message: 'busy',
+      httpStatus: 503,
+      retryAfterMs: null,
+      outboundRequests: 1,
+    });
+
+    await (service as any).processOne(93, 0, 'Background Author', AUTHOR_ENRICHMENT_REASONS.METADATA_REPLACE);
+
+    expect(queueRepo.markFailed).toHaveBeenCalledWith(expect.objectContaining({ authorId: 93, nextAttemptAt: expect.any(Date) }));
+    expect(jobChanges.notify).not.toHaveBeenCalled();
   });
 
   it('pollOnce catches unexpected errors and does not re-throw', async () => {

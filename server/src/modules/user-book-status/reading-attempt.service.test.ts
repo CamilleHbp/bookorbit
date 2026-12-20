@@ -1,132 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import type { ReadingAttemptOrigin, ReadingAttemptOutcome, ReadStatus } from '@bookorbit/types';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ReadingAttemptService } from './reading-attempt.service';
-
-type Row = {
-  id: number;
-  userId: number;
-  bookId: number;
-  startedOn: string | null;
-  endedOn: string | null;
-  outcome: ReadingAttemptOutcome | null;
-  origin: ReadingAttemptOrigin;
-  externalProvider: string | null;
-  externalId: string | null;
-  deletedAt: Date | null;
-  createdAt: Date;
-  updatedAt: Date;
-};
-
-function makeFakeRepo() {
-  const rows: Row[] = [];
-  let nextId = 1;
-  const transactionContext = {};
-  const projections: Array<{
-    status: ReadStatus;
-    source: 'manual' | 'auto';
-    startedAt: Date | null;
-    finishedAt: Date | null;
-  }> = [];
-
-  function assertValidAttempt(candidate: Pick<Row, 'userId' | 'bookId' | 'startedOn' | 'endedOn' | 'outcome' | 'deletedAt'>, excludedId?: number) {
-    if (candidate.endedOn !== null && candidate.outcome === null) {
-      throw new Error('reading_attempts_closed_has_outcome_chk');
-    }
-    if (candidate.startedOn !== null && candidate.endedOn !== null && candidate.endedOn < candidate.startedOn) {
-      throw new Error('reading_attempts_end_after_start_chk');
-    }
-    if (candidate.outcome === null && candidate.deletedAt === null) {
-      const duplicateActive = rows.some(
-        (row) =>
-          row.id !== excludedId &&
-          row.userId === candidate.userId &&
-          row.bookId === candidate.bookId &&
-          row.outcome === null &&
-          row.deletedAt === null,
-      );
-      if (duplicateActive) throw new Error('reading_attempts_one_active_uidx');
-    }
-  }
-
-  const repo = {
-    transaction: vi.fn((callback: (tx: object) => Promise<unknown>) => callback(transactionContext)),
-    findActive: vi.fn((_tx: object, userId: number, bookId: number) =>
-      Promise.resolve(rows.find((row) => row.userId === userId && row.bookId === bookId && row.outcome === null && row.deletedAt === null)),
-    ),
-    findLatest: vi.fn((_tx: object, userId: number, bookId: number) =>
-      Promise.resolve([...rows].reverse().find((row) => row.userId === userId && row.bookId === bookId && row.deletedAt === null)),
-    ),
-    hasCompleted: vi.fn((_tx: object, userId: number, bookId: number) =>
-      Promise.resolve(rows.some((row) => row.userId === userId && row.bookId === bookId && row.outcome === 'completed' && row.deletedAt === null)),
-    ),
-    create: vi.fn(
-      (
-        _tx: object,
-        values: Omit<Row, 'id' | 'deletedAt' | 'createdAt' | 'updatedAt' | 'externalProvider' | 'externalId'> & {
-          externalProvider?: string | null;
-          externalId?: string | null;
-        },
-      ) => {
-        const now = new Date('2026-07-12T12:00:00.000Z');
-        const row: Row = {
-          ...values,
-          id: nextId++,
-          externalProvider: values.externalProvider ?? null,
-          externalId: values.externalId ?? null,
-          deletedAt: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-        assertValidAttempt(row);
-        rows.push(row);
-        return Promise.resolve(row);
-      },
-    ),
-    createActive: vi.fn(
-      (
-        _tx: object,
-        values: Omit<Row, 'id' | 'deletedAt' | 'createdAt' | 'updatedAt' | 'externalProvider' | 'externalId' | 'endedOn' | 'outcome'> & {
-          externalProvider?: string | null;
-          externalId?: string | null;
-        },
-      ) => {
-        const existing = rows.find(
-          (row) => row.userId === values.userId && row.bookId === values.bookId && row.outcome === null && row.deletedAt === null,
-        );
-        if (existing) return Promise.resolve(existing);
-        return repo.create(_tx, { ...values, endedOn: null, outcome: null });
-      },
-    ),
-    update: vi.fn((_tx: object, userId: number, bookId: number, id: number, patch: Partial<Row>) => {
-      const row = rows.find((item) => item.id === id && item.userId === userId && item.bookId === bookId && item.deletedAt === null);
-      if (!row) return Promise.resolve(null);
-      assertValidAttempt({ ...row, ...patch }, row.id);
-      Object.assign(row, patch, { updatedAt: new Date('2026-07-12T12:00:00.000Z') });
-      return Promise.resolve(row);
-    }),
-    project: vi.fn((_tx: object, _userId: number, _bookId: number, projection: (typeof projections)[number]) => {
-      projections.push(projection);
-      return Promise.resolve();
-    }),
-    findStatus: vi.fn(() => Promise.resolve(null)),
-    findByExternal: vi.fn((_tx: object, userId: number, provider: string, externalId: string) =>
-      Promise.resolve(rows.find((row) => row.userId === userId && row.externalProvider === provider && row.externalId === externalId)),
-    ),
-    findOwned: vi.fn((userId: number, bookId: number, id: number) =>
-      Promise.resolve(rows.find((row) => row.id === id && row.userId === userId && row.bookId === bookId && row.deletedAt === null)),
-    ),
-    softDelete: vi.fn((userId: number, bookId: number, id: number) => {
-      const row = rows.find((item) => item.id === id && item.userId === userId && item.bookId === bookId && item.deletedAt === null);
-      if (!row) return Promise.resolve(false);
-      row.deletedAt = new Date();
-      return Promise.resolve(true);
-    }),
-    list: vi.fn(() => Promise.resolve({ items: [], total: 0 })),
-  };
-  return { repo, rows, projections, transactionContext };
-}
+import { ReadingAttemptEventsService } from './reading-attempt-events.service';
+import { makeFakeRepo } from '../../../test/helpers/reading-attempt-repository.fake';
 
 describe('ReadingAttemptService', () => {
   let fake: ReturnType<typeof makeFakeRepo>;
@@ -134,7 +10,7 @@ describe('ReadingAttemptService', () => {
 
   beforeEach(() => {
     fake = makeFakeRepo();
-    service = new ReadingAttemptService(fake.repo as never);
+    service = new ReadingAttemptService(fake.repo as never, new ReadingAttemptEventsService());
   });
 
   it('creates a placeholder completion before a legacy manual reread', async () => {
@@ -166,12 +42,78 @@ describe('ReadingAttemptService', () => {
         occurredOn: '2026-07-12',
         origin: 'kobo',
         progress: 25,
+        readingThreshold: 5,
         finishThreshold: 98,
         strongRereadEvidence: false,
-        meaningfulActivity: false,
       }),
     ).resolves.toBeNull();
     expect(fake.rows).toHaveLength(1);
+  });
+
+  describe('sessions a device delivers after its finished state closed the read', () => {
+    const lateActivity = (occurredOn: string, progress = 64, openingSession = false) =>
+      service.recordActivity({
+        userId: 1,
+        bookId: 10,
+        occurredOn,
+        origin: 'bookorbit',
+        progress,
+        readingThreshold: 5,
+        finishThreshold: 98,
+        strongRereadEvidence: false,
+        openingSession,
+        timeZone: 'America/Chicago',
+      });
+    const finished = (startedOn: string | null) =>
+      fake.repo.create({}, { userId: 1, bookId: 10, startedOn, endedOn: '2026-10-17', outcome: 'completed', origin: 'kobo' });
+
+    it('files a session from within the read into it instead of opening another', async () => {
+      const read = await finished('2026-10-11');
+
+      await expect(lateActivity('2026-10-16')).resolves.toBeNull();
+
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.repo.attachBackfilledSessions).toHaveBeenCalledWith({}, 1, 10, read.id, 'America/Chicago', '2026-10-11', '2026-10-17');
+    });
+
+    it.each(['2026-10-17', '2026-10-18'])('does not open a second completed read from a finishing session on %s', async (occurredOn) => {
+      await finished('2026-10-11');
+
+      await expect(lateActivity(occurredOn, 100, true)).resolves.toBeNull();
+
+      expect(fake.rows).toHaveLength(1);
+    });
+
+    it('does not open a reread from a later session that started near the end', async () => {
+      await finished('2026-10-11');
+
+      await expect(lateActivity('2026-10-18', 87.96)).resolves.toBeNull();
+      expect(fake.rows).toHaveLength(1);
+    });
+
+    it('bounds the files it adopts by the late session itself when the read has no start', async () => {
+      const read = await finished(null);
+
+      await lateActivity('2026-10-16');
+
+      expect(fake.repo.attachBackfilledSessions).toHaveBeenCalledWith({}, 1, 10, read.id, 'America/Chicago', '2026-10-16', '2026-10-17');
+    });
+
+    it('leaves a session from before the read began unassigned without opening a read', async () => {
+      await finished('2026-10-11');
+
+      await expect(lateActivity('2026-10-02')).resolves.toBeNull();
+
+      expect(fake.rows).toHaveLength(1);
+      expect(fake.repo.attachBackfilledSessions).not.toHaveBeenCalled();
+    });
+
+    it('still opens a reread below the start threshold from an opening session after the finish day', async () => {
+      await finished('2026-10-11');
+
+      await expect(lateActivity('2026-10-18', 1, true)).resolves.toMatchObject({ status: 'rereading' });
+      expect(fake.rows).toHaveLength(2);
+    });
   });
 
   it('opens a reread from a strong Kobo transition', async () => {
@@ -192,10 +134,10 @@ describe('ReadingAttemptService', () => {
       bookId: 10,
       occurredOn: '2026-07-12',
       origin: 'kobo',
-      progress: 25,
+      progress: 1,
+      readingThreshold: 5,
       finishThreshold: 98,
       strongRereadEvidence: true,
-      meaningfulActivity: false,
     });
 
     expect(result?.status).toBe('rereading');
@@ -222,9 +164,9 @@ describe('ReadingAttemptService', () => {
       occurredOn: '2026-07-12',
       origin: 'kobo',
       progress: 99,
+      readingThreshold: 5,
       finishThreshold: 98,
       strongRereadEvidence: true,
-      meaningfulActivity: false,
     });
 
     expect(result?.status).toBe('read');
@@ -251,14 +193,35 @@ describe('ReadingAttemptService', () => {
       occurredOn: '2026-07-12',
       origin: 'bookorbit',
       progress: 99,
+      readingThreshold: 5,
       finishThreshold: 98,
       strongRereadEvidence: false,
-      meaningfulActivity: true,
     });
 
     expect(result?.status).toBe('read');
     expect(fake.rows).toHaveLength(1);
     expect(fake.rows[0]).toMatchObject({ outcome: 'completed', endedOn: '2026-07-12' });
+  });
+
+  it.each([
+    { progress: 0.94, threshold: 0.95, starts: false },
+    { progress: Math.fround(0.95), threshold: 0.95, starts: true },
+    { progress: 4.999995, threshold: 5, starts: false },
+    { progress: 0, threshold: 0, starts: true },
+  ])('applies the first-read boundary at $progress% with a $threshold% threshold', async ({ progress, threshold, starts }) => {
+    const result = await service.recordActivity({
+      userId: 1,
+      bookId: 10,
+      occurredOn: '2026-07-12',
+      origin: 'bookorbit',
+      progress,
+      readingThreshold: threshold,
+      finishThreshold: 98,
+      strongRereadEvidence: false,
+    });
+
+    expect(result?.status ?? null).toBe(starts ? 'reading' : null);
+    expect(fake.rows).toHaveLength(starts ? 1 : 0);
   });
 
   it.each([
@@ -271,9 +234,9 @@ describe('ReadingAttemptService', () => {
       occurredOn: '2026-07-12',
       origin: 'bookorbit',
       progress,
+      readingThreshold: 5,
       finishThreshold: 99.95,
       strongRereadEvidence: false,
-      meaningfulActivity: true,
     });
 
     expect(result?.status).toBe(expectedStatus);
@@ -502,6 +465,71 @@ describe('ReadingAttemptService', () => {
     );
   });
 
+  it('lists each read with its own CAWPILE scores and no raw score columns', async () => {
+    const base = {
+      id: 1,
+      bookId: 10,
+      startedOn: '2026-01-01',
+      endedOn: '2026-01-10',
+      outcome: 'completed' as const,
+      origin: 'manual' as const,
+      externalProvider: null,
+      externalId: null,
+      totalSessions: 2,
+      totalSeconds: 600,
+      createdAt: new Date('2026-01-10T00:00:00.000Z'),
+      updatedAt: new Date('2026-01-10T00:00:00.000Z'),
+    };
+    const unscored = {
+      cawpileVariant: null,
+      cawpileC: null,
+      cawpileA: null,
+      cawpileW: null,
+      cawpileP: null,
+      cawpileI: null,
+      cawpileL: null,
+      cawpileE: null,
+    };
+    const scored = { cawpileVariant: 'fiction' as const, cawpileC: 9, cawpileA: 8, cawpileW: 9, cawpileP: 7, cawpileI: 8, cawpileL: 8, cawpileE: 10 };
+    fake.repo.list.mockResolvedValueOnce({
+      items: [
+        { ...base, rating: 4, ratingExact: null, ...scored },
+        { ...base, id: 2, rating: 2, ratingExact: null, ...unscored },
+      ],
+      total: 2,
+    } as never);
+
+    const { items } = await service.list(1, 10);
+
+    expect(items.map((item) => item.cawpile)).toEqual([
+      { variant: 'fiction', scores: { c: 9, a: 8, w: 9, p: 7, i: 8, l: 8, e: 10 }, score: 8.4 },
+      null,
+    ]);
+    expect(items.map((item) => item.rating)).toEqual([4, 2]);
+    expect(Object.keys(items[0]!).filter((key) => key.startsWith('cawpile') && key !== 'cawpile')).toEqual([]);
+  });
+
+  it('answers an edited read without raw score columns', async () => {
+    const created = await service.createHistorical(1, 10, { startedOn: '2026-01-01', endedOn: '2026-01-10', outcome: 'completed' });
+    Object.assign(fake.rows[0]!, {
+      cawpileVariant: 'nonfiction',
+      cawpileC: 5,
+      cawpileA: 5,
+      cawpileW: 5,
+      cawpileP: 5,
+      cawpileI: 5,
+      cawpileL: 5,
+      cawpileE: 5,
+      cawpileScoreTenths: 50,
+    });
+
+    const updated = await service.update(1, 10, created.id, { startedOn: '2026-01-02' });
+
+    expect(created.cawpile).toBeNull();
+    expect(updated.cawpile).toEqual({ variant: 'nonfiction', scores: { c: 5, a: 5, w: 5, p: 5, i: 5, l: 5, e: 5 }, score: 5 });
+    expect(Object.keys(updated).filter((key) => key.startsWith('cawpile') && key !== 'cawpile')).toEqual([]);
+  });
+
   it('returns not found when deleting an inaccessible attempt', async () => {
     await expect(service.delete(1, 10, 999)).rejects.toBeInstanceOf(NotFoundException);
   });
@@ -568,9 +596,9 @@ describe('ReadingAttemptService', () => {
         occurredOn: '2026-07-12',
         origin: 'kobo',
         progress: 100,
+        readingThreshold: 5,
         finishThreshold: 98,
         strongRereadEvidence: false,
-        meaningfulActivity: true,
       });
 
       expect(active.endedOn).toBe('2026-11-01');
@@ -593,6 +621,120 @@ describe('ReadingAttemptService', () => {
 
       expect(active).toMatchObject({ startedOn: '2026-11-01', endedOn: null, outcome: null });
       expect(fake.repo.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sessions stored before their finished read existed (#2656)', () => {
+    const inferStart = (startedOn: string) =>
+      fake.repo.inferStarts.mockImplementation((_tx: unknown, _userId: unknown, _bookId: unknown, ids: unknown) => {
+        const inferred = fake.rows.filter((row) => (ids as number[]).includes(row.id) && row.startedOn === null);
+        for (const row of inferred) row.startedOn = startedOn;
+        return Promise.resolve(inferred.map((row) => ({ id: row.id, startedOn })));
+      });
+
+    beforeEach(() => {
+      fake.repo.linkSessionsToRead.mockResolvedValue(42);
+    });
+
+    it('files them under a read a device reports finished and takes its start from the earliest', async () => {
+      inferStart('2026-06-24');
+
+      const result = await service.applyManualStatus(1, 10, 'read', undefined, '2026-09-02', '2026-09-19', { timeZone: 'Europe/Warsaw' });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, fake.rows[0]!.id, 'Europe/Warsaw');
+      expect(fake.repo.inferStarts).toHaveBeenCalledWith({}, 1, 10, [fake.rows[0]!.id], 'Europe/Warsaw');
+      expect(fake.repo.findUserTimeZone).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ status: 'read', startedAt: '2026-06-24', finishedAt: '2026-09-02' });
+      expect(fake.projections.at(-1)?.startedAt).toEqual(new Date('2026-06-24T00:00:00.000Z'));
+    });
+
+    it("looks up the reader's timezone when the caller has none", async () => {
+      fake.repo.findUserTimeZone.mockResolvedValue('America/Chicago');
+
+      await service.applyManualStatus(1, 10, 'read', undefined, '2026-09-02', '2026-09-19');
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, fake.rows[0]!.id, 'America/Chicago');
+    });
+
+    it('keeps a start the caller stated, empty or not', async () => {
+      await service.applyManualStatus(1, 10, 'read', null, '2026-09-02', '2026-09-19', { timeZone: 'UTC' });
+      await service.applyManualStatus(1, 11, 'read', '2026-08-01', '2026-09-02', '2026-09-19', { timeZone: 'UTC' });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledTimes(2);
+      expect(fake.repo.inferStarts).not.toHaveBeenCalled();
+      expect(fake.rows.map((row) => row.startedOn)).toEqual([null, '2026-08-01']);
+    });
+
+    it('leaves reads alone when a status repeats without changing them', async () => {
+      await service.applyManualStatus(1, 10, 'read', undefined, '2026-09-02', '2026-09-19', { timeZone: 'UTC' });
+      fake.repo.linkSessionsToRead.mockClear();
+
+      await service.applyManualStatus(1, 10, 'read', undefined, undefined, '2026-09-20', { timeZone: 'UTC' });
+
+      expect(fake.repo.linkSessionsToRead).not.toHaveBeenCalled();
+    });
+
+    it('gives an active read nothing, since its sessions join it as they are stored', async () => {
+      await service.applyManualStatus(1, 10, 'reading', undefined, undefined, '2026-09-19', { timeZone: 'UTC' });
+
+      expect(fake.rows[0]).toMatchObject({ outcome: null });
+      expect(fake.repo.linkSessionsToRead).not.toHaveBeenCalled();
+    });
+
+    it('files them under a read that progress first reports finished', async () => {
+      inferStart('2026-06-24');
+
+      const result = await service.recordActivity({
+        userId: 1,
+        bookId: 10,
+        occurredOn: '2026-09-02',
+        origin: 'koreader',
+        progress: 100,
+        readingThreshold: 5,
+        finishThreshold: 98,
+        strongRereadEvidence: false,
+        timeZone: 'Europe/Warsaw',
+      });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, fake.rows[0]!.id, 'Europe/Warsaw');
+      expect(result).toMatchObject({ status: 'read', startedAt: '2026-06-24', finishedAt: '2026-09-02' });
+    });
+
+    it('files them when a read is added to the log, inferring the start only when none was given', async () => {
+      inferStart('2026-06-24');
+
+      const unstated = await service.createHistorical(1, 10, { endedOn: '2026-09-02', outcome: 'completed' });
+      const cleared = await service.createHistorical(1, 11, { startedOn: null, endedOn: '2026-09-02', outcome: 'completed' });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledTimes(2);
+      expect(unstated.startedOn).toBe('2026-06-24');
+      expect(cleared.startedOn).toBeNull();
+    });
+
+    it('files them when a read is saved again, so a read left without them can be repaired', async () => {
+      const read = await fake.repo.create(
+        {},
+        { userId: 1, bookId: 10, startedOn: null, endedOn: '2026-09-02', outcome: 'completed', origin: 'manual' },
+      );
+      inferStart('2026-06-24');
+
+      const repaired = await service.update(1, 10, read.id, { endedOn: '2026-09-02' });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, read.id, 'UTC');
+      expect(repaired.startedOn).toBe('2026-06-24');
+      expect(fake.projections.at(-1)?.startedAt).toEqual(new Date('2026-06-24T00:00:00.000Z'));
+
+      fake.repo.inferStarts.mockClear();
+      await service.update(1, 10, read.id, { startedOn: null });
+      expect(fake.repo.inferStarts).not.toHaveBeenCalled();
+    });
+
+    it('files them under a Hardcover read but keeps the dates Hardcover brought', async () => {
+      await service.importExternalRead(1, 10, { provider: 'hardcover', externalId: 'read-1', startedOn: null, endedOn: '2026-09-02' });
+
+      expect(fake.repo.linkSessionsToRead).toHaveBeenCalledWith({}, 1, 10, fake.rows[0]!.id, 'UTC');
+      expect(fake.repo.inferStarts).not.toHaveBeenCalled();
+      expect(fake.rows[0]!.startedOn).toBeNull();
     });
   });
 });

@@ -49,19 +49,40 @@ export function formatCompactNumber(value: number): string {
 }
 
 /** Joins values into a locale-aware list: "Audiobooks, Comics, Novels" in English. */
-export function formatList(values: string[]): string {
+function listFormatter(options: Intl.ListFormatOptions): Intl.ListFormat {
   const locale = activeLocale()
-  const options: Intl.ListFormatOptions = { style: 'short', type: 'unit' }
   const key = formatterKey(locale, options)
   let formatter = listFormatters.get(key)
   if (!formatter) {
     formatter = new Intl.ListFormat(locale, options)
     listFormatters.set(key, formatter)
   }
-  return formatter.format(values)
+  return formatter
 }
 
-export function formatDate(value: Date | number, options: Intl.DateTimeFormatOptions = {}): string {
+export function formatList(values: string[]): string {
+  return listFormatter({ style: 'short', type: 'unit' }).format(values)
+}
+
+/** A sentence-style list: "A, B and C" in English. */
+export function formatConjunctionList(values: string[]): string {
+  return listFormatter({ style: 'long', type: 'conjunction' }).format(values)
+}
+
+export interface ListPart {
+  type: 'element' | 'literal'
+  value: string
+}
+
+/**
+ * A sentence-style list ("A, B and C") split into its items and the locale's joining words,
+ * so a template can render each item as a control without hardcoding English separators.
+ */
+export function formatListParts(values: string[]): ListPart[] {
+  return listFormatter({ style: 'long', type: 'conjunction' }).formatToParts(values)
+}
+
+function dateTimeFormatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const locale = activeLocale()
   const key = formatterKey(locale, options)
   let formatter = dateTimeFormatters.get(key)
@@ -69,7 +90,36 @@ export function formatDate(value: Date | number, options: Intl.DateTimeFormatOpt
     formatter = new Intl.DateTimeFormat(locale, options)
     dateTimeFormatters.set(key, formatter)
   }
-  return formatter.format(value)
+  return formatter
+}
+
+export function formatDate(value: Date | number, options: Intl.DateTimeFormatOptions = {}): string {
+  return dateTimeFormatter(options).format(value)
+}
+
+/** "Jul-Aug 1923" or "Nov 8-14, 2025": the locale's own range, with a plain hyphen for its dash. */
+export function formatDateRange(start: Date | number, end: Date | number, options: Intl.DateTimeFormatOptions = {}): string {
+  return dateTimeFormatter(options)
+    .formatRange(start, end)
+    .replace(/\s*[\u2010-\u2015]\s*/g, '-')
+}
+
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+const WEEK_AHEAD_MS = 6 * 24 * 60 * 60_000
+
+/**
+ * A moment later on, as short as it can be without leaving the reader to guess the day: the time
+ * alone today, the weekday within the week, and the date beyond it.
+ */
+export function formatUpcomingTime(value: Date, now: Date = new Date()): string {
+  const time: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' }
+  if (sameLocalDay(value, now)) return formatDate(value, time)
+  if (value.getTime() - now.getTime() < WEEK_AHEAD_MS) return formatDate(value, { weekday: 'short', ...time })
+  const year: Intl.DateTimeFormatOptions = value.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }
+  return formatDate(value, { month: 'short', day: 'numeric', ...year, ...time })
 }
 
 export function formatDateTime(value: Date | number): string {

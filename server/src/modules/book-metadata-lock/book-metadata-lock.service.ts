@@ -146,8 +146,11 @@ export class BookMetadataLockService {
     this.copyResolvedField(filteredResolved, resolved, 'publisher', 'publisher', lockedSet, skippedFields);
     this.copyResolvedField(filteredResolved, resolved, 'publishedDate', 'publishedYear', lockedSet, skippedFields);
     this.copyResolvedField(filteredResolved, resolved, 'publishedYear', 'publishedYear', lockedSet, skippedFields);
+    this.copyResolvedField(filteredResolved, resolved, 'originalPublishedYear', 'originalPublishedYear', lockedSet, skippedFields);
     this.copyResolvedField(filteredResolved, resolved, 'language', 'language', lockedSet, skippedFields);
     this.copyResolvedField(filteredResolved, resolved, 'pageCount', 'pageCount', lockedSet, skippedFields);
+    this.copyResolvedField(filteredResolved, resolved, 'isbn10', 'isbn10', lockedSet, skippedFields);
+    this.copyResolvedField(filteredResolved, resolved, 'isbn13', 'isbn13', lockedSet, skippedFields);
     if (resolved.seriesMemberships !== undefined || resolved.seriesName !== undefined || resolved.seriesIndex !== undefined) {
       if (lockedSet.has('seriesName') || lockedSet.has('seriesIndex')) {
         if (lockedSet.has('seriesName')) skippedFields.add('seriesName');
@@ -168,9 +171,7 @@ export class BookMetadataLockService {
     this.copyResolvedCommunityRating(filteredResolved, resolved, lockedSet, skippedFields);
     this.copyResolvedField(filteredResolved, resolved, 'hardcoverEditionId', 'hardcoverEditionId', lockedSet, skippedFields);
 
-    if (resolved.chapters !== undefined) {
-      filteredResolved.chapters = resolved.chapters;
-    }
+    this.copyResolvedField(filteredResolved, resolved, 'chapters', 'chapters', lockedSet, skippedFields);
 
     if (resolved.coverUrl !== undefined) {
       if (lockedSet.has('cover')) skippedFields.add('cover');
@@ -239,6 +240,9 @@ export class BookMetadataLockService {
     this.copyUpdateField(filteredDto, dto, 'publisher', 'publisher', lockedSet, skippedFields);
     this.copyUpdateField(filteredDto, dto, 'publishedDate', 'publishedYear', lockedSet, skippedFields);
     this.copyUpdateField(filteredDto, dto, 'publishedYear', 'publishedYear', lockedSet, skippedFields);
+    this.copyUpdateField(filteredDto, dto, 'issueDate', 'publishedYear', lockedSet, skippedFields);
+    this.copyUpdateField(filteredDto, dto, 'editionName', 'editionName', lockedSet, skippedFields);
+    this.copyUpdateField(filteredDto, dto, 'originalPublishedYear', 'originalPublishedYear', lockedSet, skippedFields);
     this.copyUpdateField(filteredDto, dto, 'language', 'language', lockedSet, skippedFields);
     this.copyUpdateField(filteredDto, dto, 'pageCount', 'pageCount', lockedSet, skippedFields);
     if (dto.seriesMemberships !== undefined || dto.seriesName !== undefined || dto.seriesIndex !== undefined) {
@@ -303,8 +307,11 @@ export class BookMetadataLockService {
       }
 
       if ('chapters' in dto.audioMetadata) {
-        filteredAudioMetadata.chapters = dto.audioMetadata.chapters;
-        hasAudioMetadata = true;
+        if (lockedSet.has('chapters')) skippedFields.add('chapters');
+        else {
+          filteredAudioMetadata.chapters = dto.audioMetadata.chapters;
+          hasAudioMetadata = true;
+        }
       }
 
       if (hasAudioMetadata) {
@@ -411,6 +418,9 @@ export class BookMetadataLockService {
     this.addFieldIfPresent(fields, dto, 'publisher', 'publisher');
     this.addFieldIfPresent(fields, dto, 'publishedDate', 'publishedYear');
     this.addFieldIfPresent(fields, dto, 'publishedYear', 'publishedYear');
+    this.addFieldIfPresent(fields, dto, 'issueDate', 'publishedYear');
+    this.addFieldIfPresent(fields, dto, 'editionName', 'editionName');
+    this.addFieldIfPresent(fields, dto, 'originalPublishedYear', 'originalPublishedYear');
     this.addFieldIfPresent(fields, dto, 'language', 'language');
     this.addFieldIfPresent(fields, dto, 'pageCount', 'pageCount');
     this.addFieldIfPresent(fields, dto, 'seriesName', 'seriesName');
@@ -447,6 +457,7 @@ export class BookMetadataLockService {
       this.addFieldIfPresent(fields, dto.audioMetadata, 'narrators', 'narrators');
       this.addFieldIfPresent(fields, dto.audioMetadata, 'durationSeconds', 'durationSeconds');
       this.addFieldIfPresent(fields, dto.audioMetadata, 'abridged', 'abridged');
+      this.addFieldIfPresent(fields, dto.audioMetadata, 'chapters', 'chapters');
     }
 
     if (dto.comicMetadata) {

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import { chapterIndexFromSpineStep, findElementById, parseCfi } from './cfi.utils';
+import { chapterIndexFromSpineStep, compareCfi, findElementById, parseCfi } from './cfi.utils';
 import { EpubDomService } from './epub-dom.service';
 import {
   CfiToXPointerResult,
@@ -8,13 +8,18 @@ import {
   ConversionResult,
   CONVERTER_VERSION,
   cfiPointToCollapsedCp,
+  cfiPointToXPointer,
   cfiRangeToXPointer,
   collapsedPointToCfi,
   collapsedPointToXPointer,
   xpointerPointToCollapsed,
+  xpointerPointToCfi,
   xpointerRangeToCfi,
 } from './position-converter.core';
 import { parseXPointer } from './xpointer.utils';
+
+/** How far back `textBefore` looks for chapters, so a book of very short files is not read whole. */
+const TEXT_BEFORE_MAX_SPINE_ITEMS = 12;
 
 export interface XPointerToCfiParams {
   bookFileId: number;
@@ -89,10 +94,8 @@ export class PositionConverterService {
     const doc = await this.epubDom.getChapter(params.bookFileId, chapterIndex);
     if (!doc) return { status: 'failed', reason: 'chapter_unavailable', chapterIndex };
 
-    const cp = xpointerPointToCollapsed(doc, params.pos);
-    if (cp == null) return { status: 'failed', reason: 'unresolvable_structure', chapterIndex };
-    const cfi = collapsedPointToCfi(doc, chapterIndex, cp);
-    if (!cfi) return { status: 'failed', reason: 'cfi_generation_failed', chapterIndex };
+    const cfi = xpointerPointToCfi(doc, chapterIndex, params.pos);
+    if (!cfi) return { status: 'failed', reason: 'unresolvable_structure', chapterIndex };
     return { status: 'exact', cfi, chapterIndex };
   }
 
@@ -100,7 +103,7 @@ export class PositionConverterService {
    * Converts a collapsed point CFI to a single xpointer. Dogears have no highlighted
    * text to repair against, so this is structural only: it resolves or it fails.
    */
-  async cfiPointToXpointer(params: { bookFileId: number; cfi: string }): Promise<CfiToXPointerOutcome> {
+  async cfiPointToXpointer(params: { bookFileId: number; cfi: string; sourceBookFileId?: number }): Promise<CfiToXPointerOutcome> {
     const parsed = parseCfi(params.cfi);
     if (!parsed) return { status: 'failed', reason: 'unparsable_cfi' };
     const chapterIndex = chapterIndexFromSpineStep(parsed.spineStep);
@@ -109,10 +112,17 @@ export class PositionConverterService {
     const doc = await this.epubDom.getChapter(params.bookFileId, chapterIndex);
     if (!doc) return { status: 'failed', reason: 'chapter_unavailable', chapterIndex };
 
-    const cp = cfiPointToCollapsedCp(doc, params.cfi);
-    if (cp == null) return { status: 'failed', reason: 'unresolvable_structure', chapterIndex };
-    const pos = collapsedPointToXPointer(doc, chapterIndex, cp);
-    if (!pos) return { status: 'failed', reason: 'xpointer_generation_failed', chapterIndex };
+    if (params.sourceBookFileId != null && params.sourceBookFileId !== params.bookFileId) {
+      const source = await this.epubDom.getChapter(params.sourceBookFileId, chapterIndex);
+      const point = source ? cfiPointToCollapsedCp(source, params.cfi) : null;
+      const mapped = source && point != null ? this.mapEquivalentChapterPoint(source, doc, point) : null;
+      if (mapped == null) return { status: 'failed', reason: 'chapter_text_mismatch', chapterIndex };
+      const pos = collapsedPointToXPointer(doc, chapterIndex, mapped);
+      return pos ? { status: 'repaired', pos0: pos, chapterIndex } : { status: 'failed', reason: 'unresolvable_structure', chapterIndex };
+    }
+
+    const pos = cfiPointToXPointer(doc, chapterIndex, params.cfi);
+    if (!pos) return { status: 'failed', reason: 'unresolvable_structure', chapterIndex };
     return { status: 'exact', pos0: pos, chapterIndex };
   }
 
@@ -128,6 +138,42 @@ export class PositionConverterService {
     const result: CfiToXPointerResult = cfiRangeToXPointer(doc, chapterIndex, params.cfi, params.text);
     if (result.status === 'failed') return { status: 'failed', reason: result.reason, chapterIndex };
     return { status: result.status, pos0: result.pos0, pos1: result.pos1, chapterIndex };
+  }
+
+  /**
+   * The text of the chapters the reader has read, in reading order, the last one cut at their page:
+   * never a word past it. Spine items with less than `minChars` of text, such as a title page, are
+   * passed over. Null when the position cannot be placed in the file.
+   */
+  async textBefore(params: {
+    bookFileId: number;
+    cfi: string | null;
+    xpointer: string | null;
+    chapters: number;
+    minChars: number;
+  }): Promise<Array<{ chapterIndex: number; href: string; text: string }> | null> {
+    const position = await this.resolvePositionCp(params.bookFileId, params.cfi, params.xpointer);
+    if (position.status === 'failed') return null;
+    const hrefs = await this.epubDom.getSpineHrefs(params.bookFileId);
+    if (!hrefs) return null;
+
+    const read: Array<{ chapterIndex: number; href: string; text: string }> = [];
+    const keep = (chapterIndex: number, text: string) => {
+      const href = hrefs[chapterIndex];
+      if (href !== undefined && text.length >= params.minChars) read.unshift({ chapterIndex, href, text });
+    };
+    keep(position.chapterIndex, [...position.doc.index.collapsed].slice(0, position.cp).join(''));
+    const earliest = Math.max(0, position.chapterIndex - TEXT_BEFORE_MAX_SPINE_ITEMS);
+    for (let index = position.chapterIndex - 1; index >= earliest && read.length < params.chapters; index -= 1) {
+      const doc = await this.epubDom.getChapter(params.bookFileId, index);
+      if (doc) keep(index, doc.index.collapsed);
+    }
+    return read;
+  }
+
+  /** Orders two CFIs by reading position: negative when `a` comes first, null when either cannot be read. */
+  compareCfi(a: string, b: string): number | null {
+    return compareCfi(a, b);
   }
 
   async fragmentToPositions(params: {

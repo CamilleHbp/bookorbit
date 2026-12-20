@@ -21,6 +21,7 @@ import type { FastifyReply } from 'fastify';
 
 import { MAX_OFFSET_ROWS, isOffsetWithinLimit } from '../../common/constants/pagination.constants';
 import { Public } from '../../common/decorators/public.decorator';
+import { ResolvesMergedBook } from '../../common/decorators/resolves-merged-book.decorator';
 import { imageContentTypeFromPath } from '../../common/image-content-type';
 import { contentDispositionHeader } from '../../common/utils/content-disposition.utils';
 import { OPDS_MIME_ACQ, OPDS_MIME_NAV, OPDS_MIME_SEARCH, fileMimeType } from './opds-xml.helpers';
@@ -30,6 +31,10 @@ import { OpdsEnabledGuard } from './opds-enabled.guard';
 import { OpdsUser } from './opds-user.decorator';
 import { OpdsBookService } from './opds-book.service';
 import { OpdsService } from './opds.service';
+import { StaleDeliverySourceException } from '../book/delivery-artifact.service';
+import { ScannerService } from '../scanner/scanner.service';
+import { DeliverySelectionService } from '../book/delivery-selection.service';
+import { READ_ALOUD_DELIVERY_VARIANTS, type ReadAloudDeliveryVariant } from '@bookorbit/types';
 import { AudiolessEpubService } from '../book/audioless-epub.service';
 import { BookService } from '../book/book.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
@@ -44,7 +49,9 @@ export class OpdsController {
     private readonly opdsBookService: OpdsBookService,
     private readonly bookService: BookService,
     private readonly coverStore: BookCoverStore,
+    private readonly scanner: ScannerService,
     @Optional() private readonly audiolessEpubService?: AudiolessEpubService,
+    @Optional() private readonly selections?: DeliverySelectionService,
   ) {}
 
   private readonly logger = new Logger(OpdsController.name);
@@ -70,7 +77,7 @@ export class OpdsController {
 
   @Get('collections')
   async collections(@OpdsUser() user: OpdsRequestUser, @Res() reply: FastifyReply) {
-    const cols = await this.opdsBookService.getUserCollections(user.userId);
+    const cols = await this.opdsBookService.getUserCollections(user.userId, user.isSuperuser, user.contentFilters);
     const xml = this.opdsService.generateCollectionsNavigation(cols);
     this.sendXml(reply, xml, OPDS_MIME_NAV);
   }
@@ -151,7 +158,17 @@ export class OpdsController {
     const feedId = filterSuffix ? `urn:bookorbit:catalog:${filterSuffix}` : 'urn:bookorbit:catalog';
 
     const feedTitle = q ? `Search: ${q}` : 'Catalog';
-    const xml = this.opdsService.generateAcquisitionFeed(feedTitle, feedId, entries, total, clampedPage, clampedSize, selfPath, user.coverToken);
+    const xml = this.opdsService.generateAcquisitionFeed(
+      feedTitle,
+      feedId,
+      entries,
+      total,
+      clampedPage,
+      clampedSize,
+      selfPath,
+      user.coverToken,
+      user,
+    );
     this.sendXml(reply!, xml, OPDS_MIME_ACQ);
   }
 
@@ -183,6 +200,7 @@ export class OpdsController {
       clampedSize,
       selfPath,
       user.coverToken,
+      user,
     );
     this.sendXml(reply!, xml, OPDS_MIME_ACQ);
   }
@@ -199,6 +217,7 @@ export class OpdsController {
       25,
       '/api/v1/opds/surprise',
       user.coverToken,
+      user,
     );
     this.sendXml(reply, xml, OPDS_MIME_ACQ);
   }
@@ -209,6 +228,7 @@ export class OpdsController {
     reply.type(`${OPDS_MIME_SEARCH}; charset=utf-8`).send(xml);
   }
 
+  @ResolvesMergedBook({ params: ['bookId'] })
   @Get(':bookId/cover')
   async cover(
     @Param('bookId', ParseIntPipe) bookId: number,
@@ -236,6 +256,7 @@ export class OpdsController {
     }
   }
 
+  @ResolvesMergedBook({ params: ['bookId'] })
   @Get(':bookId/thumbnail')
   async thumbnail(
     @Param('bookId', ParseIntPipe) bookId: number,
@@ -278,19 +299,50 @@ export class OpdsController {
     reply.send(createReadStream(thumbnailPath));
   }
 
+  @ResolvesMergedBook({ params: ['bookId'] })
   @Get(':bookId/download')
   async download(
     @Param('bookId', ParseIntPipe) bookId: number,
     @Query('fileId', new DefaultValuePipe(0), ParseIntPipe) fileId: number,
     @OpdsUser() user: OpdsRequestUser,
     @Res() reply: FastifyReply,
+    @Query('variant') override?: ReadAloudDeliveryVariant,
+    @Query('selection') selection?: string,
   ) {
+    if (override !== undefined && !READ_ALOUD_DELIVERY_VARIANTS.includes(override))
+      throw new BadRequestException({ code: 'INVALID_DELIVERY_VARIANT' });
+    const variant = override ?? user.readAloudDelivery;
     await this.opdsBookService.validateBookAccess(bookId, user.userId, user.isSuperuser, user.contentFilters);
 
-    const bookFiles = await this.opdsBookService.getBookFiles(bookId, fileId);
+    const bookFiles = await this.opdsBookService.getBookFiles(bookId, fileId, variant === 'original');
     if (!bookFiles) throw new NotFoundException('File not found');
 
     const { absolutePath, format } = bookFiles;
+    if (this.selections) {
+      const artifact = await this.selections
+        .prepare(
+          user.userId,
+          `opds:${user.opdsUserId}`,
+          { ...bookFiles, id: bookFiles.id, absolutePath, format, mediaOverlayAvailable: bookFiles.readAlong },
+          variant ?? null,
+          selection,
+          bookFiles.contentVersion,
+          override !== undefined,
+        )
+        .catch((error: unknown) => {
+          if (error instanceof StaleDeliverySourceException)
+            this.scanner.rescanRegisteredFile(bookFiles.libraryId, bookId, bookFiles.id, absolutePath);
+          throw error;
+        });
+      const filename = await this.bookService.resolveDownloadFilename({
+        bookId,
+        absolutePath,
+        format,
+        mediaOverlayAvailable: artifact.actualVariant === 'original' && bookFiles.readAlong,
+      });
+      return this.selections.stream(artifact, filename, fileMimeType(format), reply);
+    }
+
     const served = bookFiles.readAlong ? await this.audiolessCopy(absolutePath, bookId, fileId) : null;
     const servedPath = served?.path ?? absolutePath;
     try {

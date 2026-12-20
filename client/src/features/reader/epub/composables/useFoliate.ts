@@ -1,12 +1,19 @@
 import { onUnmounted, ref } from 'vue'
 import { api, getAccessToken } from '@/lib/api'
+import { i18n } from '@/i18n'
 import { useFoliateAnnotations } from './useFoliateAnnotations'
-import { useFoliateSelection } from './useFoliateSelection'
+import { getSelectionAnchor, useFoliateSelection, type SelectionDetail } from './useFoliateSelection'
 import { useFoliateInput } from './useFoliateInput'
 import { ensureMediaOverlayActiveClass } from '../../media-overlay/lib/media-overlay-highlight'
+import { scalePublisherFontSizes } from '../lib/publisher-font-sizes'
+import { markBookAlignment } from '../lib/book-alignment'
 import type { EpubBookInfo, EpubReaderSettings } from '@bookorbit/types'
 
 export interface RelocateDetail {
+  /** Why the view moved: a user's `page`/`snap`/`scroll`, a programmatic `navigation`, or an `anchor` relayout. */
+  reason?: string
+  /** The view is still opening the book at its starting position. */
+  restoring?: boolean
   cfi?: string | null
   fraction?: number
   index?: number
@@ -89,7 +96,6 @@ export interface FoliateOpenOptions extends EpubOpenOptions {
   fallbackFraction?: number
   mediaOverlayFragment?: string | null
   mediaOverlaySectionIndex?: number | null
-  preferMediaOverlay?: boolean
 }
 
 export function useFoliate(
@@ -108,9 +114,9 @@ export function useFoliate(
   const isFixedLayout = ref(false)
   const hasMediaOverlay = ref(false)
 
-  let onAnnotationClick: ((cfi: string, popupPosition: { x: number; y: number; showBelow: boolean }) => void) | null = null
+  let onAnnotationClick: ((cfi: string, getAnchor: SelectionDetail['getAnchor']) => void) | null = null
 
-  function setAnnotationClickHandler(fn: (cfi: string, popupPosition: { x: number; y: number; showBelow: boolean }) => void) {
+  function setAnnotationClickHandler(fn: (cfi: string, getAnchor: SelectionDetail['getAnchor']) => void) {
     onAnnotationClick = fn
   }
 
@@ -206,6 +212,7 @@ export function useFoliate(
         }, 0)
         annotations.reAddAll(view)
         if (detail?.doc) {
+          if (!isFixedLayout.value) markBookAlignment(detail.doc as Document)
           input.attachIframeClicks(detail.doc)
           onChapterLoad?.(detail.doc as Document, view as HTMLElement)
         }
@@ -222,49 +229,13 @@ export function useFoliate(
         input.suppressNextTapNavigation()
 
         const range = detail.range as Range | undefined
-        let x = window.innerWidth / 2
-        let selectionTop = 0
-        let selectionBottom = 100
-
-        if (range) {
-          const rangeRect = range.getBoundingClientRect()
-          const doc = range.startContainer.ownerDocument
-          const iframe = doc?.defaultView?.frameElement as HTMLIFrameElement | null
-          if (iframe) {
-            const iframeRect = iframe.getBoundingClientRect()
-            x = iframeRect.left + rangeRect.left + rangeRect.width / 2
-            selectionTop = iframeRect.top + rangeRect.top
-            selectionBottom = iframeRect.top + rangeRect.bottom
-          } else {
-            x = rangeRect.left + rangeRect.width / 2
-            selectionTop = rangeRect.top
-            selectionBottom = rangeRect.bottom
-          }
-        }
-
-        const minSpaceAbove = 120
-        const showBelow = selectionTop < minSpaceAbove
-        const y = showBelow ? selectionBottom + 10 : selectionTop - 50
-        const clampedX = Math.max(100, Math.min(x, window.innerWidth - 150))
-
-        onAnnotationClick(detail.value as string, { x: clampedX, y, showBelow })
+        onAnnotationClick(detail.value as string, () => getSelectionAnchor(range))
       })
 
       view.addEventListener('relocate', (e: Event) => {
         const detail = (e as CustomEvent).detail
         fraction.value = detail?.fraction ?? 0
-        if (import.meta.env.DEV) {
-          console.info('[foliate.relocate]', {
-            source: detail?.source ?? null,
-            koboLocationType: detail?.koboLocationType ?? null,
-            koboLocationValue: detail?.koboLocationValue ?? null,
-            contentSourceProgressPercent: detail?.contentSourceProgressPercent ?? null,
-            koreaderProgress: detail?.koreaderProgress ?? null,
-            fraction: detail?.fraction ?? null,
-            cfi: detail?.cfi ?? null,
-          })
-        }
-        onRelocate?.(detail)
+        onRelocate?.(initialNavigationPending ? { ...detail, restoring: true } : detail)
       })
 
       view.addEventListener('error', (e: Event) => {
@@ -277,7 +248,7 @@ export function useFoliate(
 
       loadTimeoutId = setTimeout(() => {
         if (loading.value) {
-          error.value = 'Could not open the book. Your browser may not fully support the reader. Try refreshing or using a different browser.'
+          error.value = i18n.global.t('reader.bookLoadTimeout')
           loading.value = false
         }
       }, 30_000)
@@ -307,6 +278,7 @@ export function useFoliate(
         applyEpubOpenOptions(book, options)
         shouldRestoreByFraction = isFixedLayoutBook(book)
         isFixedLayout.value = shouldRestoreByFraction
+        if (!shouldRestoreByFraction) scalePublisherFontSizes(book)
         await view.open(book as never)
       } else {
         const mimeType = format === 'pdf' ? 'application/pdf' : 'application/zip'
@@ -330,9 +302,6 @@ export function useFoliate(
       }
 
       let didNavigate = false
-      if (options.preferMediaOverlay && options.mediaOverlayFragment) {
-        didNavigate = await navigateTo(options.mediaOverlayFragment)
-      }
       if (!didNavigate && options.cfi && !shouldRestoreByFraction) {
         didNavigate = await navigateTo(options.cfi)
       }
@@ -345,6 +314,9 @@ export function useFoliate(
             didNavigate = false
           }
         }
+      }
+      if (!didNavigate && options.fallbackFraction === 0) {
+        didNavigate = await navigateTo(0)
       }
       if (!didNavigate && options.mediaOverlayFragment) {
         didNavigate = await navigateTo(options.mediaOverlayFragment)
@@ -360,7 +332,7 @@ export function useFoliate(
     } catch (e) {
       console.error('[useFoliate]', e)
       clearTimeout(loadTimeoutId)
-      error.value = e instanceof Error ? e.message : 'Failed to open book'
+      error.value = e instanceof Error && e.message ? e.message : i18n.global.t('reader.failedToLoadBook')
       loading.value = false
     }
   }
