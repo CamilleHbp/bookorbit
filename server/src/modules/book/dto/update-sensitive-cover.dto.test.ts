@@ -4,6 +4,7 @@ import { Permission } from '@bookorbit/types';
 import { PERMISSION_KEY } from '../../../common/decorators/require-permission.decorator';
 import { BookController } from '../book.controller';
 import { BookService } from '../book.service';
+import { BulkRunsService } from '../../bulk-runs/bulk-runs.service';
 import { FileWriteService } from '../../file-write/file-write.service';
 import { UpdateSensitiveCoverDto } from './update-sensitive-cover.dto';
 
@@ -22,6 +23,7 @@ describe('sensitive cover API contract', () => {
     const module = await Test.createTestingModule({
       controllers: [BookController],
       providers: [
+        { provide: BulkRunsService, useValue: {} },
         { provide: BookService, useValue: { updateSensitiveCover } },
         { provide: FileWriteService, useValue: {} },
       ],
