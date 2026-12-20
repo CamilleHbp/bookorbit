@@ -20,6 +20,10 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { BOOK_SORT_TITLE_MAX_LENGTH } from '@bookorbit/types';
+
+import { discoveryTitleSql, normalizeMetadataTextKeySql } from '../../common/utils/metadata-text-normalize.utils';
+
 const embedding256 = customType<{ data: number[]; driverData: string }>({
   dataType: () => 'vector(256)',
   toDriver: (v) => `[${v.join(',')}]`,
@@ -32,7 +36,16 @@ const embedding256 = customType<{ data: number[]; driverData: string }>({
   },
 });
 
-import type { AudiobookChapter, AudiobookChapterSource, ChapterLookupQueueStatus, ChapterLookupReviewSummary } from '@bookorbit/types';
+import type {
+  AudiobookChapter,
+  AudiobookChapterSource,
+  AuthorGender,
+  ChapterLookupQueueStatus,
+  ChapterLookupReviewSummary,
+  PublishedDatePrecision,
+  SeriesUnit,
+  SortTextSource,
+} from '@bookorbit/types';
 
 import { users } from './auth';
 import { books } from './books';
@@ -45,6 +58,16 @@ export const bookMetadata = pgTable(
       .primaryKey()
       .references(() => books.id, { onDelete: 'cascade' }),
     title: varchar('title', { length: 1000 }),
+    /** The filing text of Library Order. Null while an automatic value has not been generated yet. */
+    sortTitle: varchar('sort_title', { length: BOOK_SORT_TITLE_MAX_LENGTH }),
+    /** Only `manual` survives a rename and a rebuild; `embedded` survives a rebuild; `auto` is regenerated. */
+    sortTitleSource: varchar('sort_title_source', { length: 8 }).$type<SortTextSource>().notNull().default('auto'),
+    /** The article rules version that generated an automatic `sortTitle`; null until generated. */
+    sortTitleRulesVersion: integer('sort_title_rules_version'),
+    /** Natural comparison key of `title`, compared with COLLATE "C". See `bookorbit_natural_key_v1`. */
+    titleKey: text('title_key').generatedAlwaysAs(sql`public.bookorbit_natural_key_v1(title)`),
+    /** Natural comparison key of what Library Order files the book under. */
+    sortTitleKey: text('sort_title_key').generatedAlwaysAs(sql`public.bookorbit_natural_key_v1(COALESCE(sort_title, title))`),
     subtitle: varchar('subtitle', { length: 1000 }),
     description: text('description'),
     isbn10: varchar('isbn10', { length: 10 }),
@@ -52,11 +75,29 @@ export const bookMetadata = pgTable(
     publisher: varchar('publisher', { length: 500 }),
     publishedDate: date('published_date', { mode: 'string' }),
     publishedYear: integer('published_year'),
+    /** How much of `publishedDate` is known: a magazine's "March 2024" is stored as 2024-03-01 at month precision. Null is a full date. */
+    publishedDatePrecision: varchar('published_date_precision', { length: 5 }).$type<PublishedDatePrecision>(),
+    /** Where a double issue ends: the last day at day precision, the first day of its last month at month precision. */
+    issueEndDate: date('issue_end_date', { mode: 'string' }),
+    /** The second number of a double issue; `seriesIndex` holds the first. */
+    issueNumberEnd: varchar('issue_number_end', { length: 20 }),
+    /** The name on the cover when it is not just the date, such as "Fall Quarterly". */
+    issueLabel: varchar('issue_label', { length: 200 }),
+    issueSpecial: boolean('issue_special').notNull().default(false),
+    /** The work's first publication year, distinct from this edition's published date and year. */
+    originalPublishedYear: integer('original_published_year'),
+    /** What sets this edition apart from the others of the same work: "Full Cast", "25th Anniversary". */
+    editionName: varchar('edition_name', { length: 500 }),
     language: varchar('language', { length: 100 }),
     pageCount: integer('page_count'),
     seriesId: integer('series_id').references(() => bookSeries.id, { onDelete: 'set null' }),
     seriesName: varchar('series_name', { length: 500 }),
     seriesIndex: varchar('series_index', { length: 20 }),
+    /** Mirrors the primary membership's unit; null is unclassified and behaves as a volume. */
+    seriesUnit: varchar('series_unit', { length: 10 }).$type<SeriesUnit>(),
+    seriesVolumeIndex: varchar('series_volume_index', { length: 20 }),
+    /** Mirrors the primary membership's order date; set only for a magazine issue. */
+    seriesOrderDate: date('series_order_date', { mode: 'string' }),
     rating: integer('rating'),
     coverSource: varchar('cover_source', { length: 9 }),
     googleBooksId: varchar('google_books_id', { length: 50 }),
@@ -111,8 +152,12 @@ export const bookMetadata = pgTable(
       .where(sql`numbered_chapter_count >= chapter_count * 0.8 AND chapter_count >= 2`),
     index('bm_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     index('bm_title_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.title}) gin_trgm_ops`),
+    index('bm_discovery_title_idx').on(discoveryTitleSql(t.title)),
     index('bm_title_lower_idx').on(sql`lower(${t.title})`),
     index('bm_title_book_id_idx').on(t.title, t.bookId),
+    index('bm_title_key_book_id_idx').on(sql`(${t.titleKey} COLLATE "C")`, t.bookId),
+    index('bm_sort_title_key_book_id_idx').on(sql`(${t.sortTitleKey} COLLATE "C")`, t.bookId),
+    check('bm_sort_title_source_chk', sql`${t.sortTitleSource} in ('auto', 'embedded', 'manual')`),
     index('bm_subtitle_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.subtitle}) gin_trgm_ops`),
     index('bm_series_trgm_idx').using('gin', t.seriesName.op('gin_trgm_ops')),
     index('bm_series_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.seriesName}) gin_trgm_ops`),
@@ -120,13 +165,19 @@ export const bookMetadata = pgTable(
     index('bm_chapters_updated_by_idx')
       .on(t.chaptersUpdatedBy)
       .where(sql`${t.chaptersUpdatedBy} is not null`),
-    index('bm_series_id_index_book_id_idx').on(
+    index('bm_series_id_order_book_id_idx').on(
       t.seriesId,
+      sql`(CASE WHEN ${t.seriesUnit} IN ('chapter', 'issue') THEN 1 WHEN ${t.seriesUnit} IS NULL AND ${t.seriesIndex} IS NULL THEN 2 ELSE 0 END)`,
+      t.seriesOrderDate,
+      sql`(ARRAY[split_part(${t.seriesVolumeIndex}, '.', 1)::numeric, CASE WHEN ${t.seriesVolumeIndex} IS NULL THEN NULL WHEN strpos(${t.seriesVolumeIndex}, '.') = 0 THEN -1::numeric ELSE split_part(${t.seriesVolumeIndex}, '.', 2)::numeric END])`,
       sql`(CASE WHEN ${t.seriesIndex} IS NULL THEN NULL ELSE ARRAY[split_part(${t.seriesIndex}, '.', 1)::numeric, CASE WHEN strpos(${t.seriesIndex}, '.') = 0 THEN -1::numeric ELSE split_part(${t.seriesIndex}, '.', 2)::numeric END] END)`,
       sql`${t.seriesIndex} COLLATE "C"`,
       t.bookId,
     ),
-    index('bm_series_index_sort_idx').on(
+    index('bm_series_order_sort_idx').on(
+      sql`(CASE WHEN ${t.seriesUnit} IN ('chapter', 'issue') THEN 1 WHEN ${t.seriesUnit} IS NULL AND ${t.seriesIndex} IS NULL THEN 2 ELSE 0 END)`,
+      t.seriesOrderDate,
+      sql`(ARRAY[split_part(${t.seriesVolumeIndex}, '.', 1)::numeric, CASE WHEN ${t.seriesVolumeIndex} IS NULL THEN NULL WHEN strpos(${t.seriesVolumeIndex}, '.') = 0 THEN -1::numeric ELSE split_part(${t.seriesVolumeIndex}, '.', 2)::numeric END])`,
       sql`(CASE WHEN ${t.seriesIndex} IS NULL THEN NULL ELSE ARRAY[split_part(${t.seriesIndex}, '.', 1)::numeric, CASE WHEN strpos(${t.seriesIndex}, '.') = 0 THEN -1::numeric ELSE split_part(${t.seriesIndex}, '.', 2)::numeric END] END)`,
       sql`${t.seriesIndex} COLLATE "C"`,
       t.bookId,
@@ -139,10 +190,12 @@ export const bookMetadata = pgTable(
     index('bm_language_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.language}) gin_trgm_ops`),
     index('bm_published_date_idx').on(t.publishedDate),
     index('bm_published_year_idx').on(t.publishedYear),
+    index('bm_original_published_year_idx').on(t.originalPublishedYear),
     index('bm_page_count_idx').on(t.pageCount),
     index('bm_published_date_sort_idx').on(sql`coalesce(${t.publishedDate}, make_date(${t.publishedYear}, 1, 1))`),
     index('bm_series_name_index_idx').on(
       t.seriesName,
+      sql`(CASE WHEN ${t.seriesUnit} IN ('chapter', 'issue') THEN 1 WHEN ${t.seriesUnit} IS NULL AND ${t.seriesIndex} IS NULL THEN 2 ELSE 0 END)`,
       sql`(CASE WHEN ${t.seriesIndex} IS NULL THEN NULL ELSE ARRAY[split_part(${t.seriesIndex}, '.', 1)::numeric, CASE WHEN strpos(${t.seriesIndex}, '.') = 0 THEN -1::numeric ELSE split_part(${t.seriesIndex}, '.', 2)::numeric END] END)`,
       sql`${t.seriesIndex} COLLATE "C"`,
     ),
@@ -154,6 +207,19 @@ export const bookMetadata = pgTable(
     index('bm_open_library_id_idx')
       .on(t.openLibraryId)
       .where(sql`${t.openLibraryId} is not null`),
+    // Edition ids, matched exactly when a docked file is checked against the books a library holds.
+    index('bm_amazon_id_idx')
+      .on(t.amazonId)
+      .where(sql`${t.amazonId} is not null`),
+    index('bm_audible_id_idx')
+      .on(t.audibleId)
+      .where(sql`${t.audibleId} is not null`),
+    index('bm_google_books_id_idx')
+      .on(t.googleBooksId)
+      .where(sql`${t.googleBooksId} is not null`),
+    index('bm_goodreads_id_idx')
+      .on(t.goodreadsId)
+      .where(sql`${t.goodreadsId} is not null`),
     index('bm_embedding_hnsw_cosine_idx').using('hnsw', sql`${t.embedding} vector_cosine_ops`),
     check('book_metadata_rating_range_chk', sql`${t.rating} is null or (${t.rating} >= 1 and ${t.rating} <= 10)`),
     check(
@@ -161,8 +227,19 @@ export const bookMetadata = pgTable(
       sql`${t.publishedDate} is null or (extract(year from ${t.publishedDate}) >= 1000 and extract(year from ${t.publishedDate}) <= 2200)`,
     ),
     check('book_metadata_published_year_range_chk', sql`${t.publishedYear} is null or (${t.publishedYear} >= 1000 and ${t.publishedYear} <= 2200)`),
+    check(
+      'book_metadata_original_published_year_range_chk',
+      sql`${t.originalPublishedYear} is null or (${t.originalPublishedYear} >= 1 and ${t.originalPublishedYear} <= 2200)`,
+    ),
+    check(
+      'book_metadata_published_date_precision_chk',
+      sql`${t.publishedDatePrecision} is null or ${t.publishedDatePrecision} in ('day', 'month', 'year')`,
+    ),
+    check('book_metadata_issue_number_end_format_chk', sql`${t.issueNumberEnd} is null or ${t.issueNumberEnd} ~ '^[0-9]+([.][0-9]+)?$'`),
     check('book_metadata_page_count_nonnegative_chk', sql`${t.pageCount} is null or ${t.pageCount} >= 0`),
     check('book_metadata_series_index_format_chk', sql`${t.seriesIndex} is null or ${t.seriesIndex} ~ '^[0-9]+([.][0-9]+)?$'`),
+    check('book_metadata_series_unit_chk', sql`${t.seriesUnit} is null or ${t.seriesUnit} in ('volume', 'chapter', 'issue')`),
+    check('book_metadata_series_volume_index_format_chk', sql`${t.seriesVolumeIndex} is null or ${t.seriesVolumeIndex} ~ '^[0-9]+([.][0-9]+)?$'`),
     check('book_metadata_duration_seconds_nonnegative_chk', sql`${t.durationSeconds} is null or ${t.durationSeconds} >= 0`),
     check('book_metadata_cover_source_chk', sql`${t.coverSource} is null or ${t.coverSource} in ('extracted', 'custom')`),
   ],
@@ -224,6 +301,7 @@ export const authors = pgTable(
     name: varchar('name', { length: 500 }).notNull(),
     sortName: varchar('sort_name', { length: 500 }),
     description: text('description'),
+    gender: varchar('gender', { length: 32 }).$type<AuthorGender>(),
     hasPhoto: boolean('has_photo').notNull().default(false),
     birthDate: date('birth_date', { mode: 'string' }),
     birthYear: integer('birth_year'),
@@ -242,6 +320,8 @@ export const authors = pgTable(
     unique('authors_name_unique').on(t.name),
     index('authors_name_trgm_idx').using('gin', t.name.op('gin_trgm_ops')),
     index('authors_name_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.name}) gin_trgm_ops`),
+    index('authors_name_normalized_key_idx').on(normalizeMetadataTextKeySql(t.name)),
+    check('authors_gender_chk', sql`${t.gender} is null or ${t.gender} in ('female', 'male', 'non_binary')`),
   ],
 );
 

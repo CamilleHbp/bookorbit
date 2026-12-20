@@ -641,6 +641,43 @@ describe('MetadataFetchPipeline', () => {
   });
 
   describe('cross-provider agreement', () => {
+    it.each([
+      { isAudiobook: true, expectedProvider: MetadataProviderKey.AUDIBLE, expectedTitle: 'La vigie de minuit' },
+      { isAudiobook: false, expectedProvider: MetadataProviderKey.GOOGLE, expectedTitle: 'The Glass Lighthouse' },
+    ])(
+      'uses the stored Audible edition as the anchor only with an audiobook as the primary medium ($isAudiobook)',
+      async ({ isAudiobook, expectedProvider, expectedTitle }) => {
+        const { AUDIBLE, GOOGLE } = MetadataProviderKey;
+        const prefs = createPreferences((fields) => {
+          fields.title.providers = [GOOGLE, AUDIBLE];
+          fields.narrators.providers = [AUDIBLE];
+        });
+        prefs.options = { genres: { mode: 'merge', blocklist: [], maxCount: null }, saveProviderIds: true, providerIdMode: 'preferExisting' };
+        preferencesService.getGlobal.mockResolvedValue(prefs);
+        resolver.resolve.mockReturnValue(prefs);
+        resolver.withForwardCompatibility.mockReturnValue(prefs);
+        registry.all.mockReturnValue([{ key: GOOGLE }, { key: AUDIBLE }] as never);
+
+        const asin = 'B000000001';
+        const title = 'The Glass Lighthouse';
+        fetchService.searchCandidates.mockReturnValue(
+          of(candidate(GOOGLE, 'google-id', { title }), candidate(AUDIBLE, asin, { title: 'La vigie de minuit', narrators: ['French Narrator'] })),
+        );
+
+        const { resolved, providerIds, sources } = await pipeline.runWithSources(
+          { title, isAudiobook, existingProviderIds: { [AUDIBLE]: asin } },
+          {},
+          undefined,
+          { coverMedia: { hasAudio: true, hasEbook: true } },
+        );
+
+        expect(resolved.title).toBe(expectedTitle);
+        expect(sources.title).toBe(expectedProvider);
+        expect(providerIds[AUDIBLE]).toBe(isAudiobook ? asin : undefined);
+        expect(resolved.narrators).toEqual(isAudiobook ? ['French Narrator'] : undefined);
+      },
+    );
+
     function primeAgreementPreferences() {
       const prefs = createPreferences((fields) => {
         fields.title = {
@@ -952,6 +989,23 @@ describe('MetadataFetchPipeline', () => {
     expect(resolved.seriesIndex).toBe('7');
   });
 
+  it('keeps a run-year series name when the provider spells the title with punctuation the folder name lacks', async () => {
+    const prefs = createPreferences((fields) => {
+      fields.seriesName = { enabled: true, providers: [MetadataProviderKey.COMICVINE], mergeStrategy: 'overwrite' };
+    });
+
+    preferencesService.getGlobal.mockResolvedValue(prefs);
+    resolver.resolve.mockReturnValue(prefs);
+    resolver.withForwardCompatibility.mockReturnValue(prefs);
+    registry.all.mockReturnValue([{ key: MetadataProviderKey.COMICVINE }] as never);
+    fetchService.searchCandidates.mockReturnValue(of(candidate(MetadataProviderKey.COMICVINE, 'cv1', { seriesName: 'Star Ranger: Origins' })));
+
+    const { resolved, sources } = await pipeline.runWithSources({ title: 'Query' }, { seriesName: 'Star Ranger Origins (2019)' });
+
+    expect(resolved.seriesName).toBeUndefined();
+    expect(sources.seriesName).toBeUndefined();
+  });
+
   it('still lets a provider replace a series name that only differs by more than the run year', async () => {
     const prefs = createPreferences((fields) => {
       fields.seriesName = { enabled: true, providers: [MetadataProviderKey.COMICVINE], mergeStrategy: 'overwrite' };
@@ -1013,6 +1067,30 @@ describe('MetadataFetchPipeline', () => {
 
     expect(resolved.duration).toBe(0);
     expect(resolved.abridged).toBe(false);
+  });
+
+  it("resolves the first published year on its own rule, leaving the edition's year and date alone", async () => {
+    const prefs = createPreferences((fields) => {
+      fields.originalPublishedYear = { enabled: true, providers: [MetadataProviderKey.HARDCOVER], mergeStrategy: 'fillMissing' };
+      fields.publishedYear = { enabled: false, providers: [MetadataProviderKey.HARDCOVER], mergeStrategy: 'overwrite' };
+    });
+
+    preferencesService.getGlobal.mockResolvedValue(prefs);
+    resolver.resolve.mockReturnValue(prefs);
+    resolver.withForwardCompatibility.mockReturnValue(prefs);
+    registry.all.mockReturnValue([{ key: MetadataProviderKey.HARDCOVER }] as never);
+    fetchService.searchCandidates.mockReturnValue(
+      of(candidate(MetadataProviderKey.HARDCOVER, 'h1', { originalPublishedYear: 1954, publishedYear: 2020, publishedDate: '2020-09-01' })),
+    );
+
+    const missing = await pipeline.runWithSources({ title: 'Query' }, { publishedYear: 2020 });
+    const present = await pipeline.runWithSources({ title: 'Query' }, { originalPublishedYear: 1937 });
+
+    expect(missing.resolved.originalPublishedYear).toBe(1954);
+    expect(missing.sources.originalPublishedYear).toBe(MetadataProviderKey.HARDCOVER);
+    expect(missing.resolved).not.toHaveProperty('publishedYear');
+    expect(missing.resolved).not.toHaveProperty('publishedDate');
+    expect(present.resolved).not.toHaveProperty('originalPublishedYear');
   });
 
   it('resolves community ratings from every configured provider', async () => {
@@ -2147,8 +2225,10 @@ describe('MetadataFetchPipeline', () => {
 
     it('takes nothing but art from a provider only a cover rule brought in, apart from an audiobook id', async () => {
       usePreferences((preferences) => {
-        // Community ratings and the audiobook fields name Audible by default, which would make it a full provider.
+        // Community ratings, the first published year and the audiobook fields name Audible or Hardcover
+        // by default, which would make them full providers.
         preferences.fields.communityRating.providers = [MetadataProviderKey.GOOGLE];
+        preferences.fields.originalPublishedYear.providers = [MetadataProviderKey.GOOGLE];
         for (const field of ['narrators', 'duration', 'abridged'] as const) preferences.fields[field].providers = [MetadataProviderKey.GOOGLE];
         preferences.fields.audioCover.providers = [MetadataProviderKey.AUDIBLE, MetadataProviderKey.HARDCOVER];
       });

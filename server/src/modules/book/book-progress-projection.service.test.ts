@@ -41,6 +41,7 @@ describe('BookProgressProjectionService', () => {
       previous: null,
       percentage: 30,
       nativeCompatible: true,
+      readingThreshold: 1,
       finishThreshold: 95,
     });
     expect(saved).toMatchObject({

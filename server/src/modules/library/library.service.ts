@@ -1,3 +1,4 @@
+import { libraryFilePolicy } from '../../common/services/library-file-policy';
 import { TagMatchingService } from '../tag-matching/tag-matching.service';
 import { isDeepStrictEqual } from 'node:util';
 import { RegexMetadataService } from '../metadata/regex/regex-metadata.service';
@@ -16,7 +17,13 @@ import { ConfigService } from '@nestjs/config';
 import { readdir, rm, stat } from 'fs/promises';
 import { join } from 'path';
 
-import { DEFAULT_FORMAT_PRIORITY, Permission, resolveRegexMetadataConfig } from '@bookorbit/types';
+import {
+  Permission,
+  DEFAULT_FORMAT_PRIORITY,
+  DEFAULT_UPLOAD_PATTERN_MAGAZINES,
+  isMagazinesRegexMetadata,
+  resolveRegexMetadataConfig,
+} from '@bookorbit/types';
 import type {
   AccessLevel,
   LibraryFileSyncProgressEvent,
@@ -33,7 +40,7 @@ import { apiKeyCredentialOf, type RequestUser } from '../../common/types/request
 import type { LibraryFolder } from '../../db/schema/libraries';
 import { AchievementEventsService, ACHIEVEMENT_EVENT_LIBRARY_CATALOG_CHANGED } from '../achievement/achievement-events.service';
 import { FileWriteService } from '../file-write/file-write.service';
-import { PathPolicyService } from '../path/path-policy.service';
+import { canonicalizeWithExistingAncestor, PathPolicyService } from '../path/path-policy.service';
 import { isPrimaryFormat } from '../scanner/lib/classify';
 import { FileWatcherService } from '../scanner/file-watcher.service';
 import { ScannerService } from '../scanner/scanner.service';
@@ -48,6 +55,7 @@ import {
   DEFAULT_LIBRARY_ORGANIZATION_MODE,
   LIBRARY_METADATA_PRECEDENCE_DEFAULT,
 } from './library.constants';
+import { LibraryLifecycleService } from './library-lifecycle.service';
 import { LibraryRepository } from './library.repository';
 import { LibraryScanSchedulerService } from './library-scan-scheduler.service';
 
@@ -83,6 +91,7 @@ export class LibraryService {
     private readonly libraryGate: LibraryOperationGate,
     private readonly libraryScope: LibraryScopeService,
     private readonly tagMatching: TagMatchingService,
+    private readonly lifecycle: LibraryLifecycleService,
   ) {
     this.appDataPath = this.config.get<string>('storage.appDataPath')!;
   }
@@ -197,6 +206,7 @@ export class LibraryService {
   async importDestination(libraryId: number, folderId: number) {
     const [[library], [folder]] = await Promise.all([this.libraryRepo.findById(libraryId), this.libraryRepo.findFolder(libraryId, folderId)]);
     if (!library || !folder) throw new NotFoundException('Import folder does not belong to this library');
+    libraryFilePolicy.assertWritable(libraryId, library.readOnly);
     return { library: normalizeLibraryOrganizationMode(library), folder };
   }
 
@@ -208,11 +218,12 @@ export class LibraryService {
   }
 
   async create(dto: CreateLibraryDto, user: RequestUser) {
+    using roots = libraryFilePolicy.beginRootChange();
     const regexMetadata = resolveRegexMetadataConfig(dto.regexMetadata);
     await this.regexMetadata.validate(regexMetadata);
     await this.assertNameAvailable(dto.name);
     const folderPaths = await this.assertFolderPathsWithinBrowseRoot(dto.folders);
-    await this.assertFoldersDoNotOverlap(folderPaths);
+    await this.assertFoldersDoNotOverlap(folderPaths, undefined, dto.readOnly);
     const icon = normalizeIconValue(dto.icon);
     if (!icon) {
       throw new BadRequestException('Icon is required');
@@ -222,9 +233,12 @@ export class LibraryService {
       name: dto.name,
       icon,
       displayOrder: dto.displayOrder ?? 0,
+      readOnly: dto.readOnly ?? false,
       watch: dto.watch ?? false,
       autoScanCronExpression: dto.autoScanCronExpression ?? null,
       regexMetadata,
+      // The providers know books: asked for an issue, they answer with a book of a similar name.
+      bookMetadataFetchConfig: isMagazinesRegexMetadata(regexMetadata) ? { enabled: false } : null,
       metadataPrecedence: dto.metadataPrecedence ?? [...LIBRARY_METADATA_PRECEDENCE_DEFAULT],
       formatPriority: dto.formatPriority ?? [...DEFAULT_FORMAT_PRIORITY],
       allowedFormats: dto.allowedFormats ?? [],
@@ -234,7 +248,7 @@ export class LibraryService {
       coverAspectRatio: dto.coverAspectRatio ?? DEFAULT_LIBRARY_COVER_ASPECT_RATIO,
       readingThreshold: dto.readingThreshold ?? 0.25,
       markAsFinishedPercentComplete: dto.markAsFinishedPercentComplete ?? 98,
-      fileNamingPattern: dto.fileNamingPattern ?? null,
+      fileNamingPattern: dto.fileNamingPattern ?? (isMagazinesRegexMetadata(regexMetadata) ? DEFAULT_UPLOAD_PATTERN_MAGAZINES : null),
       fileWriteEnabled: dto.fileWriteEnabled ?? false,
       fileWriteWriteCover: dto.fileWriteWriteCover ?? true,
       fileWriteEpubEnabled: dto.fileWriteEpubEnabled ?? true,
@@ -264,6 +278,7 @@ export class LibraryService {
       await this.fileWatcherService.startWatcher(
         library.id,
         folders.map((folder) => folder.path),
+        library.readOnly,
       );
     }
 
@@ -274,6 +289,10 @@ export class LibraryService {
   }
 
   async update(id: number, dto: UpdateLibraryDto) {
+    using roots =
+      dto.folders !== undefined || dto.readOnly !== undefined || dto.watch !== undefined
+        ? libraryFilePolicy.beginRootChange(dto.folders !== undefined ? id : undefined)
+        : null;
     const [existing] = await this.libraryRepo.findById(id);
     if (!existing) throw new NotFoundException('Library not found');
 
@@ -299,10 +318,24 @@ export class LibraryService {
     }
 
     const { folders: rawFolderPaths, ...fields } = dto;
+    const magazineFields: { bookMetadataFetchConfig?: typeof existing.bookMetadataFetchConfig } = {};
     if (!regexMetadataChanged) delete fields.regexMetadata;
-    else fields.regexMetadata = incomingRegexMetadata;
+    else {
+      fields.regexMetadata = incomingRegexMetadata;
+      // The general pattern names a file by author and title, which would lose the issue in its name.
+      const magazines = isMagazinesRegexMetadata(incomingRegexMetadata);
+      if (dto.fileNamingPattern === undefined && existing.fileNamingPattern === (magazines ? null : DEFAULT_UPLOAD_PATTERN_MAGAZINES)) {
+        fields.fileNamingPattern = magazines ? DEFAULT_UPLOAD_PATTERN_MAGAZINES : null;
+      }
+      if (magazines && !isMagazinesRegexMetadata(existing.regexMetadata)) {
+        magazineFields.bookMetadataFetchConfig = { ...existing.bookMetadataFetchConfig, enabled: false };
+      }
+    }
     const folderPaths = rawFolderPaths === undefined ? undefined : await this.assertFolderPathsWithinBrowseRoot(rawFolderPaths);
-    if (folderPaths !== undefined) await this.assertFoldersDoNotOverlap(folderPaths, id);
+    if (folderPaths !== undefined || (dto.readOnly && !existing.readOnly)) {
+      const paths = folderPaths ?? (await this.libraryRepo.findFoldersByLibrary(id)).map((folder) => folder.path);
+      await this.assertFoldersDoNotOverlap(paths, id, dto.readOnly ?? existing.readOnly);
+    }
     const icon = fields.icon !== undefined ? normalizeIconValue(fields.icon) : normalizeIconValue(existing.icon);
     if (!icon) {
       throw new BadRequestException('Icon is required');
@@ -311,7 +344,10 @@ export class LibraryService {
       fields.icon = icon;
     }
 
-    const [updated] = await this.libraryRepo.update(id, fields);
+    const modeChanged = fields.readOnly !== undefined && fields.readOnly !== existing.readOnly;
+    if (!modeChanged) delete fields.readOnly;
+    const save = () => this.libraryRepo.update(id, { ...fields, ...magazineFields });
+    const [updated] = modeChanged ? await this.changeFileMode(id, fields.readOnly!, save) : await save();
     if (dto.autoScanCronExpression !== undefined) this.scanScheduler.syncSchedule(id, dto.autoScanCronExpression);
 
     if (folderPaths !== undefined) {
@@ -320,7 +356,12 @@ export class LibraryService {
       const nextPaths = new Set(folderPaths);
 
       const toRemove = existingFolders.filter((f) => !nextPaths.has(f.path));
+      const afterFoldersRemoved = await this.lifecycle.prepareFoldersRemove(
+        id,
+        toRemove.map((f) => f.id),
+      );
       await Promise.all(toRemove.map((f) => this.libraryRepo.deleteFolder(f.id)));
+      await afterFoldersRemoved();
 
       const toAdd = folderPaths.filter((path) => !existingPaths.has(path));
       if (toAdd.length > 0) {
@@ -333,19 +374,13 @@ export class LibraryService {
 
     const watchChanged = dto.watch !== undefined && dto.watch !== existing.watch;
     const nextWatch = dto.watch ?? existing.watch;
-    if (watchChanged) {
-      if (nextWatch) {
-        await this.fileWatcherService.startWatcher(
-          id,
-          folders.map((f) => f.path),
-        );
-      } else {
-        await this.fileWatcherService.stopWatcher(id);
-      }
-    } else if (nextWatch && folderPaths !== undefined) {
+    if (watchChanged && !nextWatch) {
+      await this.fileWatcherService.stopWatcher(id);
+    } else if (nextWatch && (watchChanged || folderPaths !== undefined || modeChanged)) {
       await this.fileWatcherService.startWatcher(
         id,
         folders.map((f) => f.path),
+        updated.readOnly,
       );
     }
 
@@ -356,7 +391,18 @@ export class LibraryService {
     return { ...normalizeLibraryOrganizationMode(updated), folders };
   }
 
+  private async changeFileMode<T>(id: number, readOnly: boolean, save: () => Promise<T>): Promise<T> {
+    const release = this.libraryGate.tryAcquire(id, 'file_mode_change');
+    if (!release) throw new ConflictException({ errorCode: 'LIBRARY_BUSY', message: 'Wait for the active library operation to finish.' });
+    try {
+      return await libraryFilePolicy.change(id, readOnly, save);
+    } finally {
+      release();
+    }
+  }
+
   async remove(id: number) {
+    using roots = libraryFilePolicy.beginRootChange(id);
     const [existing] = await this.libraryRepo.findById(id);
     if (!existing) throw new NotFoundException('Library not found');
     // Held for the whole delete, so a scan, move, rename or merge cannot start on rows and files
@@ -374,7 +420,9 @@ export class LibraryService {
     try {
       await this.fileWatcherService.stopWatcher(id);
       const bookRows = await this.libraryRepo.findBookIdsByLibrary(id);
+      const afterDelete = await this.lifecycle.prepareLibraryDelete({ id, name: existing.name });
       await this.libraryRepo.delete(id);
+      await afterDelete();
       this.scannerService.forgetLibraryRoots();
       this.readingAttemptEvents.notifyChanged(null);
       this.scanScheduler.removeSchedule(id);
@@ -469,11 +517,9 @@ export class LibraryService {
     }
     const lastScans = await this.scannerService.getLatestScans(libraryIds);
 
-    return libraryIds.map((libraryId) => ({
+    return Array.from(stats, ([libraryId, libraryStats]) => ({
       libraryId,
-      totalBooks: stats.get(libraryId)?.totalBooks ?? 0,
-      totalSizeBytes: stats.get(libraryId)?.totalSizeBytes ?? 0,
-      formatCounts: stats.get(libraryId)?.formatCounts ?? {},
+      ...libraryStats,
       lastScan: lastScans.get(libraryId) ?? null,
     }));
   }
@@ -531,6 +577,7 @@ export class LibraryService {
     const [library] = await this.libraryRepo.findById(libraryId);
     if (!library) throw new NotFoundException('Library not found');
 
+    if (!dryRun) libraryFilePolicy.assertWritable(libraryId, library.readOnly);
     if (!dryRun && !library.fileWriteEnabled) {
       throw new BadRequestException('Metadata file write is not enabled for this library.');
     }
@@ -590,12 +637,32 @@ export class LibraryService {
    * library already has are not re-checked: a library saved before this rule keeps saving until an
    * admin moves its folders apart, and the scanner settles who owns what in the meantime.
    */
-  private async assertFoldersDoNotOverlap(paths: string[], libraryId?: number): Promise<void> {
+  private async assertFoldersDoNotOverlap(paths: string[], libraryId?: number, readOnly = false): Promise<void> {
     const existing = await this.libraryRepo.findAllFolderPaths();
     const current = new Set(existing.filter((folder) => folder.libraryId === libraryId).map((folder) => folder.path));
     const otherLibraries = existing.filter((folder) => folder.libraryId !== libraryId);
 
+    const protectedRoots = await Promise.all(
+      otherLibraries
+        .filter((folder) => readOnly || folder.readOnly)
+        .map(async (folder) => ({
+          ...folder,
+          canonical: await canonicalizeWithExistingAncestor(folder.path),
+        })),
+    );
     for (const path of paths) {
+      if (readOnly || protectedRoots.length) {
+        const canonical = await canonicalizeWithExistingAncestor(path);
+        if (
+          protectedRoots.some((folder) => pathsOverlap(canonical, folder.canonical)) ||
+          (readOnly && pathsOverlap(canonical, await canonicalizeWithExistingAncestor(this.appDataPath)))
+        ) {
+          throw new ConflictException({
+            message: 'Read-only library folders must be separate from application data and other libraries.',
+            errorCode: 'LIBRARY_FOLDER_OVERLAP',
+          });
+        }
+      }
       if (current.has(path)) continue;
       const inAnotherLibrary = otherLibraries.find((folder) => pathsOverlap(path, folder.path));
       const inThisLibrary = paths.find((other) => other !== path && pathsOverlap(path, other));
@@ -610,6 +677,7 @@ export class LibraryService {
         },
       });
     }
+    await this.lifecycle.assertFolderPathsAllowed(readOnly ? paths : paths.filter((path) => !current.has(path)));
   }
 
   private async cleanupCoverDirectories(bookIds: number[]): Promise<void> {

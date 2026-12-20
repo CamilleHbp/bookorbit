@@ -15,6 +15,8 @@ import type {
 } from '@bookorbit/types';
 
 import { DB } from '../../db';
+import { workKeySql } from '../../db/book-work-key';
+import { postgresTimeZone } from '../../db/postgres-timezone';
 import * as schema from '../../db/schema';
 import {
   audiobookProgress,
@@ -25,6 +27,7 @@ import {
   bookGenres,
   bookMetadata,
   books,
+  bookSeries,
   genres,
   libraries,
   readingProgress,
@@ -35,6 +38,7 @@ import {
   userReadingDailyStats,
 } from '../../db/schema';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
+import { magazineIssue, magazineIssueColumns } from '../../common/utils/published-date-precision.utils';
 import { toDateKeyInTimeZone } from '../../common/utils/timezone.utils';
 import { computeLongestStreak, computeStreakData, resolveResumeModes } from './dashboard-widget.calculations';
 import type { ResumeModeFile } from './dashboard-widget.calculations';
@@ -197,11 +201,13 @@ export class DashboardWidgetRepository {
         fileFormat: bookFiles.format,
         primaryFileId: books.primaryFileId,
         formatPriority: libraries.formatPriority,
+        ...magazineIssueColumns,
       })
       .from(userBookStatus)
       .innerJoin(books, eq(books.id, userBookStatus.bookId))
       .innerJoin(libraries, eq(libraries.id, books.libraryId))
       .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
+      .leftJoin(bookSeries, eq(bookSeries.id, bookMetadata.seriesId))
       .leftJoin(bookFiles, eq(bookFiles.id, books.primaryFileId))
       .leftJoin(readingProgress, and(isNotNull(bookFiles.id), eq(readingProgress.bookFileId, bookFiles.id), eq(readingProgress.userId, userId)))
       .leftJoin(audiobookProgress, and(eq(audiobookProgress.bookId, books.id), eq(audiobookProgress.userId, userId)))
@@ -266,6 +272,7 @@ export class DashboardWidgetRepository {
       fileId: row.fileId ?? null,
       fileFormat: row.fileFormat ?? null,
       ...resolveResumeModes(filesByBookId.get(row.bookId) ?? [], row.primaryFileId, row.formatPriority as string[] | null),
+      ...magazineIssue(row),
     }));
 
     return { books: result };
@@ -332,7 +339,7 @@ export class DashboardWidgetRepository {
     timeZone: string,
     limit: number,
   ): Promise<Array<{ bookId: number; seconds: number; days: number; endProgress: number | null; firstDay: string; lastDay: string }>> {
-    const localDay = sql`(${readingSessions.startedAt} at time zone ${timeZone})::date`;
+    const localDay = sql`(${readingSessions.startedAt} at time zone ${postgresTimeZone(timeZone)})::date`;
     return this.db
       .select({
         bookId: readingSessions.bookId,
@@ -372,7 +379,9 @@ export class DashboardWidgetRepository {
         .select({ count: sql<number>`count(distinct ${bookMetadata.seriesId})::int` })
         .from(bookMetadata)
         .innerJoin(books, eq(books.id, bookMetadata.bookId))
-        .where(and(isNotNull(bookMetadata.seriesId), libraryFilter, ...cfClauses)),
+        // Magazines have a page of their own, and the Series page this number leads to leaves them out.
+        .innerJoin(bookSeries, and(eq(bookSeries.id, bookMetadata.seriesId), eq(bookSeries.kind, 'books')))
+        .where(and(libraryFilter, ...cfClauses)),
       this.db
         .select({ total: sql<number>`coalesce(sum(${bookFiles.sizeBytes}), 0)::bigint` })
         .from(bookFiles)
@@ -428,6 +437,7 @@ export class DashboardWidgetRepository {
     const cfClauses = this.getContentFilterClauses(contentFilters);
     const rows = await this.db
       .select({
+        annotationId: annotations.id,
         text: annotations.text,
         note: annotations.note,
         bookTitle: bookMetadata.title,
@@ -456,6 +466,7 @@ export class DashboardWidgetRepository {
     if (!row) return null;
 
     return {
+      annotationId: row.annotationId,
       text: row.text,
       note: row.note,
       bookTitle: row.bookTitle,
@@ -478,6 +489,7 @@ export class DashboardWidgetRepository {
     const cfClauses = this.getContentFilterClauses(contentFilters);
     const rows = await this.db
       .selectDistinctOn([annotations.bookId], {
+        annotationId: annotations.id,
         text: annotations.text,
         note: annotations.note,
         bookTitle: bookMetadata.title,
@@ -503,6 +515,7 @@ export class DashboardWidgetRepository {
       .limit(limit);
 
     return rows.map((row) => ({
+      annotationId: row.annotationId,
       text: row.text,
       note: row.note,
       bookTitle: row.bookTitle,
@@ -558,8 +571,9 @@ export class DashboardWidgetRepository {
     const libFilter = inArray(books.libraryId, accessibleLibraryIds);
     const presentFilter = eq(books.status, 'present');
 
+    const readWorks = sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int`;
     const authorCountsSubq = this.db
-      .select({ c: sql<number>`count(${userBookStatus.bookId})::int`.as('c') })
+      .select({ c: readWorks.as('c') })
       .from(userBookStatus)
       .innerJoin(books, eq(books.id, userBookStatus.bookId))
       .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
@@ -611,12 +625,12 @@ export class DashboardWidgetRepository {
         ),
       this.db.select({ count: sql<number>`coalesce(max(${authorCountsSubq.c}), 0)::int` }).from(authorCountsSubq),
       this.db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ count: readWorks })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
         .where(and(eq(userBookStatus.userId, userId), eq(userBookStatus.status, 'read'), libFilter, presentFilter, ...cfClauses)),
       this.db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ count: readWorks })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
         .innerJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
@@ -937,13 +951,13 @@ export class DashboardWidgetRepository {
     const cfClauses = this.getContentFilterClauses(contentFilters);
     const libFilter = inArray(books.libraryId, accessibleLibraryIds);
     const presentFilter = eq(books.status, 'present');
-    const localStartHour = sql<number>`extract(hour from (${readingSessions.startedAt} at time zone ${timeZone}))::int`;
+    const localStartHour = sql<number>`extract(hour from (${readingSessions.startedAt} at time zone ${postgresTimeZone(timeZone)}))::int`;
 
     const [[statsRow], [genreRow], dailyRows, [peakRow], [knownSpeedRow], [unknownSpeedRow]] = await Promise.all([
       this.db
         .select({
           avg: sql<number>`coalesce(avg(${bookMetadata.pageCount}), 0)::int`,
-          total: sql<number>`count(*)::int`,
+          total: sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int`,
         })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
@@ -1159,7 +1173,7 @@ export class DashboardWidgetRepository {
         .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
         .where(and(readFilter, libFilter, presentFilter, ...cfClauses)),
       this.db
-        .select({ count: sql<number>`count(*)::int` })
+        .select({ count: sql<number>`count(distinct ${workKeySql(userBookStatus.bookId)})::int` })
         .from(userBookStatus)
         .innerJoin(books, eq(books.id, userBookStatus.bookId))
         .where(and(readFilter, libFilter, presentFilter, ...cfClauses)),

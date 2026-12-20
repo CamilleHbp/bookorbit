@@ -11,6 +11,7 @@ import type {
 } from '@bookorbit/types';
 import { KoreaderDeviceDirectoryService } from '../../common/koreader-devices/koreader-device-directory.service';
 import type { RequestUser } from '../../common/types/request-user';
+import { isMeaningfulReadingSession, MIN_MEANINGFUL_READING_SECONDS, OPENING_PROGRESS_PERCENT } from '../../common/utils/progress-threshold.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { resolveTimeZone } from '../../common/utils/timezone.utils';
 import { BookService } from '../book/book.service';
@@ -93,13 +94,19 @@ export class ReadingSessionService {
 
       if (result.kind === 'saved') {
         this.userStatistics.invalidateUser(user.id);
-        const meaningfulActivity = durationSeconds >= 300 || (dto.progressDelta ?? 0) >= 1;
-        if (meaningfulActivity && file && dto.endProgress != null) {
+        if (file && dto.endProgress != null && isMeaningfulReadingSession(durationSeconds, dto.progressDelta)) {
+          const startProgress = dto.endProgress - (dto.progressDelta ?? 0);
+          // A short session can report a large gain when the reader restores a saved position.
+          const openingSession =
+            durationSeconds >= MIN_MEANINGFUL_READING_SECONDS &&
+            startProgress >= 0 &&
+            startProgress <= OPENING_PROGRESS_PERCENT &&
+            startProgress < dto.endProgress;
           await this.bookService.autoUpdateReadStatusForProgress(user.id, file, dto.endProgress, {
             origin: source === 'koreader' ? 'koreader' : 'bookorbit',
             occurredAt: endedAt,
             timeZone: this.resolveUserTimeZone(user),
-            meaningfulActivity: true,
+            openingSession,
           });
         }
         this.achievementEvents.emit(ACHIEVEMENT_EVENT_READING_SESSION_SAVED, {

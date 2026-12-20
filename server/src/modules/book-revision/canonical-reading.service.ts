@@ -115,6 +115,7 @@ export class CanonicalReadingService {
         previous: state.anchor,
         percentage,
         nativeCompatible,
+        readingThreshold: file.readingThreshold,
         finishThreshold: file.finishThreshold,
       });
       return { resetGeneration: state.resetGeneration, anchor, outcome: 'accepted' };
@@ -168,6 +169,7 @@ export class CanonicalReadingService {
         bookId: schema.bookFiles.bookId,
         currentRevisionId: schema.bookFiles.currentRevisionId,
         sha256: schema.bookFiles.sha256,
+        readingThreshold: schema.libraries.readingThreshold,
         finishThreshold: schema.libraries.markAsFinishedPercentComplete,
       })
       .from(schema.bookFiles)

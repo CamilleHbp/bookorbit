@@ -4,11 +4,18 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { READ_ALOUD_WORKER_PROTOCOL, type ReadAloudErrorCode, type ReadAloudWorkerError, type ReadAloudWorkerHealth } from "@bookorbit/types";
+import {
+  READ_ALOUD_MODELS,
+  READ_ALOUD_WORKER_PROTOCOL,
+  type ReadAloudErrorCode,
+  type ReadAloudWorkerError,
+  type ReadAloudWorkerHealth,
+} from "@bookorbit/types";
 import type { ConfiguredCtcDevice, DeviceCheck, ResolvedCtcDevice } from "./accelerator.js";
 import { workerTmpDir, type WorkerConfig } from "./config.js";
 import { JobRegistry, freeBytes, type RegistryOptions } from "./jobs.js";
 import { errorClass, errorMessage, logLine } from "./log.js";
+import { toRemotePath } from "./path-map.js";
 import { RequestError, within } from "./paths.js";
 import { isJobId, validateRequest } from "./validation.js";
 
@@ -78,11 +85,13 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
       device: options.device,
       configuredDevice: options.configuredDevice,
       deviceCheck: options.deviceCheck,
-      libraryRoots: await registry.libraryRoots(),
-      workRoot: options.config.workRoot,
+      // Reported the way the server names them, since it compares these with its own library paths.
+      libraryRoots: (await registry.libraryRoots()).map((root) => toRemotePath(root, options.config.pathMap)),
+      workRoot: toRemotePath(options.config.workRoot, options.config.pathMap),
       freeBytes: await (options.freeBytes ?? freeBytes)(options.config.workRoot),
       platform: process.platform,
       architecture: process.arch,
+      models: [...READ_ALOUD_MODELS],
     };
     return sendJson(response, 200, health);
   }

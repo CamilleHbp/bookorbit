@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import { tmpdir } from 'os';
 import { EMPTY_CONTENT_FILTER_RULES, Permission, type AccessLevel } from '@bookorbit/types';
 import type { RequestUser } from '../../common/types/request-user';
+import { BookChangesService } from '../../common/book-changes/book-changes.service';
 import { LibraryScopeRepository } from '../../common/library-scope/library-scope.repository';
 import { LibraryScopeService } from '../../common/library-scope/library-scope.service';
 import { LibraryService } from '../library/library.service';
@@ -80,11 +81,13 @@ async function createContext(role: AccessLevel | null = 'viewer') {
     updateMetadataFields: vi.fn(),
     updateAddedAt: vi.fn(),
     bulkUpdateMetadataFields: vi.fn(),
+    touchUpdatedAt: vi.fn(),
     bulkSetRating: vi.fn(),
     findCoverSourceFilesByBookIds: vi.fn().mockResolvedValue([]),
     findProgress: vi.fn().mockResolvedValue(null),
     upsertProgress: vi.fn(),
     findFileById: vi.fn().mockResolvedValue({ id: 10, bookId: 1, libraryId: 7 }),
+    moveBookFilePath: vi.fn(),
     findProgressByBook: vi.fn().mockResolvedValue(0),
   };
   const metadata = { replaceAuthors: vi.fn(), replaceTags: vi.fn(), replaceGenres: vi.fn(), downloadAndSaveCover: vi.fn() };
@@ -110,6 +113,7 @@ async function createContext(role: AccessLevel | null = 'viewer') {
     [BookEmbedderService, { embedBook: vi.fn().mockResolvedValue(undefined) }],
     [MetadataScoreService, score],
     [AchievementEventsService, { emit: vi.fn() }],
+    [BookChangesService, { notify: vi.fn() }],
     [AudiobookEbookProgressSyncService, { syncFromEbookProgress: vi.fn(), advanceNarrationToText: vi.fn() }],
     [UserBookStatusService, { autoUpdate: vi.fn(), findOne: vi.fn() }],
     [ConfigService, { get: vi.fn().mockReturnValue(tmpdir()) }],
@@ -171,8 +175,15 @@ const bulkWrites: { name: string; run: (ctx: Context, ids: number[]) => Promise<
     name: 'edit metadata',
     run: ({ service }, ids) => service.bulkEditMetadata(ids, Object.assign(new BulkEditFieldsDto(), { publisher: { value: 'Changed' } }), user),
   },
-  { name: 'refresh metadata', run: ({ service }, ids) => service.bulkRefreshMetadata(ids, user) },
+  // The bulk run routes (refresh, re-extract, embed) resolve the selection this way before creating a run.
+  { name: 'bulk run selection', run: ({ service }, ids) => service.resolveSelectionToIds({ bookIds: ids }, user, 'editor') },
   { name: 'regenerate covers', run: ({ service }, ids) => service.bulkReExtractCover(ids, user) },
+];
+
+const bulkRunItems: { name: string; run: (ctx: Context, id: number) => Promise<unknown> }[] = [
+  { name: 'refresh metadata', run: ({ service }, id) => service.refreshMetadataBulkItem(id, user) },
+  { name: 'regenerate covers', run: ({ service }, id) => service.reExtractCoverBulkItem(id, user) },
+  { name: 'embed audiobook cover', run: ({ service }, id) => service.embedAudioCoverBulkItem(id, user) },
 ];
 
 function expectNoWrites(ctx: Context) {
@@ -181,6 +192,7 @@ function expectNoWrites(ctx: Context) {
     ctx.bookRepo.updateMetadataFields,
     ctx.bookRepo.updateAddedAt,
     ctx.bookRepo.bulkUpdateMetadataFields,
+    ctx.bookRepo.moveBookFilePath,
     ctx.metadata.replaceAuthors,
     ctx.metadata.replaceTags,
     ctx.metadata.replaceGenres,
@@ -227,7 +239,7 @@ describe('library roles for book metadata writes', () => {
   ])('keeps personal ratings separate from shared metadata effects for $role and $ids', async ({ role, ids, rating }) => {
     const ctx = await context(role);
     await ctx.service.bulkSetRating(ids, rating, user);
-    expect(ctx.bookRepo.bulkSetRating).toHaveBeenCalledWith(ids, rating, user.id);
+    expect(ctx.bookRepo.bulkSetRating).toHaveBeenCalledWith(ids, rating, user.id, undefined);
     expectNoWrites(ctx);
     expect(ctx.score.calculateAndSaveMany).not.toHaveBeenCalled();
   });
@@ -242,6 +254,12 @@ describe('library roles for book metadata writes', () => {
   it.each(bulkWrites)('rejects a mixed editor/viewer batch before $name writes anything', async ({ run }) => {
     const ctx = await context();
     await expect(run(ctx, [2, 1])).rejects.toThrow(ForbiddenException);
+    expectNoWrites(ctx);
+  });
+
+  it.each(bulkRunItems)('passes over a viewer-only book in a bulk $name run without writing', async ({ run }) => {
+    const ctx = await context();
+    await expect(run(ctx, 1)).resolves.toEqual(expect.objectContaining({ status: 'skipped', code: 'no-access' }));
     expectNoWrites(ctx);
   });
 
@@ -287,7 +305,7 @@ describe('library roles for book metadata writes', () => {
   it('validates every library once for bulk locks and deduplicates book IDs', async () => {
     const ctx = await context('editor');
     await ctx.service.bulkSetMetadataLock([1, 2, 3, 1], true, user);
-    expect(ctx.bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, 2, 3]);
+    expect(ctx.bookRepo.findLibraryIdsByBookIds).toHaveBeenCalledWith([1, 2, 3], user.contentFilters);
     expect(ctx.scopeRepo.findGrantedLevel.mock.calls).toEqual([
       [user.id, 7],
       [user.id, 8],

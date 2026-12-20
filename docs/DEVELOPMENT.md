@@ -17,7 +17,7 @@ graph LR
     DB["PostgreSQL<br/><small>Drizzle ORM</small>"]
     WS["WebSocket<br/><small>Socket.IO</small>"]
     Types["Shared Types<br/><small>@bookorbit/types</small>"]
-    Worker["Read-aloud worker<br/><small>STAlign + QuartzNet</small>"]
+    Worker["Read-aloud worker<br/><small>STAlign + QuartzNet/MMS</small>"]
 
     Client -- "HTTP (fetch)" --> Server
     Client <-. "real-time events" .-> WS
@@ -65,7 +65,7 @@ bookorbit/
 │   └── types/               # Shared TypeScript types
 │       └── src/             # Exported via @bookorbit/types
 ├── workers/
-│   └── read-aloud/          # Optional STAlign and QuartzNet worker
+│   └── read-aloud/          # Optional STAlign worker (QuartzNet and MMS)
 ├── scripts/                 # Bootstrap, DB reset, E2E orchestration
 ├── docker/                  # Postgres init scripts (extensions)
 ├── .github/                 # CI workflows, PR/issue templates
@@ -79,12 +79,14 @@ bookorbit/
 ## Prerequisites
 
 - **Node.js** >= 24 - [nodejs.org](https://nodejs.org)
-- **pnpm** >= 9 - `npm install -g pnpm` (or see [pnpm.io](https://pnpm.io/installation))
+- **pnpm** >= 12 - `npm install -g pnpm` (or see [pnpm.io](https://pnpm.io/installation))
 - **Docker** - [docs.docker.com/get-started/get-docker](https://docs.docker.com/get-started/get-docker/)
 
 ---
 
 ## First-Time Setup
+
+For an existing Bookworm volume, set `DEV_POSTGRES_IMAGE=pgvector/pgvector:pg18-bookworm` in the repository root `.env` before running `pnpm setup`, `pnpm db:up` or local E2E suites. Remove the override when ready to [switch to Trixie and check the collation](POSTGRES_COLLATION.md). Use `docker compose -f docker-compose.dev.yml` for database commands and stop the native dev server during maintenance.
 
 ### Option A: One Command
 
@@ -241,6 +243,7 @@ These are the variables you are most likely to need during development. See `ser
 | `APP_URL`             | Base URL for email links             | `http://localhost:6263`                                   |
 | `SWAGGER_ENABLED`     | Serve Swagger UI and OpenAPI JSON    | `false`                                                   |
 | `DISABLE_LOCAL_AUTH`  | Disable password authentication      | `false`                                                   |
+| `AI_ENCRYPTION_KEY`   | Encrypts AI provider keys            | unset; see [AI_PROVIDERS.md](AI_PROVIDERS.md)             |
 
 For a native server accessible only on this machine, set `HOST=127.0.0.1` in `server/.env`. `HOST` accepts an IPv4 or IPv6 address without a port or brackets, such as `::1` for IPv6 loopback. An unset or blank value keeps the existing `0.0.0.0` default. `PORT` continues to select the listen port.
 

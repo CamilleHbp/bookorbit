@@ -1,17 +1,31 @@
+import type { IssueNameReading } from "./periodical";
+import type { SeriesUnit } from "./series-unit";
+
 export const REGEX_METADATA_LIMITS = {
   rules: 20,
   patternLength: 2048,
   pathLength: 4096,
 } as const;
 
-export const REGEX_METADATA_GROUPS = ["title", "author", "authors", "series", "seriesIndex", "publishedYear", "publishedDate"] as const;
+export const REGEX_METADATA_GROUPS = [
+  "title",
+  "author",
+  "authors",
+  "series",
+  "seriesIndex",
+  "unit",
+  "volumeIndex",
+  "publishedYear",
+  "publishedDate",
+  "issue",
+] as const;
 
 export interface RegexMetadataRule {
   pattern: string;
   flags: string;
 }
 
-export const REGEX_METADATA_PRESETS = ["folder_series"] as const;
+export const REGEX_METADATA_PRESETS = ["folder_series", "magazines"] as const;
 export type RegexMetadataPreset = (typeof REGEX_METADATA_PRESETS)[number];
 
 export interface RegexMetadataConfig {
@@ -28,8 +42,17 @@ export interface RegexMetadataFields {
   authors?: string[];
   seriesName?: string;
   seriesIndex?: string;
+  /** From the `unit` group: the marker before the number (`v`, `Ch.`, `#`), classified. */
+  seriesUnit?: SeriesUnit;
+  /** From the `volumeIndex` group: the volume a chapter or issue belongs to (`v03 c012` gives 3). */
+  seriesVolumeIndex?: string;
   publishedYear?: number;
   publishedDate?: string;
+  /**
+   * From the `issue` group: the part of the path that names a magazine issue, read for its date,
+   * number and name. It makes the book an issue and its series a magazine.
+   */
+  issue?: IssueNameReading;
 }
 
 export type RegexMetadataDiagnosticCode =
@@ -100,15 +123,31 @@ const RUN_YEAR_FILE_SERIES = String.raw`^(?:.*?/)??(?<runParent>[^/]+)/(?:vol(?:
 // Also skips markers inside brackets, where "(v2)" is a release version and "(c2004)" a copyright year.
 const BEFORE_MARKER = String.raw`(?<![\p{L}\p{N}(\[])`;
 const NUMBER = String.raw`0*(?<seriesIndex>\d+(?:[.,]\d+)?)(?![\p{L}\p{N}])`;
-const CHAPTER_OR_ISSUE = String.raw`[^/]*?(?:${BEFORE_MARKER}(?:c|ch|chap|chapter|chapitre|cap|capitulo|issue|no|nr|n°)\.?[\s_-]*(?!(?:19|20)\d{2}(?!\d))|#\s*|第\s*)${NUMBER}[^/]*$`;
-const VOLUME_THEN_ISSUE = String.raw`[^/]*?${BEFORE_MARKER}(?:v|vol|volume)\.?[\s_-]*\d+[\s_]+(?:#\s*)?${NUMBER}[^/]*$`;
-const VOLUME = String.raw`[^/]*?${BEFORE_MARKER}(?:t|tome|tomo|v|vol|volume|band|book|livre|libro)\.?[\s_-]*${NUMBER}[^/]*$`;
-const CJK_CHAPTER = String.raw`[^/]*?(?<!\p{N})0*(?<seriesIndex>\d+(?:\.\d+)?)\s*(?:話|话|화|회|章)[^/]*$`;
-const CJK_VOLUME = String.raw`[^/]*?(?<!\p{N})0*(?<seriesIndex>\d+(?:\.\d+)?)\s*(?:巻|卷|권|冊|册)[^/]*$`;
+// The marker before the number lands in `unit`; a volume number ahead of it ("v03 c012") in `volumeIndex`.
+const VOLUME_BEFORE_MARKER = String.raw`(?:${BEFORE_MARKER}(?:v|vol|volume|t|tome)\.?[\s_-]*0*(?<volumeIndex>\d+(?:\.\d+)?)[\s_-]+)?`;
+// "第3巻" is volume 3: that 第 is left to the CJK volume rule.
+const MARKED_NUMBER = String.raw`(?<unit>${BEFORE_MARKER}(?:c|ch|chap|chapter|chapitre|cap|capitulo|issue|no|nr|n°)\.?[\s_-]*(?!(?:19|20)\d{2}(?!\d))|#\s*|第\s*(?!\d+(?:[.,]\d+)?\s*(?:巻|卷|권|冊|册)))${NUMBER}[^/]*$`;
+const CHAPTER_OR_ISSUE = String.raw`[^/]*?${VOLUME_BEFORE_MARKER}${MARKED_NUMBER}`;
+// No marker before the second number: a captured volume number makes it an issue.
+const VOLUME_THEN_ISSUE = String.raw`[^/]*?${BEFORE_MARKER}(?:v|vol|volume)\.?[\s_-]*0*(?<volumeIndex>\d+)[\s_]+(?<unit>#\s*)?${NUMBER}[^/]*$`;
+const VOLUME = String.raw`[^/]*?${BEFORE_MARKER}(?<unit>t|tome|tomo|v|vol|volume|band|book|livre|libro)\.?[\s_-]*${NUMBER}[^/]*$`;
+const CJK_CHAPTER = String.raw`[^/]*?(?<!\p{N})0*(?<seriesIndex>\d+(?:\.\d+)?)\s*(?<unit>話|话|화|회|章)[^/]*$`;
+const CJK_VOLUME = String.raw`[^/]*?(?<!\p{N})0*(?<seriesIndex>\d+(?:\.\d+)?)\s*(?<unit>巻|卷|권|冊|册)[^/]*$`;
 // Needs punctuation after the number, so "100 Bullets 050" is not read as number 100.
 const LEADING_NUMBER = String.raw`0*(?<seriesIndex>(?!(?:19|20)\d{2}(?!\d))\d{1,4}(?:\.\d+)?)(?:\s*[-\u2013_.)\]]\s*(?!\d)[^/]*)?$`;
 const TRAILING_NUMBER = String.raw`[^/]*?[\s_]0*(?<seriesIndex>(?!(?:19|20)\d{2}(?!\d))\d{1,4}(?:\.\d+)?)(?![\p{L}\p{N}])(?:\s*[\[(][^\]()/]*[\])])*(?:\s+-\s[^/]*)?\s*$`;
 const ANY_FILE = String.raw`[^/]+$`;
+
+/**
+ * A run folder inside the series folder, "Volume 2 (2011)" or "Doom Patrol v2 (1987)", names the
+ * volume its issues restart in. The file's own volume number wins, so these rules only take files
+ * that name none. A bare number needs the folder's run year as well: a manga "Vol. 01/Name 01"
+ * folder holds volume 1 itself, not its first issue.
+ */
+const RUN_FOLDER_NUMBER = String.raw`(?:\k<series>[\s._-]*)?(?:vol(?:ume)?|tome|tomo|band|v)\.?[\s_-]*0*(?<volumeIndex>\d+)(?![\p{L}\p{N}])`;
+const RUN_FOLDER = String.raw`${SERIES_FOLDER}${RUN_FOLDER_NUMBER}[^/]*/`;
+const RUN_YEAR_FOLDER = String.raw`${SERIES_FOLDER}${RUN_FOLDER_NUMBER}[^/]*?\((?:19|20)\d{2}\)[^/]*/`;
+const NAMES_NO_VOLUME = String.raw`(?![^/]*?${BEFORE_MARKER}(?:v|vol|volume|t|tome)\.?[\s_-]*\d)`;
 
 /**
  * Rules for the layout Komga and Kavita use, one folder per series and one file per volume,
@@ -120,6 +159,9 @@ export const FOLDER_SERIES_REGEX_METADATA: RegexMetadataConfig = {
     RUN_YEAR_FILE_SERIES + CHAPTER_OR_ISSUE,
     RUN_YEAR_FILE_SERIES + TRAILING_NUMBER,
     SPECIALS_IN_SERIES,
+    RUN_FOLDER + NAMES_NO_VOLUME + String.raw`[^/]*?` + MARKED_NUMBER,
+    RUN_YEAR_FOLDER + NAMES_NO_VOLUME + LEADING_NUMBER,
+    RUN_YEAR_FOLDER + NAMES_NO_VOLUME + TRAILING_NUMBER,
     FOLDER_SERIES + CHAPTER_OR_ISSUE,
     FOLDER_SERIES + VOLUME_THEN_ISSUE,
     FOLDER_SERIES + VOLUME,
@@ -131,12 +173,30 @@ export const FOLDER_SERIES_REGEX_METADATA: RegexMetadataConfig = {
   ].map((pattern) => ({ pattern, flags: "iu" })),
 };
 
+/**
+ * Magazines and newspapers: the whole path is one issue's name. `readIssuePath` finds the magazine's
+ * folder and reads dates in many spellings, which patterns cannot do.
+ */
+export const MAGAZINES_REGEX_METADATA: RegexMetadataConfig = {
+  preset: "magazines",
+  rules: [{ pattern: "^(?<issue>.+)$", flags: "u" }],
+};
+
+export function isMagazinesRegexMetadata(config: RegexMetadataConfig | null | undefined): boolean {
+  const [rule] = MAGAZINES_REGEX_METADATA.rules;
+  return (
+    !!config &&
+    (config.preset === "magazines" ||
+      (config.rules?.length === 1 && config.rules[0]!.pattern === rule!.pattern && config.rules[0]!.flags === rule!.flags))
+  );
+}
+
 export function isFolderSeriesRegexMetadata(config: RegexMetadataConfig | null | undefined): boolean {
   const preset = FOLDER_SERIES_REGEX_METADATA.rules;
   return (
     !!config &&
     (config.preset === "folder_series" ||
-      (config.rules.length === preset.length &&
+      (config.rules?.length === preset.length &&
         config.rules.every((rule, index) => rule.pattern === preset[index]!.pattern && rule.flags === preset[index]!.flags)))
   );
 }
@@ -144,6 +204,7 @@ export function isFolderSeriesRegexMetadata(config: RegexMetadataConfig | null |
 /** The rules to run for a saved config: a preset's current rules, or the config's own. */
 export function resolveRegexMetadataConfig(config: RegexMetadataConfig | null | undefined): RegexMetadataConfig | null {
   if (!config) return null;
+  if (isMagazinesRegexMetadata(config)) return { preset: "magazines", rules: MAGAZINES_REGEX_METADATA.rules.map((rule) => ({ ...rule })) };
   if (isFolderSeriesRegexMetadata(config)) return { preset: "folder_series", rules: FOLDER_SERIES_REGEX_METADATA.rules.map((rule) => ({ ...rule })) };
   return config;
 }

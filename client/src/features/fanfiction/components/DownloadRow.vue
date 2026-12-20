@@ -80,8 +80,7 @@ function inspectMember(row: FanfictionDownloadRow) {
       :aria-describedby="activityMessage ? `${id}-activity` : undefined"
     />
     <p v-if="freshness" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-      <span>{{ freshness }}</span
-      ><span v-if="connected">{{ t('fanfiction.liveActivity.connected') }}</span>
+      <span>{{ freshness }}</span><span v-if="connected">{{ t('fanfiction.liveActivity.connected') }}</span>
     </p>
     <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
       <span v-if="progress?.totalChapters">{{

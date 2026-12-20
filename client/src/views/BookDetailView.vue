@@ -22,6 +22,7 @@ import { useCoverVersions } from '@/features/book/composables/useCoverVersions'
 import { useCoverTint } from '@/features/book/composables/useCoverTint'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import EntityNotFound from '@/components/EntityNotFound.vue'
+import { prefetchPdfReader } from '@/features/reader/pdf-v4/prefetch-pdf-reader'
 
 const loadReadingLogTab = () => import('@/features/book/components/detail/tabs/ReadingLogTab.vue')
 const loadHighlightsTab = () => import('@/features/book/components/detail/tabs/HighlightsTab.vue')
@@ -53,12 +54,18 @@ provide(
 )
 
 const bookId = computed(() => Number(route.params.bookId))
+const annotationId = computed(() => {
+  const raw = route.query.annotationId
+  if (typeof raw !== 'string' || !/^[1-9]\d{0,9}$/.test(raw)) return undefined
+  const id = Number(raw)
+  return id <= 2_147_483_647 ? id : undefined
+})
 const tab = computed(() => {
   const requested = normalizeBookDetailTab(route.query.tab)
   return requested === 'edit' && detail.value && !canEditMetadata.value ? 'details' : requested
 })
 
-const { detail, loading, notFound, mergedInto, fetch } = useBookDetail()
+const { detail, loading, notFound, mergedInto, fetch } = useBookDetail({ deferReadAloudSync: true })
 const canEditMetadata = computed(() => hasLibraryPermission('library_edit_metadata', detail.value?.libraryId, 'editor'))
 const parentLibrary = computed(() =>
   detail.value?.libraryId != null && detail.value.libraryName ? { id: detail.value.libraryId, name: detail.value.libraryName } : null,
@@ -97,7 +104,7 @@ const { bookDetailCoverTint } = useDisplaySettings()
 const tintSource = computed(() => {
   const book = detail.value
   if (bookDetailCoverTint.value === 'off' || tab.value !== 'details' || !book || book.coverSource === null) return null
-  return coverUrl(book.id, 'cover', book.coverVersion)
+  return coverUrl(book.id, 'display', book.coverVersion)
 })
 const { tint } = useCoverTint(tintSource)
 const coverTint = computed(() => {
@@ -173,6 +180,11 @@ watch(mergedInto, (targetBookId) => {
 
 watch(bookId, (id) => fetch(id), { immediate: true })
 
+// Read opens from here, so a book with a PDF warms the PDF reader; no other page pays for it.
+watch(detail, (book) => {
+  if (book?.files?.some((file) => file.format?.toLowerCase() === 'pdf')) prefetchPdfReader()
+})
+
 // The two lazy tabs render nothing at all while their chunk arrives, so a cold click on either
 // blanks the pane. Warm both once the page is idle and the first click has a component to mount.
 onMounted(() => {
@@ -236,6 +248,7 @@ function onChaptersChanged() {
             @moved="handleMovedToLibrary"
             @merged="handleBookMerged"
             @links-changed="refreshLinks"
+            @refetch="handleBookRefetch"
           />
           <EditMetadataTab
             v-else-if="tab === 'edit' && canEditMetadata"
@@ -247,7 +260,7 @@ function onChaptersChanged() {
           <FilesTab v-else-if="tab === 'files'" :book="detail" @refetch="fetch(detail.id)" />
           <ChaptersTab v-else-if="tab === 'chapters' && hasChapters" :book="detail" @changed="onChaptersChanged" />
           <ReadingLogTab v-else-if="tab === 'reading-log'" :book="detail" @saved="onMetadataSaved" @refetch="handleBookRefetch" />
-          <HighlightsTab v-else-if="tab === 'highlights'" :book="detail" />
+          <HighlightsTab v-else-if="tab === 'highlights' && annotationId === undefined" :book="detail" />
           <StoryUpdatesTab v-else-if="tab === 'story-updates' && story.visible.value" :state="story" />
         </KeepAlive>
         <StoryReaderSummary
@@ -257,6 +270,7 @@ function onChaptersChanged() {
           :book-file-id="storyFile.id"
           :library-id="detail.libraryId"
         />
+        <HighlightsTab v-if="tab === 'highlights' && annotationId !== undefined" :key="annotationId" :book="detail" :annotation-id="annotationId" />
       </div>
 
       <div v-else-if="loading" key="loading">

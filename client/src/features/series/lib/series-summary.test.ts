@@ -69,6 +69,39 @@ describe('seriesRowFacts', () => {
     expect(seriesRowFacts(summary({ ownedVolumeCount: 2, readVolumeCount: 2 })).isComplete).toBe(true)
     expect(seriesRowFacts(summary({ ownedVolumeCount: 0, readVolumeCount: 0, bookCount: 0 })).isComplete).toBe(false)
   })
+
+  it('adds chapters to the volumes they sit beside', () => {
+    const facts = seriesRowFacts(
+      summary({
+        ownedVolumeCount: 3,
+        readVolumeCount: 1,
+        unitCounts: { volume: 3, chapter: 3, issue: 0 },
+        chapterReadCount: 2,
+        gapCount: 1,
+        gaps: [4],
+      }),
+    )
+
+    expect(facts).toMatchObject({ ownedVolumes: 3, chapters: 3, ownedTotal: 6, readTotal: 3, volumeGapCount: 1 })
+  })
+
+  it('reads the ladder of a series with no volumes as its chapters, counted once', () => {
+    const facts = seriesRowFacts(
+      summary({
+        ownedVolumeCount: 3,
+        readVolumeCount: 1,
+        unitCounts: { volume: 0, chapter: 0, issue: 3 },
+        chapterReadCount: 1,
+        gaps: [3],
+        gapCount: 1,
+        chapterGaps: [3],
+        chapterGapCount: 1,
+      }),
+    )
+
+    expect(facts).toMatchObject({ ownedVolumes: 0, readVolumes: 0, chapters: 3, readChapters: 1, ownedTotal: 3, readTotal: 1, volumeGapCount: 0 })
+    expect(facts.hasGaps).toBe(true)
+  })
 })
 
 describe('seriesCoverSlots', () => {
@@ -83,6 +116,28 @@ describe('seriesCoverSlots', () => {
   it('falls back to the cover ids when the ladder could not be built', () => {
     const slots = seriesCoverSlots(summary({ volumes: [], coverBookIds: [7, 8] }))
     expect(slots.map((s) => s.bookId)).toEqual([7, 8])
+  })
+})
+
+describe('a magazine in the list', () => {
+  const magazine = (owned: number, read: number) =>
+    summary({ kind: 'periodical', volumes: [], gaps: [], gapCount: 0, ownedVolumeCount: owned, readVolumeCount: read, readingVolumeCount: 0 })
+
+  it('is neither untouched at one issue read nor done at one left', () => {
+    expect(seriesRowFacts(magazine(36500, 1)).percentRead).toBe(1)
+    expect(seriesRowFacts(magazine(5000, 4999)).percentRead).toBe(99)
+    expect(seriesRowFacts(magazine(5000, 5000)).percentRead).toBe(100)
+    expect(seriesRowFacts(magazine(5000, 0)).percentRead).toBe(0)
+  })
+
+  it('leaves the rounding of book series alone', () => {
+    const books = summary({ ownedVolumeCount: 1000, readVolumeCount: 999, readingVolumeCount: 0 })
+
+    expect(seriesRowFacts(books).percentRead).toBe(100)
+  })
+
+  it('has one slot to draw when no issue has a cover', () => {
+    expect(seriesCoverSlots(summary({ kind: 'periodical', volumes: [], coverBookIds: [] }))).toHaveLength(1)
   })
 })
 

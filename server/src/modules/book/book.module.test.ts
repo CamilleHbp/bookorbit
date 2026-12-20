@@ -16,11 +16,20 @@ import { BookQueryBuilder } from './book-query-builder.service';
 import { BookReadService } from './book-read.service';
 import { BookSortBuilder } from './book-sort-builder.service';
 import { BookController } from './book.controller';
+import { BookEmbedAudioCoverBulkHandler, BookReExtractCoverBulkHandler, BookRefreshMetadataBulkHandler } from './book-bulk-run-handlers';
+import { BookJobSubjectsRepository } from './book-job-subjects.repository';
+import { BookResetSortTitleBulkHandler } from './book-sort-title-bulk-handler';
+import { BookSortTitleRepository } from './book-sort-title.repository';
+import { BookSortTitleService } from './book-sort-title.service';
+import { BookJobSubjects } from './book-job-subjects.service';
 import { BookModule } from './book.module';
 import { BookRepository } from './book.repository';
 import { BookLinkMembersRepository } from './book-link-members.repository';
 import { BookService } from './book.service';
 import { BookAuthorSortKeyBackfillService } from './book-author-sort-key-backfill.service';
+import { BookSortTitleBackfillService } from './book-sort-title-backfill.service';
+import { EpubMediaOverlayBackfillService } from './epub-media-overlay-backfill.service';
+import { JumpBucketsCache } from './jump-buckets-cache.service';
 import { ReadingAttemptController } from './reading-attempt.controller';
 import { ReadingProgressController } from './reading-progress.controller';
 import { ReadingProgressService } from './reading-progress.service';
@@ -40,12 +49,23 @@ describe('BookModule', () => {
     expect(Reflect.getMetadata('controllers', BookModule)).toEqual([BookController, ReadingAttemptController, ReadingProgressController]);
     expect(Reflect.getMetadata('providers', BookModule)).toEqual([
       BookService,
+      BookRefreshMetadataBulkHandler,
+      BookReExtractCoverBulkHandler,
+      BookEmbedAudioCoverBulkHandler,
+      BookResetSortTitleBulkHandler,
+      BookSortTitleService,
+      BookSortTitleRepository,
       BookRepository,
+      BookJobSubjects,
+      BookJobSubjectsRepository,
       BookLinkMembersRepository,
       BookReadService,
       BookSortBuilder,
       BookQueryBuilder,
+      JumpBucketsCache,
       BookAuthorSortKeyBackfillService,
+      BookSortTitleBackfillService,
+      EpubMediaOverlayBackfillService,
       AudiobookEbookProgressSyncService,
       AudiolessEpubService,
       DeliveryArtifactService,
@@ -58,6 +78,7 @@ describe('BookModule', () => {
     // without routing through BookService and its RequestUser-based access checks.
     expect(Reflect.getMetadata('exports', BookModule)).toEqual([
       BookService,
+      BookJobSubjects,
       BookReadService,
       BookQueryBuilder,
       AudiolessEpubService,

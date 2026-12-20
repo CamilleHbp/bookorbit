@@ -1,5 +1,5 @@
 import { computed, ref, shallowReactive, toRaw, toValue, type MaybeRefOrGetter } from 'vue'
-import { isKnownMetadataProviderKey } from '@bookorbit/types'
+import { isKnownMetadataProviderKey, MAX_EXTERNAL_PROVIDER_LINK_LENGTH } from '@bookorbit/types'
 import type {
   BookCommunityRating,
   BookMetadataLockField,
@@ -143,6 +143,7 @@ export interface MetadataPatch {
   publisher?: string | null
   publishedDate?: string | null
   publishedYear?: number | null
+  originalPublishedYear?: number | null
   language?: string | null
   pageCount?: number | null
   communityRatings?: Array<Pick<BookCommunityRating, 'provider' | 'rating' | 'ratingCount'>>
@@ -338,7 +339,7 @@ export function useMetadataDiff(input: MetadataDiffInput) {
       if (row) rows.push(row)
     }
 
-    if (active.comicMetadata) {
+    if (current.comicMetadata || active.comicMetadata) {
       for (const def of COMIC_FIELD_DEFS) {
         const row = makeRow(def.key, def.labelKey, active, current)
         if (row) rows.push(row)
@@ -618,6 +619,10 @@ export function useMetadataDiff(input: MetadataDiffInput) {
         formPatch.pageCount = candidate.pageCount ?? null
         continue
       }
+      if (key === 'originalPublishedYear') {
+        formPatch.originalPublishedYear = candidate.originalPublishedYear ?? null
+        continue
+      }
       if (key === 'seriesIndex') {
         formPatch.seriesIndex = candidate.seriesIndex ?? null
         continue
@@ -663,7 +668,11 @@ export function useMetadataDiff(input: MetadataDiffInput) {
       }
       if (!idField && !isKnownMetadataProviderKey(candidate.provider)) {
         formPatch.externalProviderIds = { ...formPatch.externalProviderIds, [candidate.provider]: candidate.providerId }
-        if (candidate.sourceUrl) formPatch.externalProviderLinks = { ...formPatch.externalProviderLinks, [candidate.provider]: candidate.sourceUrl }
+        if (candidate.sourceUrl && candidate.sourceUrl.length <= MAX_EXTERNAL_PROVIDER_LINK_LENGTH) {
+          formPatch.externalProviderLinks = { ...formPatch.externalProviderLinks, [candidate.provider]: candidate.sourceUrl }
+        } else {
+          delete formPatch.externalProviderLinks?.[candidate.provider]
+        }
       }
       if (
         candidate.provider === 'hardcover' &&

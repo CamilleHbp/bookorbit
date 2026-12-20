@@ -39,10 +39,12 @@ export async function startTestWorker(sandbox, options = {}) {
     token: TOKEN,
     libraryRoots: options.libraryRoots ?? [sandbox.library],
     workRoot: sandbox.workRoot,
+    pathMap: options.pathMap ?? [],
     tmpDir: sandbox.tmpDir,
     configuredDevice: "cpu",
     dtype: null,
     batchSize: null,
+    ctcServer: null,
   };
   mkdirSync(sandbox.tmpDir, { recursive: true });
   const worker = await startWorker({

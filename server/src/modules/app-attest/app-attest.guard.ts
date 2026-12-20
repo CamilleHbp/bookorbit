@@ -1,9 +1,21 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable, type RawBodyRequest, UseGuards } from '@nestjs/common';
+import {
+  applyDecorators,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  type RawBodyRequest,
+  SetMetadata,
+  UseGuards,
+} from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import type { FastifyRequest } from 'fastify';
 
 import { apiKeyCredentialOf, type RequestUser } from '../../common/types/request-user';
 import { hasInjectedEmptyBody } from '../../common/utils/bootstrap.utils';
-import { AppAttestService } from './app-attest.service';
+import { APP_ATTEST_HEADERS, AppAttestService } from './app-attest.service';
+
+const APP_ATTEST_OPTIONS_KEY = 'appAttest:options';
 
 /**
  * Runs after the global JWT guard, so the assertion is always checked against an authenticated user.
@@ -12,7 +24,10 @@ import { AppAttestService } from './app-attest.service';
  */
 @Injectable()
 export class AppAttestGuard implements CanActivate {
-  constructor(private readonly appAttest: AppAttestService) {}
+  constructor(
+    private readonly appAttest: AppAttestService,
+    private readonly reflector: Reflector = new Reflector(),
+  ) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<RawBodyRequest<FastifyRequest> & { user: RequestUser }>();
@@ -20,14 +35,20 @@ export class AppAttestGuard implements CanActivate {
     if (apiKeyCredentialOf(request.user)) {
       throw new ForbiddenException({ message: 'API keys cannot use this route', errorCode: 'API_KEY_ROUTE_FORBIDDEN' });
     }
-    this.appAttest.verifyRequest(request.user, {
-      method: request.method,
-      url: request.url,
-      headers: request.headers,
-      body: rawBodyOf(request),
-    });
+    const options = this.reflector.getAllAndOverride<RequireAppAttestOptions>(APP_ATTEST_OPTIONS_KEY, [context.getHandler(), context.getClass()]);
+    if (options?.unsignedOutsideProduction && this.appAttest.acceptsUnsigned() && !carriesAssertion(request.headers)) return true;
+    this.appAttest.verifyRequest(
+      request.user,
+      { method: request.method, url: request.url, headers: request.headers, body: rawBodyOf(request) },
+      options?.releaseOnly === true,
+    );
     return true;
   }
+}
+
+/** Any of the assertion headers: a request that sends one is verified, wherever it runs. */
+function carriesAssertion(headers: FastifyRequest['headers']): boolean {
+  return Object.values(APP_ATTEST_HEADERS).some((name) => headers[name] !== undefined);
 }
 
 function rawBodyOf(request: RawBodyRequest<FastifyRequest>): Buffer | null {
@@ -37,4 +58,8 @@ function rawBodyOf(request: RawBodyRequest<FastifyRequest>): Buffer | null {
   return declared ? null : Buffer.alloc(0);
 }
 
-export const RequireAppAttest = () => UseGuards(AppAttestGuard);
+type RequireAppAttestOptions =
+  { unsignedOutsideProduction?: boolean; releaseOnly?: never } | { releaseOnly: true; unsignedOutsideProduction?: never };
+
+export const RequireAppAttest = (options: RequireAppAttestOptions = {}) =>
+  applyDecorators(SetMetadata(APP_ATTEST_OPTIONS_KEY, options), UseGuards(AppAttestGuard));

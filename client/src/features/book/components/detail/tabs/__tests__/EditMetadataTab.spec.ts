@@ -233,6 +233,59 @@ describe('EditMetadataTab cover tiles', () => {
     expect(body.metadata).toMatchObject({ isbn10: '0306406152', isbn13: '9780306406157' })
   })
 
+  it('offers the series kind menu and keeps each kind through an auto-filled series', async () => {
+    vi.mocked(api).mockImplementation(async (url, init) => {
+      if (String(url).includes('/refresh-metadata?preview=true')) {
+        return json({
+          metadata: {
+            seriesName: 'Harbor of Lanterns',
+            seriesIndex: '88',
+            seriesMemberships: [
+              { seriesName: 'Harbor of Lanterns', seriesIndex: '88' },
+              { seriesName: 'Lantern Tales', seriesIndex: '1' },
+            ],
+          },
+          diagnostics: { candidateProviders: ['google'], enabledUnreferencedProviders: [] },
+        })
+      }
+      if (init?.method === 'PATCH') return json({ book: savedBook, write: null, libraryAutoWriteEnabled: false })
+      if (String(url).includes('/metadata-fetch/providers')) return json([])
+      return json({})
+    })
+    const wrapper = mountTab(
+      makeBook({
+        seriesName: 'Harbor of Lanterns',
+        seriesIndex: '87',
+        seriesMemberships: [
+          {
+            seriesId: 3,
+            seriesName: 'Harbor of Lanterns',
+            seriesIndex: '87',
+            unit: 'chapter',
+            volumeIndex: null,
+            displayOrder: 0,
+            expectedBookCount: null,
+          },
+        ],
+      }),
+    )
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'SeriesMembershipEditor' }).props('unitEditable')).toBe(true)
+
+    const autoFillButton = wrapper.findAll('button').find((button) => button.text().includes('book.detail.editMetadata.autoFill'))!
+    await autoFillButton.trigger('click')
+    await flushPromises()
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    const body = JSON.parse(patchCalls()[0]![1]!.body as string)
+    expect(body.metadata.seriesMemberships).toEqual([
+      { seriesName: 'Harbor of Lanterns', seriesIndex: '88', expectedBookCount: null, unit: 'chapter' },
+      { seriesName: 'Lantern Tales', seriesIndex: '1', expectedBookCount: null, unit: null },
+    ])
+  })
+
   it('fills both ISBN fields from a printed ISBN and saves them only after Save', async () => {
     vi.mocked(api).mockImplementation(async (url, init) => {
       if (init?.method === 'PATCH') return json({ book: savedBook, write: null, libraryAutoWriteEnabled: false })
@@ -666,5 +719,108 @@ describe('EditMetadataTab audiobook fields', () => {
     await flushPromises()
 
     expect(renderedAudioFields(wrapper)).toEqual([])
+  })
+})
+
+describe('EditMetadataTab edition fields', () => {
+  beforeEach(() => {
+    vi.mocked(api).mockReset()
+    vi.mocked(api).mockImplementation(async (url, init) => {
+      if (init?.method === 'PATCH') return json({ book: makeBook(), write: null, libraryAutoWriteEnabled: false })
+      if (String(url).includes('/metadata-fetch/providers')) return json([])
+      return json({})
+    })
+  })
+
+  function fieldOrder(wrapper: ReturnType<typeof mountTab>): string[] {
+    return wrapper.findAll('[data-field]').map((node) => node.attributes('data-field')!)
+  }
+
+  it('puts Edition name under Publisher and First published on its own row after Year and Page Count', async () => {
+    const wrapper = mountTab(makeBook())
+    await flushPromises()
+
+    const order = fieldOrder(wrapper)
+    expect(order[order.indexOf('publisher') + 1]).toBe('editionName')
+    expect(order.slice(order.indexOf('pageCount') - 1, order.indexOf('pageCount') + 2)).toEqual([
+      'publishedYear',
+      'pageCount',
+      'originalPublishedYear',
+    ])
+    expect(wrapper.get('[data-field="originalPublishedYear"]').classes()).toContain('col-span-2')
+    expect(wrapper.get('[data-field="editionName"] input').attributes('placeholder')).toBe('book.detail.editMetadata.editionNamePlaceholder')
+  })
+
+  it('saves a first published year without clearing the published date', async () => {
+    const wrapper = mountTab(makeBook({ publishedDate: '2019-05-01', publishedYear: 2019, editionName: null, originalPublishedYear: null }))
+    await flushPromises()
+
+    await wrapper.get('[data-field="originalPublishedYear"] input').setValue('1965')
+    await wrapper.get('[data-field="editionName"] input').setValue('Full Cast')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    const body = JSON.parse(patchCalls()[0]![1]!.body as string)
+    expect(body.metadata).toEqual({ editionName: 'Full Cast', originalPublishedYear: 1965 })
+  })
+
+  it('saves a first published year from before year 1000 and lets the box take one', async () => {
+    const wrapper = mountTab(makeBook({ originalPublishedYear: null }))
+    await flushPromises()
+
+    const input = wrapper.get<HTMLInputElement>('[data-field="originalPublishedYear"] input')
+    expect(input.attributes('min')).toBe('1')
+    expect(input.attributes('max')).toBe('2200')
+
+    await input.setValue('200')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(JSON.parse(patchCalls()[0]![1]!.body as string).metadata).toEqual({ originalPublishedYear: 200 })
+  })
+
+  it('shows one issue date for a magazine issue in place of a day and a year, and saves only that', async () => {
+    const issue = {
+      date: '1930-12-01',
+      precision: 'month',
+      endDate: null,
+      number: '57',
+      numberEnd: null,
+      volume: null,
+      label: null,
+      special: false,
+    } as const
+    const wrapper = mountTab(makeBook({ publishedDate: '1930-12-01', publishedYear: 1930, issue }))
+    await flushPromises()
+
+    // Under the year's lock, which is what keeps a scan from changing an issue's date.
+    let input = wrapper.get<HTMLInputElement>('[data-field="publishedYear"] input')
+    expect(wrapper.findAll('[data-field="publishedYear"] input')).toHaveLength(1)
+    expect(fieldOrder(wrapper)).not.toContain('publishedDate')
+    expect(input.element.value).toBe('December 1930')
+
+    await input.setValue('not a date')
+    expect(saveButton(wrapper).attributes('disabled')).toBeDefined()
+    await wrapper.get('[aria-label="common.cancel"]').trigger('click')
+    input = wrapper.get<HTMLInputElement>('[data-field="publishedYear"] input')
+    expect(input.element.value).toBe('December 1930')
+
+    await input.setValue('Mar 12, 1927')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    const body = JSON.parse(patchCalls()[0]![1]!.body as string)
+    expect(body.metadata).toEqual({ issueDate: { date: '1927-03-12', precision: 'day', endDate: null } })
+  })
+
+  it('clears the first published year when the box is emptied', async () => {
+    const wrapper = mountTab(makeBook({ originalPublishedYear: 1965 }))
+    await flushPromises()
+
+    await wrapper.get('[data-field="originalPublishedYear"] input').setValue('')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(JSON.parse(patchCalls()[0]![1]!.body as string).metadata).toEqual({ originalPublishedYear: null })
   })
 })

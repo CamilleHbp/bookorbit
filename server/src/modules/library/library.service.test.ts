@@ -14,7 +14,12 @@ vi.mock('../scanner/lib/classify', () => ({
 }));
 
 import { BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException, NotFoundException } from '@nestjs/common';
-import { EMPTY_CONTENT_FILTER_RULES, FOLDER_SERIES_REGEX_METADATA } from '@bookorbit/types';
+import {
+  DEFAULT_UPLOAD_PATTERN_MAGAZINES,
+  EMPTY_CONTENT_FILTER_RULES,
+  FOLDER_SERIES_REGEX_METADATA,
+  MAGAZINES_REGEX_METADATA,
+} from '@bookorbit/types';
 import { readdir, rm, stat } from 'fs/promises';
 
 import { ACHIEVEMENT_EVENT_LIBRARY_CATALOG_CHANGED } from '../achievement/achievement-events.service';
@@ -22,6 +27,7 @@ import { isPrimaryFormat } from '../scanner/lib/classify';
 import { LibraryOperationGate } from '../../common/services/library-operation-gate.service';
 import { LibraryScopeService } from '../../common/library-scope/library-scope.service';
 import { LibraryService } from './library.service';
+import { LibraryLifecycleService } from './library-lifecycle.service';
 
 const mockReaddir = readdir as MockedFunction<typeof readdir>;
 const mockRm = rm as MockedFunction<typeof rm>;
@@ -94,12 +100,14 @@ describe('LibraryService', () => {
   let service: LibraryService;
   let readingEvents: ReadingAttemptEventsService;
   let libraryGate: LibraryOperationGate;
+  let lifecycle: LibraryLifecycleService;
 
   beforeEach(() => {
     vi.resetAllMocks();
     config.get.mockReturnValue('/books');
     readingEvents = new ReadingAttemptEventsService();
     libraryGate = new LibraryOperationGate();
+    lifecycle = new LibraryLifecycleService();
     service = new LibraryService(
       libraryRepo as any,
       config as any,
@@ -114,6 +122,7 @@ describe('LibraryService', () => {
       libraryGate,
       new LibraryScopeService(scopeRepo as any),
       tagMatching as never,
+      lifecycle,
     );
 
     libraryRepo.findById.mockResolvedValue([{ id: 1 }]);
@@ -253,6 +262,66 @@ describe('LibraryService', () => {
       expect(libraryRepo.update).toHaveBeenCalledWith(2, { coverAspectRatio: '1/1' });
     });
 
+    describe('the naming pattern of a magazine library', () => {
+      const books = { regexMetadata: FOLDER_SERIES_REGEX_METADATA };
+      const magazines = { regexMetadata: MAGAZINES_REGEX_METADATA };
+      const own = '{series}/{year}/{originalFilename}';
+
+      it.each([
+        [
+          'is set when a library without one becomes a library of magazines',
+          books,
+          null,
+          magazines,
+          { fileNamingPattern: DEFAULT_UPLOAD_PATTERN_MAGAZINES, bookMetadataFetchConfig: { enabled: false } },
+        ],
+        ['goes again with the magazines', magazines, DEFAULT_UPLOAD_PATTERN_MAGAZINES, books, { fileNamingPattern: null }],
+        ['leaves a pattern the library already had', books, own, magazines, { bookMetadataFetchConfig: { enabled: false } }],
+        ['leaves a pattern it was given since', magazines, own, books, {}],
+        [
+          'is the one sent with the change',
+          books,
+          null,
+          { ...magazines, fileNamingPattern: own },
+          { fileNamingPattern: own, bookMetadataFetchConfig: { enabled: false } },
+        ],
+        [
+          'is none when the change says so',
+          books,
+          null,
+          { ...magazines, fileNamingPattern: null },
+          { fileNamingPattern: null, bookMetadataFetchConfig: { enabled: false } },
+        ],
+      ])('%s', async (_case, stored, fileNamingPattern, dto, written) => {
+        libraryRepo.findById.mockResolvedValue([{ id: 2, icon: 'BookOpen', ...stored, fileNamingPattern }]);
+
+        await service.update(2, dto);
+
+        expect(libraryRepo.update).toHaveBeenCalledWith(2, { regexMetadata: dto.regexMetadata, ...written });
+      });
+
+      it('turns off looking issues up, which the providers would answer with books, and keeps the other choices', async () => {
+        libraryRepo.findById.mockResolvedValue([
+          { id: 2, icon: 'BookOpen', ...books, bookMetadataFetchConfig: { enabled: true, triggerOnImport: true } },
+        ]);
+
+        await service.update(2, magazines);
+
+        expect(libraryRepo.update).toHaveBeenCalledWith(
+          2,
+          expect.objectContaining({ bookMetadataFetchConfig: { enabled: false, triggerOnImport: true } }),
+        );
+      });
+
+      it('stays cleared when the rules are only sent again', async () => {
+        libraryRepo.findById.mockResolvedValue([{ id: 2, icon: 'BookOpen', ...magazines, fileNamingPattern: null }]);
+
+        await service.update(2, plainToInstance(UpdateLibraryDto, { ...magazines, coverAspectRatio: '1/1' }));
+
+        expect(libraryRepo.update).toHaveBeenCalledWith(2, { coverAspectRatio: '1/1' });
+      });
+    });
+
     it('does not persist a change that fails validation', async () => {
       regexMetadata.validate.mockRejectedValueOnce(new BadRequestException('Invalid regex metadata configuration'));
       await expect(service.update(2, { regexMetadata: null })).rejects.toThrow('Invalid regex metadata configuration');
@@ -306,6 +375,31 @@ describe('LibraryService', () => {
         metadataPrecedence: metadataPrecedence ?? ['folderStructure', 'embedded', 'nfoFile', 'opfFile', 'sidecar', 'regex'],
       }),
     );
+  });
+
+  it.each([
+    [
+      'of magazines fetches nothing by itself and keeps file names',
+      { regexMetadata: MAGAZINES_REGEX_METADATA },
+      { enabled: false },
+      DEFAULT_UPLOAD_PATTERN_MAGAZINES,
+    ],
+    [
+      'of magazines keeps a pattern it was given',
+      { regexMetadata: MAGAZINES_REGEX_METADATA, fileNamingPattern: '{title}' },
+      { enabled: false },
+      '{title}',
+    ],
+    ['with other rules follows the general settings', { regexMetadata: FOLDER_SERIES_REGEX_METADATA }, null, null],
+    ['without rules follows the general settings', {}, null, null],
+  ])('a new library %s', async (_case, dto, bookMetadataFetchConfig, fileNamingPattern) => {
+    libraryRepo.findByName.mockResolvedValue([]);
+    libraryRepo.insert.mockResolvedValue([{ id: 5, name: 'New', icon: 'BookOpen' }]);
+    libraryRepo.insertFolders.mockResolvedValue([]);
+
+    await service.create({ name: 'New', icon: 'BookOpen', folders: ['/a'], ...dto });
+
+    expect(libraryRepo.insert).toHaveBeenCalledWith(expect.objectContaining({ bookMetadataFetchConfig, fileNamingPattern }));
   });
 
   it('create applies defaults, inserts folders, and starts an async scan', async () => {
@@ -417,7 +511,7 @@ describe('LibraryService', () => {
 
     await service.create({ name: 'Watched', icon: 'BookOpen', folders: ['/watch-a', '/watch-b'], watch: true } as any, creator);
 
-    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(6, ['/watch-a', '/watch-b']);
+    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(6, ['/watch-a', '/watch-b'], undefined);
     expect(tagMatching.assignNewLibrary).toHaveBeenCalledWith(creator, 6);
     expect(tagMatching.assignNewLibrary.mock.invocationCallOrder[0]).toBeLessThan(fileWatcherService.startWatcher.mock.invocationCallOrder[0]);
     expect(scannerService.startScanAsync).toHaveBeenCalledWith(6);
@@ -577,7 +671,7 @@ describe('LibraryService', () => {
 
     await service.update(7, { watch: true } as any);
 
-    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(7, ['/watched']);
+    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(7, ['/watched'], undefined);
     expect(fileWatcherService.stopWatcher).not.toHaveBeenCalled();
   });
 
@@ -607,7 +701,7 @@ describe('LibraryService', () => {
 
     await service.update(9, { folders: ['/keep', '/add'] } as any);
 
-    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(9, ['/keep', '/add']);
+    expect(fileWatcherService.startWatcher).toHaveBeenCalledWith(9, ['/keep', '/add'], undefined);
   });
 
   it('update triggers a background scan when format selection settings change', async () => {
@@ -773,6 +867,91 @@ describe('LibraryService', () => {
     expect(libraryGate.isHeld(4)).toBe(false);
   });
 
+  describe('lifecycle listeners', () => {
+    it('tells listeners about a delete first and follows up only once the library is gone', async () => {
+      libraryRepo.findById.mockResolvedValue([{ id: 4, name: 'Fiction' }]);
+      libraryRepo.findBookIdsByLibrary.mockResolvedValue([]);
+      const order: string[] = [];
+      lifecycle.register({
+        prepareLibraryDelete: (library) => {
+          order.push(`prepare ${library.id} ${library.name}`);
+          return Promise.resolve(() => {
+            order.push('follow-up');
+            return Promise.resolve();
+          });
+        },
+      });
+      libraryRepo.delete.mockImplementation(() => {
+        order.push('delete');
+        return Promise.resolve();
+      });
+
+      await service.remove(4);
+
+      expect(order).toEqual(['prepare 4 Fiction', 'delete', 'follow-up']);
+    });
+
+    it('skips the follow-up when the delete fails', async () => {
+      libraryRepo.findById.mockResolvedValue([{ id: 4, name: 'Fiction' }]);
+      libraryRepo.findBookIdsByLibrary.mockResolvedValue([]);
+      const followUp = vi.fn().mockResolvedValue(undefined);
+      lifecycle.register({ prepareLibraryDelete: () => Promise.resolve(followUp) });
+      libraryRepo.delete.mockRejectedValueOnce(new Error('Delete failed'));
+
+      await expect(service.remove(4)).rejects.toThrow('Delete failed');
+      expect(followUp).not.toHaveBeenCalled();
+    });
+
+    it('keeps a finished delete when a follow-up fails', async () => {
+      libraryRepo.findById.mockResolvedValue([{ id: 4, name: 'Fiction' }]);
+      libraryRepo.findBookIdsByLibrary.mockResolvedValue([]);
+      lifecycle.register({ prepareLibraryDelete: () => Promise.resolve(() => Promise.reject(new Error('listener down'))) });
+
+      await expect(service.remove(4)).resolves.toBeUndefined();
+      expect(libraryRepo.delete).toHaveBeenCalledWith(4);
+    });
+
+    it('tells listeners which folders a library loses, around their removal', async () => {
+      libraryRepo.findById.mockResolvedValue([{ id: 3, name: 'Current', icon: 'BookOpen', watch: false }]);
+      libraryRepo.findByName.mockResolvedValue([]);
+      libraryRepo.update.mockResolvedValue([{ id: 3, name: 'Current' }]);
+      libraryRepo.findFoldersByLibrary.mockResolvedValue([
+        { id: 1, path: '/media/a' },
+        { id: 2, path: '/media/b' },
+      ]);
+      const order: string[] = [];
+      lifecycle.register({
+        prepareFoldersRemove: (libraryId, folderIds) => {
+          order.push(`prepare ${libraryId} ${folderIds.join(',')}`);
+          return Promise.resolve(() => {
+            order.push('follow-up');
+            return Promise.resolve();
+          });
+        },
+      });
+      libraryRepo.deleteFolder.mockImplementation((id: number) => {
+        order.push(`delete ${id}`);
+        return Promise.resolve();
+      });
+
+      await service.update(3, { folders: ['/media/a'] } as any);
+
+      expect(order).toEqual(['prepare 3 2', 'delete 2', 'follow-up']);
+    });
+
+    it('asks listeners about new folders only, and stops before saving when one refuses', async () => {
+      libraryRepo.findById.mockResolvedValue([{ id: 3, name: 'Current', icon: 'BookOpen', watch: false }]);
+      libraryRepo.findAllFolderPaths.mockResolvedValue([{ libraryId: 3, path: '/media/a', libraryName: 'Current' }]);
+      const assertFolderPathsAllowed = vi.fn().mockRejectedValue(new ConflictException({ errorCode: 'LIBRARY_FOLDER_OVERLAPS_BOOK_DOCK' }));
+      lifecycle.register({ assertFolderPathsAllowed });
+
+      await expect(service.update(3, { folders: ['/media/a', '/data/book-dock/x'] } as any)).rejects.toBeInstanceOf(ConflictException);
+
+      expect(assertFolderPathsAllowed).toHaveBeenCalledWith(['/data/book-dock/x']);
+      expect(libraryRepo.update).not.toHaveBeenCalled();
+    });
+  });
+
   it('remove throws when library does not exist', async () => {
     libraryRepo.findById.mockResolvedValue([]);
 
@@ -867,8 +1046,8 @@ describe('LibraryService', () => {
     ]);
     libraryRepo.getStatsForLibraries.mockResolvedValue(
       new Map([
-        [1, { totalBooks: 381, totalSizeBytes: 727, formatCounts: { epub: 305 } }],
-        [2, { totalBooks: 0, totalSizeBytes: 0, formatCounts: {} }],
+        [1, { totalBooks: 381, totalSizeBytes: 727, formatCounts: { epub: 305 }, heldFormatCounts: { epub: 305, kepub: 1 } }],
+        [2, { totalBooks: 0, totalSizeBytes: 0, formatCounts: {}, heldFormatCounts: {} }],
       ]),
     );
     const lastScan = {
@@ -889,8 +1068,8 @@ describe('LibraryService', () => {
     expect(scopeRepo.findAllIds).not.toHaveBeenCalled();
     expect(libraryRepo.getStatsForLibraries).toHaveBeenCalledWith([1, 2]);
     expect(result).toEqual([
-      { libraryId: 1, totalBooks: 381, totalSizeBytes: 727, formatCounts: { epub: 305 }, lastScan },
-      { libraryId: 2, totalBooks: 0, totalSizeBytes: 0, formatCounts: {}, lastScan: null },
+      { libraryId: 1, totalBooks: 381, totalSizeBytes: 727, formatCounts: { epub: 305 }, heldFormatCounts: { epub: 305, kepub: 1 }, lastScan },
+      { libraryId: 2, totalBooks: 0, totalSizeBytes: 0, formatCounts: {}, heldFormatCounts: {}, lastScan: null },
     ]);
   });
 

@@ -1,3 +1,16 @@
+export const INVITATION_LIFETIMES_MINUTES = [15, 1440, 10080] as const;
+export type InvitationLifetimeMinutes = (typeof INVITATION_LIFETIMES_MINUTES)[number];
+
+export interface InvitationLifetimeSetting {
+  minutes: InvitationLifetimeMinutes;
+}
+
+export interface PasswordResetLink {
+  resetUrl: string;
+  /** Older servers return only the URL. */
+  resetLinkExpiresAt?: string;
+}
+
 export enum LoginErrorCode {
   ACCOUNT_LOCKED = "account_locked",
   PASSWORD_AUTH_DISABLED = "password_auth_disabled",
@@ -36,6 +49,7 @@ export type ProvisioningMethod = (typeof ProvisioningMethod)[keyof typeof Provis
 export interface UserSettings {
   metadataReminderPreferences?: import("./metadata-reminders").MetadataReminderPreferences;
   showBookRequests?: boolean;
+  discoveryAcknowledged?: boolean;
   syncReaderPreferences?: boolean;
   syncThemePreferences?: boolean;
   statisticsConfig?: import("./statistics").StatisticsSettings;
@@ -50,10 +64,14 @@ export interface UserSettings {
   sidebarConfig?: import("./sidebar").SidebarConfig;
   /** Separate from sidebarConfig so an older client rewriting that key cannot wipe the layout. */
   sidebarLayout?: import("./sidebar").SidebarLayout | null;
+  /** Separate key so an older client rewriting dashboardConfig cannot wipe it. */
+  libraryVisibility?: import("./library-visibility").LibraryVisibilitySettings;
   achievementPreferences?: {
     enabled?: boolean;
   };
   timezone?: string;
+  /** Show CAWPILE scoring beside the stars. Absent means off; turning it off keeps saved scores. */
+  cawpileRatings?: boolean;
 }
 
 export interface AuthUser {

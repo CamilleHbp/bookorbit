@@ -68,6 +68,11 @@ export class AppAttestService {
     private readonly store: AppAttestStore,
   ) {}
 
+  /** Outside production, a route marked for it accepts a request that carries no assertion. */
+  acceptsUnsigned(): boolean {
+    return this.policy.acceptUnsigned === true;
+  }
+
   issueChallenge(user: RequestUser): { challenge: string; expiresAt: string } {
     const challenge = randomBytes(32).toString('base64url');
     const expiresAt = this.store.addChallenge(challenge, user.id);
@@ -110,7 +115,7 @@ export class AppAttestService {
   }
 
   /** Throws a 403 with a stable code, never a 401: a 401 makes the app refresh and can end its session. */
-  verifyRequest(user: RequestUser, request: AttestedRequest): void {
+  verifyRequest(user: RequestUser, request: AttestedRequest, releaseOnly = false): void {
     const keyId = header(request, APP_ATTEST_HEADERS.keyId);
     const assertion = header(request, APP_ATTEST_HEADERS.assertion);
     const timestamp = header(request, APP_ATTEST_HEADERS.timestamp);
@@ -118,6 +123,9 @@ export class AppAttestService {
 
     const key = this.store.findKey(keyId);
     if (!key || key.userId !== user.id) throw refusal(APP_ATTEST_ERROR_CODES.unknownKey, 'Unknown App Attest key');
+    if (releaseOnly && (key.environment !== 'production' || (key.platform === 'android' && !key.verifiedBoot))) {
+      throw refusal(APP_ATTEST_ERROR_CODES.invalid, 'This route requires a release app on a verified device');
+    }
 
     const sentAt = Number(timestamp);
     if (!Number.isSafeInteger(sentAt) || Math.abs(Date.now() - sentAt) > MAX_CLOCK_SKEW_MS || request.body === null) {

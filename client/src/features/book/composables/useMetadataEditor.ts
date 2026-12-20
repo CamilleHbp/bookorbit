@@ -2,21 +2,43 @@ import { computed, reactive, readonly, ref } from 'vue'
 import { api } from '@/lib/api'
 import { readApiErrorDetail } from '@/lib/api-error'
 import {
-  FORMAT_TO_GROUP,
+  generateSortTitle,
   isKnownMetadataProviderKey,
+  sortRulesLanguageWithRules,
+  type SortTextSource,
   type BookCommunityRating,
   type BookDetail,
   type BookMetadataLockField,
   type BookMetadataSaveResult,
   type CustomMetadataBookValue,
   type CustomMetadataBookValueInput,
+  type IssueDate,
+  type SeriesIndex,
+  type SeriesKind,
+  type SeriesUnit,
 } from '@bookorbit/types'
+import { hasAudioFile, hasReadAlongFile } from '@/features/book/lib/file-capabilities'
+import { issueDateOf } from '@/features/series/lib/issue-date-input'
 
 export type EditableSeriesMembership = {
   seriesName: string
   seriesIndex: string | null
+  /** The last number of a double issue, the 8 of "7-8". Only for the magazine the book is first in. */
+  seriesIndexEnd?: SeriesIndex | null
   /** Series-level: saving it changes the total for every book in the series and every user. */
   expectedBookCount: number | null
+  /**
+   * Volume, chapter or issue, null for none. Left undefined where nothing edits it, such as bulk
+   * edit, so the payload omits it and the server keeps each book's saved unit.
+   */
+  unit?: SeriesUnit | null
+  /**
+   * The volume a chapter or issue belongs to, its run. Undefined wherever `unit` is, so the server
+   * keeps the saved one; a volume or a book with no unit never keeps one.
+   */
+  volumeIndex?: SeriesIndex | null
+  /** A magazine or a series of books. Undefined where a person has said neither, so the server goes by the name. */
+  kind?: SeriesKind
 }
 
 const ROOT_FIELDS = [
@@ -26,6 +48,8 @@ const ROOT_FIELDS = [
   'publisher',
   'publishedDate',
   'publishedYear',
+  'editionName',
+  'originalPublishedYear',
   'language',
   'pageCount',
   'isbn10',
@@ -83,7 +107,15 @@ export function normalizeSeriesMemberships(values: readonly EditableSeriesMember
     const key = seriesName.toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
-    out.push({ seriesName, seriesIndex: value.seriesIndex ?? null, expectedBookCount: value.expectedBookCount ?? null })
+    out.push({
+      seriesName,
+      seriesIndex: value.seriesIndex ?? null,
+      expectedBookCount: value.expectedBookCount ?? null,
+      ...(value.kind ? { kind: value.kind } : {}),
+      ...(value.kind === 'periodical' && value.seriesIndexEnd !== undefined ? { seriesIndexEnd: value.seriesIndexEnd } : {}),
+      ...(value.unit !== undefined ? { unit: value.unit } : {}),
+      ...(value.volumeIndex !== undefined ? { volumeIndex: value.unit === 'chapter' || value.unit === 'issue' ? value.volumeIndex : null } : {}),
+    })
   }
   return out
 }
@@ -92,14 +124,20 @@ function seriesMembershipsFromBook(book: BookDetail): EditableSeriesMembership[]
   const memberships = book.seriesMemberships ?? []
   if (memberships.length > 0) {
     return normalizeSeriesMemberships(
-      memberships.map((membership) => ({
+      memberships.map((membership, index) => ({
         seriesName: membership.seriesName,
         seriesIndex: membership.seriesIndex,
         expectedBookCount: membership.expectedBookCount ?? null,
+        unit: membership.unit ?? null,
+        volumeIndex: membership.volumeIndex ?? null,
+        ...(membership.kind === 'periodical' ? { kind: membership.kind } : {}),
+        ...(index === 0 && book.issue ? { seriesIndexEnd: book.issue.numberEnd } : {}),
       })),
     )
   }
-  return book.seriesName ? [{ seriesName: book.seriesName, seriesIndex: book.seriesIndex, expectedBookCount: null }] : []
+  return book.seriesName
+    ? [{ seriesName: book.seriesName, seriesIndex: book.seriesIndex, expectedBookCount: null, unit: null, volumeIndex: null }]
+    : []
 }
 
 function changedCustomMetadataPayload(
@@ -150,11 +188,15 @@ export function useMetadataEditor() {
 
   const form = reactive({
     title: null as string | null,
+    sortTitleOverride: undefined as string | null | undefined,
     subtitle: null as string | null,
     description: null as string | null,
     publisher: null as string | null,
     publishedDate: null as string | null,
     publishedYear: null as number | null,
+    issueDate: null as IssueDate | null,
+    editionName: null as string | null,
+    originalPublishedYear: null as number | null,
     language: null as string | null,
     pageCount: null as number | null,
     communityRatings: [] as BookCommunityRating[],
@@ -201,19 +243,63 @@ export function useMetadataEditor() {
     customMetadata: [] as CustomMetadataBookValue[],
   })
 
+  const savedSort = ref<{
+    text: string | null
+    source: SortTextSource
+    language: string | null
+    title: string | null
+    bookLanguage: string | null
+  } | null>(null)
+  const sortTitle = computed(() => {
+    const saved = savedSort.value
+    const override = form.sortTitleOverride
+    if (typeof override === 'string') return { text: override, source: override.trim() ? 'manual' : 'auto', language: null } as const
+    if (override === undefined && saved) {
+      const sameTitle = form.title === saved.title
+      if (saved.source === 'manual' || (saved.source === 'embedded' && sameTitle) || (sameTitle && form.language === saved.bookLanguage)) {
+        return saved
+      }
+    }
+    return { text: generateSortTitle(form.title, form.language), source: 'auto', language: sortRulesLanguageWithRules(form.language) } as const
+  })
+
+  function editSortTitle(event: Event) {
+    form.sortTitleOverride = (event.target as HTMLInputElement).value
+  }
+
+  function resetSortTitle() {
+    form.sortTitleOverride = savedSort.value?.source === 'auto' ? undefined : null
+  }
+
   const snapshot = ref(JSON.stringify(form))
   const includeAudioMetadata = ref(false)
+  const includeNarrators = ref(false)
+  /** A magazine issue has one date, as exact as it is known, in place of a day and a year. */
+  const isIssue = ref(false)
   let loadedBookId: number | null = null
 
   const isDirty = computed(() => JSON.stringify(form) !== snapshot.value)
 
   function load(book: BookDetail) {
     form.title = book.title
+    form.sortTitleOverride = undefined
+    savedSort.value = book.sortTitleSource
+      ? {
+          text: book.sortTitle ?? null,
+          source: book.sortTitleSource,
+          language: book.sortTitleLanguage ?? null,
+          title: book.title,
+          bookLanguage: book.language,
+        }
+      : null
     form.subtitle = book.subtitle
     form.description = book.description
     form.publisher = book.publisher
     form.publishedDate = book.publishedDate
     form.publishedYear = book.publishedYear
+    form.issueDate = book.issue ? issueDateOf(book.issue) : null
+    form.editionName = book.editionName ?? null
+    form.originalPublishedYear = book.originalPublishedYear ?? null
     form.language = book.language
     form.pageCount = book.pageCount
     form.communityRatings = [...book.communityRatings]
@@ -260,7 +346,9 @@ export function useMetadataEditor() {
     form.comicTeams = cm?.teams ?? []
     form.comicLocations = cm?.locations ?? []
     form.customMetadata = (book.customMetadata ?? []).map((field) => ({ ...field }))
-    includeAudioMetadata.value = book.audioMetadata != null || book.files.some((f) => f.format != null && FORMAT_TO_GROUP[f.format] === 'audio')
+    isIssue.value = Boolean(book.issue)
+    includeAudioMetadata.value = hasAudioFile(book.files)
+    includeNarrators.value = includeAudioMetadata.value || hasReadAlongFile(book.files) || (book.audioMetadata?.narrators.length ?? 0) > 0
     snapshot.value = JSON.stringify(form)
     loadedBookId = book.id
     error.value = null
@@ -274,7 +362,7 @@ export function useMetadataEditor() {
 
   function reset() {
     const s = JSON.parse(snapshot.value)
-    Object.assign(form, s)
+    Object.assign(form, { sortTitleOverride: undefined }, s)
     error.value = null
   }
 
@@ -283,11 +371,16 @@ export function useMetadataEditor() {
     const payload: Record<string, unknown> = {}
 
     for (const field of ROOT_FIELDS) {
+      if (isIssue.value && (field === 'publishedDate' || field === 'publishedYear')) continue
       const current = field === 'pageCount' ? normalizePageCount(form.pageCount) : form[field]
       if (JSON.stringify(current) !== JSON.stringify(previous[field])) {
         payload[field] = current
       }
     }
+
+    if (form.sortTitleOverride !== undefined) payload.sortTitle = form.sortTitleOverride?.trim() || null
+
+    if (isIssue.value && JSON.stringify(form.issueDate) !== JSON.stringify(previous.issueDate)) payload.issueDate = form.issueDate
 
     const currentSeriesMemberships = normalizeSeriesMemberships(form.seriesMemberships)
     const previousSeriesMemberships = normalizeSeriesMemberships(previous.seriesMemberships)
@@ -311,16 +404,15 @@ export function useMetadataEditor() {
       payload.comicMetadata = comicMetadata
     }
 
-    if (includeAudioMetadata.value) {
-      const audioMetadata: Record<string, unknown> = {}
-      for (const [payloadKey, formKey] of Object.entries(AUDIO_FIELDS)) {
-        if (JSON.stringify(form[formKey]) !== JSON.stringify(previous[formKey])) {
-          audioMetadata[payloadKey] = form[formKey]
-        }
+    const audioMetadata: Record<string, unknown> = {}
+    for (const [payloadKey, formKey] of Object.entries(AUDIO_FIELDS)) {
+      const included = formKey === 'narrators' ? includeNarrators.value : includeAudioMetadata.value
+      if (included && JSON.stringify(form[formKey]) !== JSON.stringify(previous[formKey])) {
+        audioMetadata[payloadKey] = form[formKey]
       }
-      if (Object.keys(audioMetadata).length > 0) {
-        payload.audioMetadata = audioMetadata
-      }
+    }
+    if (Object.keys(audioMetadata).length > 0) {
+      payload.audioMetadata = audioMetadata
     }
 
     const externalIds = changedExternalProviderIds(form.externalProviderIds, previous.externalProviderIds)
@@ -352,7 +444,7 @@ export function useMetadataEditor() {
     try {
       const metadata = buildPayload()
       const submittedSnapshot = JSON.stringify(form)
-      const shouldSyncFileWrite = Object.keys(metadata).length > 0
+      const shouldSyncFileWrite = Object.keys(metadata).some((field) => field !== 'sortTitle')
       const res = await api(`/api/v1/books/${bookId}/metadata-and-locks${shouldSyncFileWrite ? '?syncFileWrite=true' : ''}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -363,7 +455,11 @@ export function useMetadataEditor() {
         return null
       }
       const updated = normalizeSaveResult((await res.json()) as BookDetail | BookMetadataSaveResult)
-      snapshot.value = submittedSnapshot
+      if (JSON.stringify(form) === submittedSnapshot) {
+        load(updated.book)
+      } else {
+        snapshot.value = submittedSnapshot
+      }
       return updated
     } catch {
       error.value = { detail: null, status: null }
@@ -373,5 +469,21 @@ export function useMetadataEditor() {
     }
   }
 
-  return { form, saving, error, isDirty, includeAudioMetadata: readonly(includeAudioMetadata), load, syncFromBook, reset, save }
+  return {
+    form,
+    sortTitle,
+    supportsSortTitle: computed(() => savedSort.value !== null),
+    editSortTitle,
+    resetSortTitle,
+    saving,
+    error,
+    isDirty,
+    includeAudioMetadata: readonly(includeAudioMetadata),
+    includeNarrators: readonly(includeNarrators),
+    isIssue: readonly(isIssue),
+    load,
+    syncFromBook,
+    reset,
+    save,
+  }
 }

@@ -23,6 +23,7 @@ export function mapBookRequestRow(
   subscribers: BookRequestSubscriber[],
   download: BookRequestDownloadJoinedRow | null,
   dismissed: boolean,
+  canSeeDestination: boolean,
 ): BookRequestItem {
   const r = row.request;
   return {
@@ -48,10 +49,11 @@ export function mapBookRequestRow(
     preferredFormats: r.preferredFormats ?? [],
     note: r.note,
     targetLibraryId: r.targetLibraryId,
-    targetLibraryName: row.targetLibraryName,
+    targetLibraryName: canSeeDestination ? row.targetLibraryName : null,
     targetFolderId: r.targetFolderId,
     decidedByUserId: r.decidedByUserId,
     decidedByUsername: row.decidedByUsername,
+    decidedByName: row.decidedByName,
     decidedAt: r.decidedAt?.toISOString() ?? null,
     decisionNote: r.decisionNote,
     matchedBookId: r.matchedBookId,
@@ -71,6 +73,18 @@ export function mapBookRequestRow(
   };
 }
 
+/**
+ * Whether removing this attempt from its client takes the downloaded data with it whatever the
+ * caller asks. A refused attempt never reached the client, so nothing is held and nothing gets
+ * deleted there: the generic copy is the honest one for it.
+ */
+export function downloadAlwaysDeletesRemote({
+  download,
+  downloadClientAdapterType,
+}: Pick<BookRequestDownloadJoinedRow, 'download' | 'downloadClientAdapterType'>): boolean {
+  return download.clientKey !== null && downloadClientAdapterType !== null && DOWNLOAD_CLIENT_ALWAYS_DELETES_REMOTE[downloadClientAdapterType];
+}
+
 export function mapBookRequestDownload({
   download,
   downloadClientName,
@@ -78,6 +92,9 @@ export function mapBookRequestDownload({
   downloadClientAdapterType,
   indexerName,
   indexerColor,
+  uploadedByName,
+  uploadFileCount,
+  uploadFilesReceived,
 }: BookRequestDownloadJoinedRow): BookRequestDownloadItem {
   return {
     id: download.id,
@@ -85,10 +102,7 @@ export function mapBookRequestDownload({
     downloadClientId: download.downloadClientId,
     downloadClientName,
     downloadClientColor,
-    // A refused attempt never reached the client, so nothing is held and nothing gets deleted
-    // there: the generic copy is the honest one for it.
-    alwaysDeletesRemote:
-      download.clientKey !== null && downloadClientAdapterType !== null && DOWNLOAD_CLIENT_ALWAYS_DELETES_REMOTE[downloadClientAdapterType],
+    alwaysDeletesRemote: downloadAlwaysDeletesRemote({ download, downloadClientAdapterType }),
     source: download.source as BookRequestDownloadSource,
     indexerId: download.indexerId,
     indexerName,
@@ -107,5 +121,13 @@ export function mapBookRequestDownload({
     importedAt: download.importedAt?.toISOString() ?? null,
     releaseUnits: download.releaseUnits ?? null,
     createdAt: download.createdAt.toISOString(),
+    ...(download.source === 'upload'
+      ? {
+          uploadedByUserId: download.uploadedByUserId,
+          uploadedByName: uploadedByName ?? null,
+          uploadFileCount: uploadFileCount ?? null,
+          uploadFilesReceived: uploadFilesReceived ?? null,
+        }
+      : {}),
   };
 }

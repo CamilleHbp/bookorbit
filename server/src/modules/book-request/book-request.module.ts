@@ -1,9 +1,12 @@
+import { PathModule } from '../path/path.module';
 import { Module, forwardRef } from '@nestjs/common';
+import { SetupOverviewModule } from '../setup-overview/setup-overview.module';
 
 import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { AuditModule } from '../audit/audit.module';
 import { AuthModule } from '../auth/auth.module';
 import { BookDockModule } from '../book-dock/book-dock.module';
+import { JobsModule } from '../jobs/jobs.module';
 import { LibraryModule } from '../library/library.module';
 import { NotificationModule } from '../notification/notification.module';
 import { UploadModule } from '../upload/upload.module';
@@ -19,7 +22,10 @@ import { BookRequestGateway } from './book-request.gateway';
 import { BookRequestNotifier } from './book-request-notifier.service';
 import { BookRequestRepository } from './book-request.repository';
 import { BookRequestService } from './book-request.service';
+import { BookRequestSetupFlow } from './book-request.setup-flow';
 import { RequestCredentialService } from './request-credential.service';
+import { RequestDownloadJobRepository } from './request-download-job.repository';
+import { RequestDownloadJobSource } from './request-download-job-source';
 import { DOWNLOAD_CLIENT_ADAPTERS } from './download-clients/download-client-adapter';
 import { DownloadClientConfigService } from './download-clients/download-client-config.service';
 import { DownloadClientReconciliationService } from './download-clients/download-client-reconciliation.service';
@@ -52,6 +58,7 @@ import { PluginInstallService } from './indexers/plugins/plugin-install.service'
 import { PluginUpdateService } from './indexers/plugins/plugin-update.service';
 import { IndexerRepository } from './indexers/indexer.repository';
 import { IndexerSearchService } from './indexers/indexer-search.service';
+import { ReleaseCoverService } from './indexers/release-cover.service';
 import { TorznabAdapter } from './indexers/adapters/torznab.adapter';
 import { NewznabAdapter } from './indexers/adapters/newznab.adapter';
 import { BookRequestDownloadRepository } from './fulfillment/book-request-download.repository';
@@ -63,6 +70,10 @@ import { RequestAutomationSearchDelay } from './fulfillment/request-automation-s
 import { RequestAutomationSettingsService } from './fulfillment/request-automation-settings.service';
 import { RequestFulfillmentService } from './fulfillment/request-fulfillment.service';
 import { RequestImportService } from './fulfillment/request-import.service';
+import { RequestUploadFileRepository } from './fulfillment/request-upload-file.repository';
+import { RequestUploadService } from './fulfillment/request-upload.service';
+import { RequestUploadStorageService } from './fulfillment/request-upload-storage.service';
+import { RequestUploadReceiver } from '../upload/request-upload-receiver';
 import { RequestSeedService } from './fulfillment/request-seed.service';
 import { RequestUserCleanupService } from './fulfillment/request-user-cleanup.service';
 import { RequestCompanionService } from './fulfillment/request-companion.service';
@@ -75,6 +86,8 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
  */
 @Module({
   imports: [
+    PathModule,
+    SetupOverviewModule,
     LibraryModule,
     AppSettingsModule,
     AuditModule,
@@ -82,6 +95,7 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
     UploadModule,
     AuthModule,
     UserModule,
+    JobsModule,
     forwardRef(() => NotificationModule),
   ],
   controllers: [
@@ -94,6 +108,7 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
     IndexerManagerController,
   ],
   providers: [
+    BookRequestSetupFlow,
     BookRequestService,
     BookRequestRepository,
     BookRequestAttributionService,
@@ -102,6 +117,8 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
     BookRequestGateway,
     BookRequestEventsService,
     RequestCredentialService,
+    RequestDownloadJobRepository,
+    RequestDownloadJobSource,
 
     DownloadClientRepository,
     DownloadClientConfigService,
@@ -142,6 +159,7 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
     PluginLoaderService,
     IndexerCredentialStore,
     IndexerSearchService,
+    ReleaseCoverService,
     IndexerKeepaliveService,
     IndexerOperationLock,
     TorznabAdapter,
@@ -157,6 +175,11 @@ import { RequestWatchdogService } from './fulfillment/request-watchdog.service';
     DownloadRemovalService,
     RequestFulfillmentService,
     RequestImportService,
+    RequestUploadFileRepository,
+    RequestUploadStorageService,
+    RequestUploadService,
+    // How a `book_request` upload session reaches this module without the upload module importing it.
+    { provide: RequestUploadReceiver, useExisting: RequestUploadService },
     RequestCompanionService,
     RequestVerificationService,
     RequestSeedService,

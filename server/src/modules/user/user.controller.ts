@@ -192,6 +192,7 @@ export class UserController {
   }
 
   @Post()
+  @InteractiveOnly()
   @RequirePermission(Permission.ManageUsers)
   @Auditable({
     action: AuditAction.UserCreate,
@@ -216,6 +217,12 @@ export class UserController {
       throw new BadRequestException('Only superusers can create shared accounts');
     }
     return this.userService.createSharedUser(dto);
+  }
+
+  @Get(':id/kindle-recipients')
+  @RequirePermission(Permission.ManageUsers)
+  recentKindleRecipients(@Param('id', ParseIntPipe) id: number, @CurrentUser() requester: RequestUser) {
+    return this.userService.recentKindleRecipients(id, requester);
   }
 
   @Patch(':id')

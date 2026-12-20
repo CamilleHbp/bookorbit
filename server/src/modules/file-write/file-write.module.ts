@@ -1,3 +1,4 @@
+import { PathModule } from '../path/path.module';
 import { FanfictionLocationModule } from '../fanfiction/fanfiction-location.module';
 import { Module, forwardRef } from '@nestjs/common';
 
@@ -30,6 +31,7 @@ import { FORMAT_WRITERS } from './interfaces/format-writer.interface';
 
 @Module({
   imports: [
+    PathModule,
     CommonModule,
     AudiobookChaptersModule,
     FanfictionLocationModule,

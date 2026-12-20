@@ -2,18 +2,29 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { BookX, X } from '@lucide/vue'
-import type { ReadingHistoryItem, ReadingHistoryMarks } from '@bookorbit/types'
+import type { ReadingHistoryItem, ReadingHistoryMarks, SaveCawpileRequest } from '@bookorbit/types'
 import { formatList, formatNumber } from '@/i18n/formatters'
 import BookFormatChip from '@/features/book/components/BookFormatChip.vue'
 import HistoryCover from './HistoryCover.vue'
 import HistoryReadNotes from './HistoryReadNotes.vue'
+import HistoryRemoveReadButton from './HistoryRemoveReadButton.vue'
 import { formatDayLong, formatDayWithWeekday, formatReadingTime, readSpanDays } from '../lib/history-format'
-import { sourceBadges } from '../lib/read-facts'
+import { readSeriesLine, sourceBadges } from '../lib/read-facts'
 
 type MarksState = { status: 'loading' } | { status: 'ready'; marks: ReadingHistoryMarks } | { status: 'error' } | undefined
 
-const props = defineProps<{ item: ReadingHistoryItem; marks: MarksState; ratingBusy: boolean }>()
-const emit = defineEmits<{ close: []; loadMarks: [attemptId: number]; rate: [attemptId: number, rating: number | null] }>()
+const props = defineProps<{
+  item: ReadingHistoryItem
+  marks: MarksState
+  ratingBusy: boolean
+  persistCawpile?: (attemptId: number, request: SaveCawpileRequest | null) => Promise<boolean>
+}>()
+const emit = defineEmits<{
+  close: []
+  loadMarks: [attemptId: number]
+  rate: [attemptId: number, rating: number | null]
+  remove: [attemptId: number, trigger: HTMLButtonElement]
+}>()
 
 const { t } = useI18n()
 const panel = ref<HTMLElement | null>(null)
@@ -25,7 +36,8 @@ const heading = computed(() => {
   return t('readingHistory.panel.readOf', { n: props.item.readNumber, count: props.item.completedReads })
 })
 const title = computed(() => props.item.title ?? t('readingHistory.row.untitled'))
-const authors = computed(() => formatList(props.item.authors))
+/** The authors, or which issue of its magazine it is for one without any. */
+const credit = computed(() => formatList(props.item.authors) || (props.item.issue ? readSeriesLine(t, props.item) : ''))
 const bookRoute = computed(() => (props.item.bookId === null ? null : { name: 'book-detail', params: { bookId: props.item.bookId } }))
 const took = computed(() => {
   const span = readSpanDays(props.item)
@@ -76,6 +88,14 @@ function handleLoadMarks(attemptId: number) {
 function handleRate(rating: number | null) {
   emit('rate', props.item.id, rating)
 }
+
+function handleRemove(attemptId: number, trigger: HTMLButtonElement) {
+  emit('remove', attemptId, trigger)
+}
+
+function persistReadCawpile(request: SaveCawpileRequest | null): Promise<boolean> {
+  return props.persistCawpile?.(props.item.id, request) ?? Promise.resolve(false)
+}
 </script>
 
 <template>
@@ -106,7 +126,7 @@ function handleRate(rating: number | null) {
           title
         }}</RouterLink>
         <span v-else class="line-clamp-2 text-sm leading-[19px] font-semibold text-muted-foreground">{{ title }}</span>
-        <p v-if="authors" class="mt-0.5 text-xs text-muted-foreground">{{ authors }}</p>
+        <p v-if="credit" class="mt-0.5 text-xs text-muted-foreground">{{ credit }}</p>
         <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
           <BookFormatChip v-if="item.format" :format-key="item.format" class="h-[17px] rounded-xs px-1.5 text-[9.5px] tracking-wider" />
           <span
@@ -115,6 +135,7 @@ function handleRate(rating: number | null) {
           >
             <BookX class="size-[11px]" aria-hidden="true" />{{ t('readingHistory.row.removed') }}
           </span>
+          <HistoryRemoveReadButton v-if="item.bookId === null" :attempt-id="item.id" @remove="handleRemove" />
         </div>
       </div>
     </div>
@@ -129,7 +150,14 @@ function handleRate(rating: number | null) {
       </div>
     </dl>
     <div class="p-3">
-      <HistoryReadNotes :item="item" :marks="marks" :rating-busy="ratingBusy" @load="handleLoadMarks" @rate="handleRate" />
+      <HistoryReadNotes
+        :item="item"
+        :marks="marks"
+        :rating-busy="ratingBusy"
+        :persist-cawpile="persistCawpile ? persistReadCawpile : undefined"
+        @load="handleLoadMarks"
+        @rate="handleRate"
+      />
     </div>
   </aside>
 </template>

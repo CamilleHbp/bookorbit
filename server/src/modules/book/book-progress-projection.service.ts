@@ -19,6 +19,7 @@ export class BookProgressProjectionService {
       previous: ReadingAnchor | null;
       percentage: number;
       nativeCompatible: boolean;
+      readingThreshold: number;
       finishThreshold: number;
     },
   ): Promise<void> {
@@ -52,6 +53,7 @@ export class BookProgressProjectionService {
         origin: anchor.nativeLocator?.kind === 'xpointer' ? 'koreader' : 'bookorbit',
         // A projection onto different content cannot establish completion of that content.
         progress: input.nativeCompatible ? input.percentage : Math.min(input.percentage, Math.max(0, input.finishThreshold - 0.01)),
+        readingThreshold: input.readingThreshold,
         finishThreshold: input.finishThreshold,
         strongRereadEvidence: previous?.revision === anchor.revision && previous.bookFraction - anchor.bookFraction >= 0.1,
         meaningfulActivity: true,

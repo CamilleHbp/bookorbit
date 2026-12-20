@@ -107,8 +107,7 @@ const lastStage = computed(() =>
         class="block h-2 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
       />
       <div v-if="chapterLabel && !succeeded" class="text-muted-foreground flex justify-between gap-2 text-xs">
-        <span>{{ chapterLabel }}</span
-        ><span v-if="percentage !== undefined">{{ percentage }}%</span>
+        <span>{{ chapterLabel }}</span><span v-if="percentage !== undefined">{{ percentage }}%</span>
       </div>
     </template>
     <p v-if="job.result?.importReview?.approved && (active || failed)" class="flex items-center gap-2 text-sm text-muted-foreground">

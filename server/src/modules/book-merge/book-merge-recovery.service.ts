@@ -1,3 +1,4 @@
+import { PathService } from '../path/path.service';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 
 import type { BookMergeSourceOutcome } from '@bookorbit/types';
@@ -5,6 +6,7 @@ import type { BookMergeSourceOutcome } from '@bookorbit/types';
 import { LibraryOperationGate } from '../../common/services/library-operation-gate.service';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import type { BookMergeJobMove } from '../../db/schema';
+import { JobChangesService } from '../jobs/job-changes.service';
 import { BookMergeEffectsService } from './book-merge-effects.service';
 import { BookMergeExecutor, storedReadersOf } from './book-merge.executor';
 import { libraryIdsOf, type MergeExecutionPlan } from './book-merge.planner';
@@ -22,10 +24,12 @@ export class BookMergeRecoveryService implements OnModuleInit {
   private readonly logger = new Logger(BookMergeRecoveryService.name);
 
   constructor(
+    private readonly paths: PathService,
     private readonly repository: BookMergeRepository,
     private readonly executor: BookMergeExecutor,
     private readonly effects: BookMergeEffectsService,
     private readonly libraryGate: LibraryOperationGate,
+    private readonly jobChanges: JobChangesService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -44,7 +48,12 @@ export class BookMergeRecoveryService implements OnModuleInit {
   async recover(job: MergeJobRow): Promise<void> {
     const plan = job.plan as unknown as MergeExecutionPlan;
     // A job from before merges spanned libraries has no list: it touched its own library only.
-    const release = this.libraryGate.tryAcquireAll(job.libraryIds ?? libraryIdsOf(plan), 'book_merge');
+    const ids = [...new Set([...libraryIdsOf(plan), ...(job.libraryIds ?? [])])];
+    const release = this.libraryGate.tryAcquireAll(ids, 'book_merge');
+    if (!release) {
+      this.logger.warn(`[${MERGE_EVENT}] [fail] jobId=${job.id} phase=recovery - library busy, recovery deferred`);
+      return;
+    }
     try {
       // From the plan, not the stored outcomes: a job interrupted before its first commit may have none.
       const stored = new Map((job.outcomes as BookMergeSourceOutcome[]).map((outcome) => [outcome.sourceBookId, outcome]));
@@ -53,10 +62,15 @@ export class BookMergeRecoveryService implements OnModuleInit {
       }));
       if (job.status === 'planned') {
         await this.repository.updateJob(job.id, { status: 'failed', errorCode: 'INTERRUPTED', finishedAt: new Date() });
+        this.jobChanges.notify({ type: 'book-merge', ownerId: job.requestedByUserId, state: true });
         this.logger.warn(`[${MERGE_EVENT}] [fail] jobId=${job.id} phase=recovery status=planned - interrupted before it started`);
         return;
       }
 
+      using _paths = await this.paths.beginFileWrites(
+        job.moves.flatMap((move) => [move.from, move.to]),
+        ids,
+      );
       let unresolved: BookMergeJobMove[] = [];
       if (job.status === 'moving' || job.status === 'committing') {
         unresolved = await this.executor.rollback(job.id, job.moves);
@@ -90,6 +104,7 @@ export class BookMergeRecoveryService implements OnModuleInit {
         error: unresolved.length > 0 ? sanitizeLogValue(unresolved.map((move) => `${move.to} -> ${move.from}`).join('; ')) : null,
         finishedAt: new Date(),
       });
+      this.jobChanges.notify({ type: 'book-merge', ownerId: job.requestedByUserId, state: true });
       this.logger.log(
         `[${MERGE_EVENT}] [end] jobId=${job.id} phase=recovery status=${status} mergedCount=${mergedSourceIds.length} unresolvedMoves=${unresolved.length} - interrupted merge recovered`,
       );
@@ -99,7 +114,7 @@ export class BookMergeRecoveryService implements OnModuleInit {
           `error="${sanitizeLogValue(error instanceof Error ? error.message : String(error))}" - recovery failed`,
       );
     } finally {
-      release?.();
+      release();
     }
   }
 }

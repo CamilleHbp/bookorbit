@@ -124,6 +124,7 @@ describe('FileRenameService', () => {
 
     const selfWriteRegistry = new SelfWriteRegistry();
     const service = new FileRenameService(
+      { beginFileWrites: vi.fn().mockResolvedValue(null) } as never,
       renameRepo as never,
       lockService as never,
       appSettings as never,
@@ -187,6 +188,23 @@ describe('FileRenameService', () => {
 
     await expect(service.performRename(5, 12)).resolves.toEqual(expect.objectContaining({ status: 'skipped', reason: 'disabled' }));
     expect(notificationService.notify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['title', { title: '../../../../tmp/escape' }, ['Author']],
+    ['author', { title: 'Book' }, ['../../../../tmp']],
+  ])('refuses to move a file out of the library folder through a %s when cross-platform sanitizing is off', async (_name, metadata, authors) => {
+    const { service, renameRepo, appSettings } = makeService();
+    appSettings.isCrossPlatformPathSanitizationEnabled.mockResolvedValue(false);
+    renameRepo.findBookRenameData.mockResolvedValue(
+      makeRenameData({ fileNamingPattern: '{authors}/{title}', metadata, authors, bookFolderPath: '/library/Old Title.epub' }),
+    );
+
+    const result = await service.performRename(5, 12);
+
+    expect(result).toEqual(expect.objectContaining({ status: 'skipped', reason: 'pattern resolved outside the library folder' }));
+    expect(mockRename).not.toHaveBeenCalled();
+    expect(mockMkdir).not.toHaveBeenCalled();
   });
 
   it('uses ISBN-10 in the naming pattern when ISBN-13 is absent', async () => {
@@ -1082,7 +1100,7 @@ describe('FileRenameService', () => {
     expect(mockRename).toHaveBeenCalledWith('/library/same-folder/Old Title.epub', '/library/same-folder/Dune.epub');
   });
 
-  it('removes old empty directory after file-only rename moves to a new folder', async () => {
+  it('preserves the library root when its last loose file moves into a folder', async () => {
     const { service, renameRepo } = makeService();
     renameRepo.findBookRenameData.mockResolvedValue(
       makeRenameData({
@@ -1097,7 +1115,7 @@ describe('FileRenameService', () => {
 
     await service.performRename(5, 12);
 
-    expect(mockRmdir).toHaveBeenCalledWith('/library');
+    expect(mockRmdir).not.toHaveBeenCalledWith('/library');
   });
 
   it('clears all timers on module destroy', () => {
@@ -1699,6 +1717,13 @@ describe('FileRenameService', () => {
   });
 
   describe('force parameter', () => {
+    it('refuses even a forced rename in a read-only library', async () => {
+      const { service, renameRepo } = makeService();
+      renameRepo.findBookRenameData.mockResolvedValue(makeRenameData({ readOnly: true, fileRenameEnabled: true }));
+      await expect(service.performRename(5, 12, true)).resolves.toMatchObject({ status: 'skipped', reason: 'This library is read-only.' });
+      expect(fsRename).not.toHaveBeenCalled();
+    });
+
     it('bypasses fileRenameEnabled=false when force=true', async () => {
       const { service, renameRepo } = makeService();
       renameRepo.findBookRenameData.mockResolvedValue(

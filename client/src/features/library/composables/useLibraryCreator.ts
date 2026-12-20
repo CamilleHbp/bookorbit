@@ -37,6 +37,7 @@ function blankForm() {
     displayOrder: 0,
     coverAspectRatio: '2/3' as CoverAspectRatio,
     folders: [] as string[],
+    readOnly: false,
     watch: false,
     autoScanCronExpression: null as string | null,
     metadataPrecedence: [...DEFAULT_METADATA_PRECEDENCE],
@@ -178,6 +179,7 @@ export function useLibraryCreator() {
     form.displayOrder = library.displayOrder
     form.coverAspectRatio = library.coverAspectRatio
     form.folders = library.folders.map((f) => f.path)
+    form.readOnly = library.readOnly ?? false
     form.watch = library.watch
     form.autoScanCronExpression = library.autoScanCronExpression ?? null
     form.metadataPrecedence = [...library.metadataPrecedence]
@@ -329,9 +331,17 @@ export function useLibraryCreator() {
 async function responseError(response: Response, fallback: string): Promise<string> {
   const body = await response.json().catch(() => null)
   if (body?.errorCode === 'LIBRARY_FOLDER_OVERLAP') return folderOverlapMessage(body.errorMeta ?? {})
+  if (body?.errorCode === 'LIBRARY_FOLDER_OVERLAPS_BOOK_DOCK') return folderInDockMessage(body.errorMeta ?? {})
   const message = body?.message
   if (Array.isArray(message)) return message.find((entry): entry is string => typeof entry === 'string') ?? fallback
   return typeof message === 'string' && message.trim() ? message : fallback
+}
+
+function folderInDockMessage(meta: { path?: unknown; overlapPath?: unknown }): string {
+  return i18n.global.t('library.creator.errors.folderInDock', {
+    folder: typeof meta.path === 'string' ? meta.path : '',
+    dock: typeof meta.overlapPath === 'string' ? meta.overlapPath : '',
+  })
 }
 
 function folderOverlapMessage(meta: { path?: unknown; overlapPath?: unknown; overlapLibrary?: unknown }): string {

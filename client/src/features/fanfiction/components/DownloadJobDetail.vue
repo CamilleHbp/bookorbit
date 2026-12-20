@@ -139,8 +139,7 @@ function chapterResolved(updated: import('@bookorbit/types').FanfictionJob) {
         <ChapterDifferences :changes="job.result?.changes" />
         <p class="text-sm">{{ t('fanfiction.downloads.keepHint') }}</p>
         <div class="flex flex-wrap gap-2">
-          <Button :disabled="busy" @click="discard">{{ t('fanfiction.maintenance.keepCopy') }}</Button
-          ><Button
+          <Button :disabled="busy" @click="discard">{{ t('fanfiction.maintenance.keepCopy') }}</Button><Button
             variant="outline"
             :disabled="busy || job.result?.changes?.incompletePreview || job.result?.changes?.differentStory"
             @click="apply"

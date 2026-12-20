@@ -1,5 +1,12 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
-import { AuthenticationMethod, Permission, RESTRICTIVE_PERMISSIONS, type ApiKeyAccess, type ApiKeyErrorCode } from '@bookorbit/types';
+import {
+  API_KEY_GRANTABLE_PERMISSIONS,
+  AuthenticationMethod,
+  Permission,
+  RESTRICTIVE_PERMISSIONS,
+  type ApiKeyAccess,
+  type ApiKeyErrorCode,
+} from '@bookorbit/types';
 
 import { PermissionService } from '../../common/services/permission.service';
 import type { RequestUser } from '../../common/types/request-user';
@@ -10,8 +17,7 @@ import { ApiKeyFailureLimiter } from './api-key-failure-limiter';
 import { hasValidApiKeyChecksum, hashApiKeyToken } from './api-key-token';
 import { ApiKeyRepository, type ApiKeyRecord } from './api-key.repository';
 
-const KNOWN_PERMISSIONS = new Set<string>(Object.values(Permission));
-const ALL_GRANTS: readonly Permission[] = Object.values(Permission).filter((permission) => !RESTRICTIVE_PERMISSIONS.includes(permission));
+const GRANTABLE = new Set<string>(API_KEY_GRANTABLE_PERMISSIONS);
 
 type RefusalReason = 'malformed' | 'disabled' | 'unknown' | 'revoked' | 'expired' | 'audience' | 'owner_inactive' | 'owner_not_permitted';
 
@@ -31,10 +37,8 @@ class ApiKeyRefusal extends UnauthorizedException {
  * every request, so demoting or restricting the owner shrinks their keys at once.
  */
 export function narrowToApiKey(owner: RequestUser, key: ApiKeyRecord): RequestUser {
-  const ownerGrants: readonly string[] = owner.isSuperuser ? ALL_GRANTS : owner.permissions;
   const granted = key.permissions.filter(
-    (permission) =>
-      KNOWN_PERMISSIONS.has(permission) && !RESTRICTIVE_PERMISSIONS.includes(permission as Permission) && ownerGrants.includes(permission),
+    (permission) => GRANTABLE.has(permission) && (owner.isSuperuser || owner.permissions.includes(permission as Permission)),
   ) as Permission[];
   const restrictions = owner.permissions.filter((permission) => RESTRICTIVE_PERMISSIONS.includes(permission));
   return {
@@ -81,6 +85,22 @@ export class ApiKeyAuthenticator {
       }
       throw err;
     }
+  }
+
+  /**
+   * The owner as a stored key may act right now, for work a key started that outlives its request,
+   * such as a bulk run. The same checks as a presented key, without a token, the failure limiter or
+   * a last-used update; null whenever the key could no longer authenticate.
+   */
+  async actorForStoredKey(keyId: number, ownerId: number): Promise<RequestUser | null> {
+    const settings = await this.appSettings.getApiKeySettings();
+    if (!settings.enabled) return null;
+    const key = await this.repo.findOwned(ownerId, keyId);
+    if (!key || key.revokedAt || key.audience !== 'api') return null;
+    if (key.expiresAt && key.expiresAt.getTime() <= Date.now()) return null;
+    const owner = await this.authService.findActingUser(key.userId);
+    if (!owner || !this.permissions.userHas(owner, Permission.ApiKeys)) return null;
+    return narrowToApiKey(owner, key);
   }
 
   private async verify(token: string, address: string | null): Promise<RequestUser> {

@@ -28,7 +28,7 @@ export type AutoReadingActivity = {
   timeZone?: string;
   origin?: 'bookorbit' | 'kobo' | 'koreader';
   strongRereadEvidence?: boolean;
-  meaningfulActivity?: boolean;
+  openingSession?: boolean;
 };
 
 @Injectable()
@@ -84,7 +84,7 @@ export class UserBookStatusService {
         hasStartedAt ? (dateKeys?.startedOn ?? (patch.startedAt ? toDateKeyInTimeZone(patch.startedAt, timeZone) : null)) : undefined,
         hasFinishedAt ? (dateKeys?.endedOn ?? (patch.finishedAt ? toDateKeyInTimeZone(patch.finishedAt, timeZone) : null)) : undefined,
         today,
-        { statusWasExplicit: hasStatus },
+        { statusWasExplicit: hasStatus, timeZone },
       );
       const previousStatus = existing?.status ?? null;
       const statusChanged = updated.status !== (previousStatus ?? 'unread');
@@ -272,12 +272,6 @@ export class UserBookStatusService {
 
     const normalizedPercentage = this.normalizePercentage(percentage);
     const { readThreshold, finishThreshold: normalizedFinishThreshold } = this.normalizeThresholds(readingThreshold, finishThreshold);
-    const derived: ReadStatus = hasReachedProgressThreshold(normalizedPercentage, normalizedFinishThreshold)
-      ? 'read'
-      : normalizedPercentage >= readThreshold
-        ? 'reading'
-        : 'unread';
-
     if (this.attempts) {
       const timeZone = activity.timeZone ?? (await this.repo.findUserTimeZone(userId));
       const updated = await this.attempts.recordActivity({
@@ -286,9 +280,10 @@ export class UserBookStatusService {
         occurredOn: this.dayKeyFor(activity.occurredAt, timeZone),
         origin: activity.origin ?? 'bookorbit',
         progress: normalizedPercentage,
+        readingThreshold: readThreshold,
         finishThreshold: normalizedFinishThreshold,
         strongRereadEvidence: activity.strongRereadEvidence === true,
-        meaningfulActivity: activity.meaningfulActivity === true,
+        openingSession: activity.openingSession,
         timeZone,
       });
       if (updated && updated.status !== (existing?.status ?? null)) {
@@ -301,6 +296,12 @@ export class UserBookStatusService {
       }
       return;
     }
+
+    const derived: ReadStatus = hasReachedProgressThreshold(normalizedPercentage, normalizedFinishThreshold)
+      ? 'read'
+      : hasReachedProgressThreshold(normalizedPercentage, readThreshold)
+        ? 'reading'
+        : 'unread';
 
     if (existing?.source === 'manual' && (existing.status !== 'want_to_read' || derived === 'unread')) return;
 

@@ -3,7 +3,16 @@ import { existsSync } from 'fs';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { and, eq, inArray } from 'drizzle-orm';
-import { Permission, type ReadAloudCapability, type ReadAloudJob, type ReadAloudJobEventsResponse, type ReadAloudJobReport } from '@bookorbit/types';
+import {
+  Permission,
+  type BookGenerationRun,
+  type JobActionResponse,
+  type JobList,
+  type ReadAloudCapability,
+  type ReadAloudJob,
+  type ReadAloudJobEventsResponse,
+  type ReadAloudJobReport,
+} from '@bookorbit/types';
 
 import * as schema from '../src/db/schema';
 import { ReadAloudJobRepository } from '../src/modules/read-aloud/read-aloud-job.repository';
@@ -79,7 +88,7 @@ describe('Read-aloud jobs (e2e)', { timeout: 240_000 }, () => {
 
   async function call<T>(
     user: TestUserSession,
-    method: 'GET' | 'POST' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     url: string,
     payload?: unknown,
   ): Promise<{ status: number; body: T }> {
@@ -126,17 +135,29 @@ describe('Read-aloud jobs (e2e)', { timeout: 240_000 }, () => {
     expect(await readdir(book.folder)).toContain('Title.readaloud.epub');
     const [file] = await ctx.db.select().from(schema.bookFiles).where(eq(schema.bookFiles.id, done.outputFileId!));
     expect(file).toMatchObject({ bookId: book.bookId, mediaOverlayAvailable: true });
+    const [job] = await ctx.db
+      .select({ sourceMap: schema.readAloudJobs.audioSourceMap })
+      .from(schema.readAloudJobs)
+      .where(eq(schema.readAloudJobs.id, done.id));
+    expect(job?.sourceMap).toEqual({
+      outputHash: file?.fileHash,
+      tracks: [{ name: '00001-00001.mp3', sourceFileId: book.audioFileId, startSeconds: 0, endSeconds: 30 }],
+    });
     expect(existsSync(join(ctx.fixture.booksPath, 'read-aloud', 'jobs', done.id))).toBe(false);
     // The work folder is gone, but the chapter report and coverage stay with the job.
     expect(done.coverage).toMatchObject({ outsideSentences: 0, storyUnmatchedSentences: 0 });
     const kept = await call<ReadAloudJobReport>(owner, 'GET', `/read-aloud-jobs/${done.id}/report`);
     expect(kept.body.chapters).toHaveLength(3);
 
-    const events = await call<ReadAloudJobEventsResponse>(owner, 'GET', `/read-aloud-jobs/${done.id}/events`);
-    expect(events.body.events.map((event) => event.code)).toEqual(
-      expect.arrayContaining(['job_created', 'claimed', 'job_started', 'output_validated', 'published']),
-    );
-    const later = await call<ReadAloudJobEventsResponse>(owner, 'GET', `/read-aloud-jobs/${done.id}/events?after=${events.body.events.at(-1)!.id}`);
+    let lastEventId = 0;
+    await waitForCondition(async () => {
+      const events = await call<ReadAloudJobEventsResponse>(owner, 'GET', `/read-aloud-jobs/${done.id}/events`);
+      expect(events.body.events.map((event) => event.code)).toEqual(
+        expect.arrayContaining(['job_created', 'claimed', 'job_started', 'output_validated', 'published']),
+      );
+      lastEventId = events.body.events.at(-1)!.id;
+    });
+    const later = await call<ReadAloudJobEventsResponse>(owner, 'GET', `/read-aloud-jobs/${done.id}/events?after=${lastEventId}`);
     expect(later.body.events).toEqual([]);
 
     const after = await call<ReadAloudCapability>(owner, 'GET', `/books/${book.bookId}/read-aloud`);
@@ -264,6 +285,13 @@ describe('Read-aloud jobs (e2e)', { timeout: 240_000 }, () => {
     worker.outcome = 'hang';
     const created = await call<ReadAloudJob>(owner, 'POST', `/books/${book.bookId}/read-aloud-jobs`, { epubFileId: book.epubFileId, language: 'en' });
     await waitForJob(created.body.id, (job) => job.status === 'processing' && job.stage !== 'queued');
+    // A claimed job leaves the queued stage before it is sent, so forgetting earlier would let the
+    // worker receive it afterwards and finish it as if nothing had been lost.
+    await waitForCondition(() =>
+      worker.requests.some((request) => request.method === 'POST' && request.body?.jobId === created.body.id)
+        ? Promise.resolve()
+        : Promise.reject(new Error('the worker has not received the job yet')),
+    );
     worker.outcome = 'aligned';
     worker.forgetJobs();
     await waitForJob(created.body.id, (job) => job.status === 'completed');
@@ -299,6 +327,137 @@ describe('Read-aloud jobs (e2e)', { timeout: 240_000 }, () => {
     const [row] = await ctx.db.select().from(schema.readAloudJobs).where(eq(schema.readAloudJobs.id, jobId));
     return row!;
   }
+
+  describe('the fair line across requesters', () => {
+    let first!: TestUserSession;
+    let second!: TestUserSession;
+    let third!: TestUserSession;
+    const later = () => new Date(Date.now() + 60 * 60_000);
+
+    beforeAll(async () => {
+      [first, second, third] = await Promise.all(
+        [0, 1, 2].map(() => createUserAndLogin(ctx, { permissions: [Permission.LibraryUpload, Permission.LibraryGenerateReadAloud] })),
+      );
+      for (const user of [first, second, third]) await grantLibraryAccess(ctx, user.userId, library.libraryId, 'editor');
+    });
+
+    async function order(ids: string[]): Promise<string[]> {
+      const positions = await ctx.app.get(ReadAloudJobRepository).queuePositions(ids);
+      return ids.filter((id) => positions.has(id)).sort((a, b) => positions.get(a)! - positions.get(b)!);
+    }
+
+    it('takes one job from each requester in turn, longest unserved first, and honours reorders', async () => {
+      // One at a time: each write scans the library, and scans of one library do not overlap.
+      const books: Awaited<ReturnType<typeof writeBook>>[] = [];
+      for (let index = 0; index < 6; index++) books.push(await writeBook());
+      const day = 24 * 60 * 60_000;
+      // The second requester was last served two days ago, the third an hour ago; the first never.
+      await insertJob(books[0]!, {
+        requestedByUserId: second.userId,
+        status: 'completed',
+        startedAt: new Date(Date.now() - 2 * day),
+        completedAt: new Date(),
+      });
+      await insertJob(books[0]!, {
+        requestedByUserId: third.userId,
+        status: 'completed',
+        startedAt: new Date(Date.now() - 60 * 60_000),
+        completedAt: new Date(),
+      });
+      // Not due, so the dispatcher leaves them be while their places are read.
+      const job = async (index: number, user: TestUserSession) =>
+        (await insertJob(books[index]!, { requestedByUserId: user.userId, nextAttemptAt: later() })).id;
+      const a1 = await job(0, first);
+      const b1 = await job(1, second);
+      const c1 = await job(2, third);
+      const a2 = await job(3, first);
+      const b2 = await job(4, second);
+      const c2 = await job(5, third);
+      const ids = [a1, a2, b1, b2, c1, c2];
+      const repository = ctx.app.get(ReadAloudJobRepository);
+      try {
+        expect(await order(ids)).toEqual([a1, b1, c1, a2, b2, c2]);
+        // A retry backoff keeps a job's place, but nothing is claimed until a job is due.
+        expect(await repository.claimNext()).toBeNull();
+
+        const moved = await call<JobActionResponse>(third, 'POST', '/jobs/actions', { action: 'move-to-top', ids: [`read-along:${c2}`] });
+        expect(moved.body.results).toEqual([{ id: `read-along:${c2}`, outcome: 'done', status: 'queued' }]);
+        expect(await order(ids)).toEqual([a1, b1, c2, a2, b2, c1]);
+
+        // Only a manager moves a job ahead of everyone's; the requester is refused.
+        const refused = await call<JobActionResponse>(second, 'POST', '/jobs/actions', { action: 'prioritize', ids: [`read-along:${b2}`] });
+        expect(refused.body.results[0]).toMatchObject({ outcome: 'refused' });
+        const boosted = await ctx.app.inject({
+          method: 'POST',
+          url: '/api/v1/jobs/actions',
+          headers: authHeader(ctx.adminToken),
+          payload: { action: 'prioritize', ids: [`read-along:${b2}`] },
+        });
+        expect(boosted.json<JobActionResponse>().results[0]).toMatchObject({ outcome: 'done', status: 'queued' });
+        expect(await order(ids)).toEqual([b2, a1, b1, c2, a2, c1]);
+
+        const paused = await call<ReadAloudJob>(first, 'POST', `/read-aloud-jobs/${a1}/pause`);
+        expect(paused.body).toMatchObject({ status: 'queued', queuePosition: null, pausedAt: expect.any(String) });
+        expect(await order(ids)).toEqual([b2, a2, b1, c2, c1]);
+        // A paused job is never claimed, but a worker already running it takes it back.
+        expect(await repository.claimQueued(a1)).toBeNull();
+
+        // The book card counts the jobs ahead; the Jobs area numbers places from 1.
+        const page = await ctx.app.inject({
+          method: 'GET',
+          url: '/api/v1/jobs?view=queue&type=read-along&scope=everyone',
+          headers: authHeader(ctx.adminToken),
+        });
+        const items = page.json<JobList>().items.filter((item) => ids.includes(item.id.slice('read-along:'.length)));
+        expect(items.map((item) => item.id.slice('read-along:'.length))).toEqual([b2, a2, b1, c2, c1, a1]);
+        expect(items.at(-1)).toMatchObject({ status: 'paused', position: null, reason: 'user' });
+        const running = (
+          await ctx.db.select({ id: schema.readAloudJobs.id }).from(schema.readAloudJobs).where(eq(schema.readAloudJobs.status, 'processing'))
+        ).length;
+        const card = await call<ReadAloudJob>(first, 'GET', `/read-aloud-jobs/${a2}`);
+        expect(card.body.queuePosition).toBe(items[1]!.position! - 1 + running);
+
+        // Someone else's queue stays out of a requester's own view, and their job is not theirs to touch.
+        const mine = await call<JobList>(second, 'GET', '/jobs?view=queue&type=read-along&scope=mine');
+        expect(
+          mine.body.items
+            .map((item) => item.id.slice('read-along:'.length))
+            .filter((id) => ids.includes(id))
+            .sort(),
+        ).toEqual([b1, b2].sort());
+        const foreign = await call<JobActionResponse>(second, 'POST', '/jobs/actions', { action: 'cancel', ids: [`read-along:${a2}`] });
+        expect(foreign.body.results[0]).toMatchObject({ outcome: 'not-found' });
+
+        const resumed = await call<ReadAloudJob>(first, 'POST', `/read-aloud-jobs/${a1}/resume`);
+        expect(resumed.body).toMatchObject({ status: 'queued', pausedAt: null, queuePosition: expect.any(Number) });
+        expect(await order(ids)).toEqual([b2, a1, b1, c2, a2, c1]);
+
+        await call(first, 'POST', `/read-aloud-jobs/${a1}/pause`);
+        const adopted = await repository.claimQueued(a1, { adopt: true, leaseMs: 60 * 60_000 });
+        expect(adopted).toMatchObject({ status: 'processing', pausedAt: null });
+      } finally {
+        await ctx.db
+          .update(schema.readAloudJobs)
+          .set({ status: 'cancelled', stage: 'queued', leaseUntil: null, completedAt: new Date() })
+          .where(inArray(schema.readAloudJobs.id, ids));
+      }
+    });
+
+    it('refuses to pause a job that already left the queue', async () => {
+      const book = await writeBook();
+      const running = await insertJob(book, { requestedByUserId: first.userId, status: 'processing', stage: 'aligning', leaseUntil: later() });
+      try {
+        expect((await call(first, 'POST', `/read-aloud-jobs/${running.id}/pause`)).status).toBe(409);
+        expect((await call(second, 'POST', `/read-aloud-jobs/${running.id}/pause`)).status).toBe(403);
+        expect(await jobState(running.id)).toMatchObject({ status: 'processing', pausedAt: null });
+      } finally {
+        await ctx.db
+          .update(schema.readAloudJobs)
+          .set({ status: 'cancelled', leaseUntil: null, completedAt: new Date() })
+          .where(eq(schema.readAloudJobs.id, running.id));
+      }
+    });
+  });
 
   it('shows the job that finished last, however recently housekeeping touched an older one', async () => {
     const book = await writeBook();
@@ -427,6 +586,70 @@ describe('Read-aloud jobs (e2e)', { timeout: 240_000 }, () => {
     } finally {
       worker.libraryRoots = [ctx.fixture.booksPath];
     }
+  });
+
+  it('queues a selection with saved highlighting and a fallback only for books without a language', async () => {
+    worker.outcome = 'aligned';
+    const fallback = await writeBook();
+    const supported = await writeBook();
+    const unsupported = await writeBook();
+    const epubOnly = await createEpubFixture(library.folderPath, `${randomUUID()}/No Audio/Title.epub`, { title: 'No audio' });
+    await triggerAndWaitForLibraryScan(ctx, library.libraryId);
+    const missingAudio = await locateBookByAbsolutePath(ctx, epubOnly);
+    for (const [bookId, language] of [
+      [fallback.bookId, null],
+      [supported.bookId, 'French'],
+      [unsupported.bookId, 'ko'],
+    ] as const) {
+      await ctx.db
+        .insert(schema.bookMetadata)
+        .values({ bookId, language })
+        .onConflictDoUpdate({ target: schema.bookMetadata.bookId, set: { language } });
+    }
+    const prefs = '/user-preferences/read-aloud';
+    expect((await call(owner, 'PUT', prefs, { settings: { defaultGranularity: 'word' } })).status).toBe(204);
+    expect((await call(owner, 'PUT', prefs, { settings: { defaultLanguage: 'de' } })).status).toBe(204);
+    expect((await call(owner, 'GET', prefs)).body).toEqual({ settings: { defaultLanguage: 'de', defaultGranularity: 'word' } });
+
+    const url = '/books/generation/read-aloud';
+    const selection = { bookIds: [fallback.bookId, supported.bookId, unsupported.bookId, missingAudio.bookId, fallback.bookId] };
+    expect((await call(owner, 'POST', url, { ...selection, replaceFileId: fallback.epubFileId })).status).toBe(400);
+    const submitted = await call<BookGenerationRun>(owner, 'POST', url, selection);
+    expect(submitted.status).toBe(202);
+    const resultUrl = `/books/generation/${submitted.body.id}`;
+    expect((await call(other, 'GET', resultUrl)).status).toBe(404);
+    await waitForCondition(async () => {
+      expect((await call<BookGenerationRun>(owner, 'GET', resultUrl)).body).toMatchObject({
+        status: 'completed',
+        total: 4,
+        queued: 2,
+        skipped: 2,
+        failed: 0,
+        issues: [
+          { bookId: unsupported.bookId, reason: 'unsupported_language' },
+          { bookId: missingAudio.bookId, reason: 'no_audiobook' },
+        ],
+      });
+    }, 30_000);
+
+    const rows = await ctx.db.select().from(schema.readAloudJobs).where(inArray(schema.readAloudJobs.bookId, selection.bookIds));
+    expect(rows).toHaveLength(2);
+    expect((await call<ReadAloudJob>(owner, 'GET', `/read-aloud-jobs/${rows[0]!.id}`)).status).toBe(200);
+    expect(rows.find((row) => row.bookId === fallback.bookId)).toMatchObject({ input: { language: 'de', granularity: 'word', replaceFileId: null } });
+    expect(rows.find((row) => row.bookId === supported.bookId)).toMatchObject({
+      input: { language: 'fr', granularity: 'word', replaceFileId: null },
+    });
+
+    const repeat = await call<BookGenerationRun>(owner, 'POST', url, { bookIds: [fallback.bookId] });
+    expect(repeat.status).toBe(202);
+    await waitForCondition(async () => {
+      expect((await call<BookGenerationRun>(owner, 'GET', `/books/generation/${repeat.body.id}`)).body).toMatchObject({
+        status: 'completed',
+        queued: 0,
+        skipped: 1,
+        failed: 0,
+      });
+    }, 30_000);
   });
 });
 

@@ -1,17 +1,24 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { CTC_DEVICES, type ConfiguredCtcDevice } from "./accelerator.js";
+import { parsePathMap, type PathMapping } from "./path-map.js";
+import type { CtcServer } from "./protocol.js";
 
 export type WorkerConfig = {
   host: string;
   port: number;
   token: string;
+  /** Folders on this machine; with a path map they are the local spelling of what the server calls /books and so on. */
   libraryRoots: string[];
   workRoot: string;
+  /** How the server's paths translate to this machine's; empty when both see the same paths. */
+  pathMap: PathMapping[];
   tmpDir: string;
   configuredDevice: ConfiguredCtcDevice;
   dtype: "fp32" | "fp16" | null;
   batchSize: number | null;
+  /** READ_ALOUD_CTC_SERVER_URL: compute emissions on a remote ghost-story server; null runs them locally. */
+  ctcServer: CtcServer | null;
 };
 
 type Env = Record<string, string | undefined>;
@@ -40,11 +47,30 @@ export function loadConfig(env: Env): WorkerConfig {
     token,
     libraryRoots: parseLibraryRoots(env),
     workRoot,
+    pathMap: parsePathMap(env),
     tmpDir: absolutePath(env.READ_ALOUD_TMP_DIR, resolve(dirname(workRoot), "tmp"), "READ_ALOUD_TMP_DIR"),
     configuredDevice: readEnum(env.READ_ALOUD_CTC_DEVICE, CTC_DEVICES, "auto", "READ_ALOUD_CTC_DEVICE"),
     dtype: readOptionalEnum(env.READ_ALOUD_CTC_DTYPE, ["fp32", "fp16"] as const, "READ_ALOUD_CTC_DTYPE"),
     batchSize: optionalBatchSize(env.READ_ALOUD_CTC_BATCH_SIZE),
+    ctcServer: parseCtcServer(env),
   };
+}
+
+function parseCtcServer(env: Env): CtcServer | null {
+  const url = env.READ_ALOUD_CTC_SERVER_URL?.trim();
+  const apiKey = env.READ_ALOUD_CTC_SERVER_API_KEY?.trim() || null;
+  if (!url) {
+    if (apiKey) throw new Error("READ_ALOUD_CTC_SERVER_API_KEY is set but READ_ALOUD_CTC_SERVER_URL is not");
+    return null;
+  }
+  const parsed = URL.parse(url);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
+    throw new Error("READ_ALOUD_CTC_SERVER_URL must be an http or https URL");
+  }
+  if (parsed.username || parsed.password || /[?#]/.test(url)) {
+    throw new Error("READ_ALOUD_CTC_SERVER_URL must omit credentials, query parameters and fragments");
+  }
+  return { url: parsed.href.replace(/\/+$/, ""), apiKey };
 }
 
 /** READ_ALOUD_LIBRARY_ROOTS (comma-separated), else READ_ALOUD_LIBRARY_ROOT (one folder), else /books. */

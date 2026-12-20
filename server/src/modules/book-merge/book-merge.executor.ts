@@ -1,3 +1,5 @@
+import { libraryIdsOf } from './book-merge.planner';
+import { PathService } from '../path/path.service';
 import { Injectable, Logger } from '@nestjs/common';
 import { stat, unlink } from 'fs/promises';
 import { dirname } from 'path';
@@ -89,6 +91,7 @@ export class BookMergeExecutor {
   private readonly logger = new Logger(BookMergeExecutor.name);
 
   constructor(
+    private readonly paths: PathService,
     private readonly repository: BookMergeRepository,
     private readonly consolidation: BookConsolidationService,
     private readonly fileLocks: FileLockService,
@@ -100,6 +103,10 @@ export class BookMergeExecutor {
   async run(job: MergeJobRow, plan: MergeExecutionPlan, onProgress: (change: MergeProgress) => void): Promise<MergeRunResult> {
     const ids = [...new Set([plan.targetBookId, ...plan.steps.map((step) => step.sourceBookId)])].sort((a, b) => a - b);
     return this.withLocks(ids, async () => {
+      using _paths = await this.paths.beginFileWrites(
+        plan.steps.flatMap((step) => [...step.vacatedFolders, ...step.moves.flatMap((move) => [move.from, move.to])]),
+        libraryIdsOf(plan),
+      );
       for (const id of ids) this.fileRename.cancelPendingRename(id);
       const suppression = this.suppressionPaths(plan);
       this.selfWrites.begin(suppression);
@@ -217,12 +224,14 @@ export class BookMergeExecutor {
         outcome.status = unresolved.length === 0 ? 'rolled_back' : 'failed';
         outcome.errorCode = code;
         const failedPaths = unresolved.map((move) => `${move.to} -> ${move.from}`).join('; ');
+        // Stamped here as well as in the service's finish, so a crash between the two leaves no ended row without it.
         await this.repository.updateJob(job.id, {
           status: unresolved.length === 0 ? 'rolled_back' : 'failed',
           outcomes,
           errorCode: code,
           error: unresolved.length === 0 ? sanitizeLogValue(message) : sanitizeLogValue(`${message}; not restored: ${failedPaths}`),
           moves: unresolved.length === 0 ? [] : journal,
+          finishedAt: new Date(),
         });
         return { outcomes, merged, movedFileCount, crossDevice, rolledBack: unresolved.length === 0, failed: unresolved.length > 0, errorCode: code };
       }

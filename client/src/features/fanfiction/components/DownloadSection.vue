@@ -37,8 +37,7 @@ function toggle() {
         :aria-controls="id"
         @click="toggle"
       >
-        <span>{{ title }}</span
-        ><span class="text-sm font-normal text-muted-foreground tabular-nums">{{ count }}</span
+        <span>{{ title }}</span><span class="text-sm font-normal text-muted-foreground tabular-nums">{{ count }}</span
         ><ChevronDown
           class="ms-auto size-4 text-muted-foreground transition-transform motion-reduce:transition-none"
           :class="{ '-rotate-90': !open }"

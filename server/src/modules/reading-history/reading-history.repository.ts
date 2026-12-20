@@ -1,8 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { type SQL, and, sql } from 'drizzle-orm';
+import { type SQL, and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type {
+  BookIssue,
   ContentFilterRules,
+  PublishedDatePrecision,
   ReadingAttemptOutcome,
   ReadingHistoryItem,
   ReadingHistoryJournalEntry,
@@ -16,7 +18,12 @@ import type {
 import { READING_HISTORY_UNDATED_MONTH } from '@bookorbit/types';
 
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
+import { cawpileColumns, cawpileFromJson, cawpileJsonSql, type CawpileInput } from '../../common/utils/cawpile.utils';
+import { toBookIssue } from '../../common/utils/published-date-precision.utils';
+import { ratingColumns } from '../../common/utils/rating.utils';
 import { DB } from '../../db';
+import { workKeySql } from '../../db/book-work-key';
+import { postgresTimeZone } from '../../db/postgres-timezone';
 import * as schema from '../../db/schema';
 import {
   annotations,
@@ -26,6 +33,7 @@ import {
   bookJournalEntries,
   bookMetadata,
   books,
+  bookSeries,
   readingAttempts,
   readingSessions,
   userBookRatings,
@@ -65,6 +73,20 @@ const day = (value: unknown): string | null => (typeof value === 'string' ? valu
 const iso = (value: unknown): string | null =>
   value instanceof Date ? value.toISOString() : typeof value === 'string' || typeof value === 'number' ? new Date(value).toISOString() : null;
 
+function issueOf(row: Row): BookIssue {
+  return toBookIssue({
+    publishedDate: day(row.published_date),
+    publishedYear: numOrNull(row.published_year),
+    publishedDatePrecision: row.published_date_precision as PublishedDatePrecision | null,
+    issueEndDate: day(row.issue_end_date),
+    issueNumberEnd: str(row.issue_number_end),
+    issueLabel: str(row.issue_label),
+    issueSpecial: row.issue_special as boolean | null,
+    seriesIndex: str(row.series_index),
+    seriesVolumeIndex: str(row.series_volume_index),
+  });
+}
+
 function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
@@ -72,10 +94,11 @@ function escapeLike(value: string): string {
 /**
  * Finished reads (completed, skimmed or abandoned attempts) and the numbers built on them.
  *
- * Every query numbers a reader's finishes per book first: `read_number` says which finish of the
- * book a read was, ordered the way the apps order attempts (by the day it began, else ended, with
- * undated reads first), and `latest_completed` marks the book's most recent finish, the one the
- * book's own rating belongs to. A read whose book was deleted is its own book.
+ * Every query numbers a reader's finishes per work first, linked editions being one work:
+ * `read_number` says which finish of the work a read was, ordered the way the apps order attempts
+ * (by the day it began, else ended, with undated reads first), so finishing a second edition is a
+ * re-read. `latest_completed` stays per book: it marks the book's most recent finish, the one the
+ * book's own rating belongs to. A read whose book was deleted is its own work.
  */
 @Injectable()
 export class ReadingHistoryRepository {
@@ -83,18 +106,22 @@ export class ReadingHistoryRepository {
 
   private numbered(userId: number): SQL {
     return sql`numbered as (
-      select ra.id,
+      select ra.id, ra.work_key,
         case when ra.outcome = 'completed' then row_number() over (
-          partition by coalesce(ra.book_id, -ra.id), ra.outcome = 'completed'
+          partition by ra.work_key, ra.outcome = 'completed'
           order by coalesce(ra.started_on, ra.ended_on) nulls first, ra.id
         ) end as read_number,
-        count(*) filter (where ra.outcome = 'completed') over (partition by coalesce(ra.book_id, -ra.id)) as completed_reads,
+        count(*) filter (where ra.outcome = 'completed') over (partition by ra.work_key) as completed_reads,
         ra.outcome = 'completed' and row_number() over (
           partition by coalesce(ra.book_id, -ra.id), ra.outcome = 'completed'
           order by ra.ended_on desc nulls last, ra.id desc
         ) = 1 as latest_completed
-      from ${readingAttempts} ra
-      where ra.user_id = ${userId} and ra.outcome is not null and ra.deleted_at is null
+      from (
+        select ra.id, ra.book_id, ra.outcome, ra.started_on, ra.ended_on,
+          coalesce(${workKeySql(sql`ra.book_id`)}, 'r' || ra.id) as work_key
+        from ${readingAttempts} ra
+        where ra.user_id = ${userId} and ra.outcome is not null and ra.deleted_at is null
+      ) ra
     )`;
   }
 
@@ -111,6 +138,21 @@ export class ReadingHistoryRepository {
     return sql`coalesce(${readingAttempts.rating}, case when numbered.latest_completed then (
       select ${userBookRatings.rating} from ${userBookRatings}
       where ${userBookRatings.userId} = ${userId} and ${userBookRatings.bookId} = ${readingAttempts.bookId}
+    ) end)`;
+  }
+
+  private exactRating(userId: number): SQL {
+    return sql`coalesce(${readingAttempts.ratingExact}, case when numbered.latest_completed and ${readingAttempts.rating} is null then (
+      select ${userBookRatings.ratingExact} from ${userBookRatings}
+      where ${userBookRatings.userId} = ${userId} and ${userBookRatings.bookId} = ${readingAttempts.bookId}
+    ) end)`;
+  }
+
+  /** CAWPILE follows `rating()`: the read's own, else the book's on the latest completed read with no stars of its own. */
+  private cawpile(userId: number): SQL {
+    return sql`coalesce(${cawpileJsonSql('reading_attempts')}, case when numbered.latest_completed and ${readingAttempts.rating} is null then (
+      select ${cawpileJsonSql('ubr')} from ${userBookRatings} ubr
+      where ubr.user_id = ${userId} and ubr.book_id = ${readingAttempts.bookId}
     ) end)`;
   }
 
@@ -159,11 +201,11 @@ export class ReadingHistoryRepository {
 
   /** The local-day window a read spans, as instants: from the day it began (or ended) to the end of the day it ended. */
   private windowStart(timeZone: string): SQL {
-    return sql`(coalesce(${readingAttempts.startedOn}, ${readingAttempts.endedOn})::timestamp at time zone ${timeZone})`;
+    return sql`(coalesce(${readingAttempts.startedOn}, ${readingAttempts.endedOn})::timestamp at time zone ${postgresTimeZone(timeZone)})`;
   }
 
   private windowEnd(timeZone: string): SQL {
-    return sql`((${readingAttempts.endedOn} + 1)::timestamp at time zone ${timeZone})`;
+    return sql`((${readingAttempts.endedOn} + 1)::timestamp at time zone ${postgresTimeZone(timeZone)})`;
   }
 
   async list(scope: ReadingHistoryScope, filter: ReadingHistoryListFilter, offset: number, limit: number): Promise<ReadingHistoryItem[]> {
@@ -196,6 +238,15 @@ export class ReadingHistoryRepository {
           ), '[]'::json) end as authors,
         ${bookMetadata.seriesName} as series_name,
         ${bookMetadata.seriesIndex} as series_index,
+        ${bookSeries.kind} as series_kind,
+        ${bookMetadata.seriesVolumeIndex} as series_volume_index,
+        ${bookMetadata.publishedDate}::text as published_date,
+        ${bookMetadata.publishedYear} as published_year,
+        ${bookMetadata.publishedDatePrecision} as published_date_precision,
+        ${bookMetadata.issueEndDate}::text as issue_end_date,
+        ${bookMetadata.issueNumberEnd} as issue_number_end,
+        ${bookMetadata.issueLabel} as issue_label,
+        ${bookMetadata.issueSpecial} as issue_special,
         coalesce((select ${bookFiles.format} from ${bookFiles} where ${bookFiles.id} = ${books.primaryFileId}), ${readingAttempts.bookFormatSnapshot}) as format,
         ${this.pages} as page_count,
         ${bookMetadata.updatedAt} as cover_version,
@@ -209,6 +260,8 @@ export class ReadingHistoryRepository {
         st.sources,
         st.max_progress,
         ${this.rating(scope.userId)} as rating,
+        ${this.exactRating(scope.userId)} as rating_exact,
+        ${this.cawpile(scope.userId)} as cawpile,
         case when ${readingAttempts.bookId} is null or ${readingAttempts.endedOn} is null then 0 else (
           select count(*) from ${annotations}
           where ${annotations.userId} = ${scope.userId} and ${annotations.bookId} = ${readingAttempts.bookId}
@@ -228,6 +281,7 @@ export class ReadingHistoryRepository {
       join numbered on numbered.id = ${readingAttempts.id}
       left join ${books} on ${books.id} = ${readingAttempts.bookId}
       left join ${bookMetadata} on ${bookMetadata.bookId} = ${readingAttempts.bookId}
+      left join ${bookSeries} on ${bookSeries.id} = ${bookMetadata.seriesId}
       left join lateral (
         select count(*)::int as sessions,
           coalesce(sum(${readingSessions.durationSeconds}), 0)::int as seconds,
@@ -244,6 +298,7 @@ export class ReadingHistoryRepository {
       authors: Array.isArray(row.authors) ? (row.authors as unknown[]).map(String) : [],
       seriesName: str(row.series_name),
       seriesIndex: str(row.series_index),
+      ...(row.series_kind === 'periodical' ? { issue: issueOf(row) } : {}),
       format: str(row.format),
       pageCount: numOrNull(row.page_count),
       coverVersion: iso(row.cover_version),
@@ -257,6 +312,8 @@ export class ReadingHistoryRepository {
       seconds: num(row.seconds),
       sources: parsePgArray(row.sources) as ReadingSessionSource[],
       rating: numOrNull(row.rating),
+      ratingExact: numOrNull(row.rating_exact),
+      cawpile: cawpileFromJson(row.cawpile),
       highlightCount: num(row.highlight_count),
       journalCount: num(row.journal_count),
       removedAt: row.book_id == null ? iso(row.removed_at) : null,
@@ -306,15 +363,15 @@ export class ReadingHistoryRepository {
     return [...dated, ...rows.filter((row) => row.month === READING_HISTORY_UNDATED_MONTH)];
   }
 
-  /** Completed-read totals for a period: reads, distinct books, rereads, pages, ratings. */
+  /** Completed-read totals for a period: reads, distinct works, rereads, pages, ratings. */
   async totals(scope: ReadingHistoryScope, period: ReadingHistoryPeriod) {
     const result = await this.db.execute(sql`
       with ${this.numbered(scope.userId)}
       select count(*) filter (where ${readingAttempts.outcome} = 'completed')::int as reads,
-        count(distinct coalesce(${readingAttempts.bookId}, -${readingAttempts.id})) filter (where ${readingAttempts.outcome} = 'completed')::int as books,
+        count(distinct numbered.work_key) filter (where ${readingAttempts.outcome} = 'completed')::int as books,
         count(*) filter (where numbered.read_number > 1)::int as rereads,
         coalesce(sum(${this.pages}) filter (where ${readingAttempts.outcome} = 'completed'), 0)::int as pages,
-        avg(${this.rating(scope.userId)}) filter (where ${readingAttempts.outcome} = 'completed')::float as average_rating,
+        avg(coalesce(${this.exactRating(scope.userId)}, ${this.rating(scope.userId)})) filter (where ${readingAttempts.outcome} = 'completed')::float as average_rating,
         count(${this.rating(scope.userId)}) filter (where ${readingAttempts.outcome} = 'completed')::int as rated,
         count(*) filter (where ${readingAttempts.outcome} = 'skimmed')::int as skimmed,
         count(*) filter (where ${readingAttempts.outcome} = 'abandoned')::int as abandoned
@@ -451,9 +508,9 @@ export class ReadingHistoryRepository {
       this.record(
         scope,
         period,
-        sql`count(*) over (partition by coalesce(${readingAttempts.bookId}, -${readingAttempts.id}))`,
+        sql`count(*) over (partition by numbered.work_key)`,
         undefined,
-        sql`count(*) over (partition by coalesce(${readingAttempts.bookId}, -${readingAttempts.id})) desc, ${readingAttempts.endedOn} desc nulls last, ${readingAttempts.id} desc`,
+        sql`count(*) over (partition by numbered.work_key) desc, ${readingAttempts.endedOn} desc nulls last, ${readingAttempts.id} desc`,
       ),
     ]);
     return { longestBook, longestRead, fastest, mostReread: mostReread && mostReread.value > 1 ? mostReread : null };
@@ -522,7 +579,8 @@ export class ReadingHistoryRepository {
     const result = await this.db.execute(sql`
       with ${this.numbered(userId)}
       select ${readingAttempts.id} as id, ${readingAttempts.bookId} as book_id, ${readingAttempts.startedOn}::text as started_on,
-        ${readingAttempts.endedOn}::text as ended_on, numbered.latest_completed
+        ${readingAttempts.endedOn}::text as ended_on, numbered.latest_completed,
+        ${readingAttempts.rating} as rating, ${readingAttempts.ratingExact} as rating_exact, ${cawpileJsonSql('reading_attempts')} as cawpile
       from ${readingAttempts} join numbered on numbered.id = ${readingAttempts.id}
       where ${readingAttempts.id} = ${attemptId} and ${readingAttempts.userId} = ${userId}
     `);
@@ -534,13 +592,45 @@ export class ReadingHistoryRepository {
       startedOn: day(row.started_on),
       endedOn: day(row.ended_on),
       latestCompleted: row.latest_completed === true,
+      rating: numOrNull(row.rating),
+      ratingExact: numOrNull(row.rating_exact),
+      cawpile: cawpileFromJson(row.cawpile),
     };
   }
 
-  async setReadRating(userId: number, attemptId: number, rating: number | null): Promise<void> {
-    await this.db.execute(
-      sql`update ${readingAttempts} set rating = ${rating} where ${readingAttempts.id} = ${attemptId} and ${readingAttempts.userId} = ${userId}`,
-    );
+  /** Keeps `updatedAt`. A CAWPILE rating is stored beside the stars it set; without one, the scores already there stay. */
+  async setReadRating(userId: number, attemptId: number, rating: number | null, cawpile?: CawpileInput): Promise<void> {
+    await this.db
+      .update(readingAttempts)
+      .set({ ...ratingColumns(rating), ...(cawpile ? cawpileColumns(cawpile) : {}), updatedAt: readingAttempts.updatedAt })
+      .where(and(eq(readingAttempts.id, attemptId), eq(readingAttempts.userId, userId)));
+  }
+
+  /** Removes a read's CAWPILE scores and keeps its stars and `updatedAt`. */
+  async clearReadCawpile(userId: number, attemptId: number): Promise<void> {
+    await this.db
+      .update(readingAttempts)
+      .set({ ...cawpileColumns(null), updatedAt: readingAttempts.updatedAt })
+      .where(and(eq(readingAttempts.id, attemptId), eq(readingAttempts.userId, userId)));
+  }
+
+  async softDeleteRemovedBookRead(userId: number, attemptId: number, libraryIds: number[] | null): Promise<boolean> {
+    const now = new Date();
+    const rows = await this.db
+      .update(readingAttempts)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(readingAttempts.id, attemptId),
+          eq(readingAttempts.userId, userId),
+          isNull(readingAttempts.bookId),
+          isNotNull(readingAttempts.outcome),
+          isNull(readingAttempts.deletedAt),
+          libraryIds === null ? undefined : inArray(readingAttempts.bookLibraryIdSnapshot, libraryIds),
+        ),
+      )
+      .returning({ id: readingAttempts.id });
+    return rows.length > 0;
   }
 
   /** The first few highlights and journal entries made during a read, and how many in all. */
@@ -550,8 +640,8 @@ export class ReadingHistoryRepository {
     timeZone: string,
     limit: { highlights: number; journal: number },
   ) {
-    const start = sql`(${read.startedOn ?? read.endedOn}::date::timestamp at time zone ${timeZone})`;
-    const end = sql`((${read.endedOn}::date + 1)::timestamp at time zone ${timeZone})`;
+    const start = sql`(${read.startedOn ?? read.endedOn}::date::timestamp at time zone ${postgresTimeZone(timeZone)})`;
+    const end = sql`((${read.endedOn}::date + 1)::timestamp at time zone ${postgresTimeZone(timeZone)})`;
     const markedAt = sql`coalesce(${annotations.sourceCreatedAt}, ${annotations.createdAt})`;
     const highlightWhere = sql`${annotations.userId} = ${userId} and ${annotations.bookId} = ${read.bookId} and ${annotations.deletedAt} is null
       and ${markedAt} >= ${start} and ${markedAt} < ${end}`;
