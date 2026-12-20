@@ -530,6 +530,10 @@ assertEqual(http_client:getProxy(), nil,
     "G_reader_settings proxy is ignored when disabled")
 
 G_reader_settings = nil
+-- The legacy projection loads the sidecar module without opening a book.
+package.loaded.docsettings = {}
+package.loaded["ui/widget/booklist"] = {}
+package.loaded["libs/libkoreader-lfs"] = {}
 local compatible_payload
 function client:request(_, _, payload)
     compatible_payload = payload

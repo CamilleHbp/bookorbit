@@ -52,7 +52,8 @@ local BookOrbitSidecar = require("bookorbit_sidecar")
 local BookOrbitSweep = require("bookorbit_sweep")
 local BookOrbitUpdater = require("bookorbit_updater")
 
-local PLUGIN_VERSION = "2.6.4"
+local waitForConnection = require("bookorbit_sync_connection")
+local PLUGIN_VERSION = "2.6.5"
 
 local SYNC_STRATEGY = {
     PROMPT = 1,
@@ -551,7 +552,7 @@ function BookOrbit:requestLifecycleOutboxDrain(source, interactive)
         return true
     end
     if not interactive or self.settings.skip_sync_when_offline then return false end
-    NetworkMgr:willRerunWhenConnected(submit)
+    if not waitForConnection(self, "lifecycle_outbox", submit, nil, true) then submit() end
     return false
 end
 
@@ -762,9 +763,7 @@ function BookOrbit:requestAnnotationExchange(source)
                 self:exchangeAnnotationsForOpenBook(source or "auto")
                 done()
             end
-            if NetworkMgr:willRerunWhenConnected(function()
-                    self:runInSyncCoroutine(execute)
-                end) then
+            if waitForConnection(self, "highlight_sync", execute, done) then
                 return
             end
             execute()
@@ -799,9 +798,7 @@ function BookOrbit:scheduleOpenHighlightRetry(reason, retry_count)
                     self:exchangeAnnotationsForOpenBook(reason or "annotation_retry", retry_count + 1)
                     done()
                 end
-                if NetworkMgr:willRerunWhenConnected(function()
-                        self:runInSyncCoroutine(execute)
-                    end) then
+                if waitForConnection(self, "highlight_sync", execute, done) then
                     return
                 end
                 execute()
@@ -838,8 +835,14 @@ end
 function BookOrbit:requestSweep(interactive, source, opts)
     opts = opts or {}
     local submit = function()
+        if source == "manual" then self:requestLifecycleOutboxDrain("manual", true) end
         self:submitSyncJob{
             family = "sweep",
+            on_error = function()
+                self:recordSyncError("sweep", "sync_failed")
+                if opts.on_done then opts.on_done("sync_failed")
+                elseif interactive then Toast.error(self:errorLabel("sync_failed")) end
+            end,
             label = opts.full_recheck and _("Book match recheck") or _("Library sync"),
             source = source or (interactive and "manual" or "auto"),
             priority = interactive and SYNC_JOB_PRIORITY.manual or SYNC_JOB_PRIORITY.auto,
@@ -873,7 +876,7 @@ function BookOrbit:requestSweep(interactive, source, opts)
         }
     end
 
-    if NetworkMgr:willRerunWhenConnected(submit) then
+    if waitForConnection(self, "sweep", submit, opts.on_done, interactive and not opts.quiet) then
         return
     end
     submit()
@@ -891,6 +894,11 @@ function BookOrbit:requestManualBookSync(snap, opts)
         family = "book_snapshot",
         label = _("Book sync"),
         source = "manual",
+        on_error = function()
+            self:recordSyncError("book_sync", "sync_failed")
+            finished("sync_failed")
+            if not opts.quiet then Toast.error(self:errorLabel("sync_failed")) end
+        end,
         priority = SYNC_JOB_PRIORITY.manual,
         interactive = true,
         async = true,
@@ -932,11 +940,13 @@ function BookOrbit:requestManualBookSync(snap, opts)
             end
 
             local run = function()
+                self:requestLifecycleOutboxDrain("manual", true)
                 self:syncBookThenProgress(snap.digest, run_book_sync)
             end
-            if NetworkMgr:willRerunWhenConnected(function()
-                    self:runInSyncCoroutine(run)
-                end) then
+            if waitForConnection(self, "book_sync", run, function(err)
+                    done()
+                    finished(err)
+                end, not opts.quiet) then
                 return
             end
             run()
@@ -1117,8 +1127,8 @@ function BookOrbit:matchOpenBookForAutoSync(on_done)
         if on_done then on_done(false) end
         return
     end
-    if NetworkMgr:willRerunWhenConnected(function()
-            self:runInSyncCoroutine(run)
+    if waitForConnection(self, "match_open_book", run, function()
+            if on_done then on_done(false) end
         end) then
         return
     end
@@ -1275,7 +1285,6 @@ function BookOrbit:startSweep(opts)
         self:promptLogin()
         return
     end
-    self:requestLifecycleOutboxDrain("manual", true)
     self:requestSweep(true, "manual", opts)
 end
 
@@ -1296,21 +1305,23 @@ end
 function BookOrbit:onBookOrbitSyncBook(opts)
     if type(opts) ~= "table" then opts = nil end
     if not self:isLoggedIn() then
+        if opts and opts.on_done then opts.on_done("auth") end
         self:promptLogin()
         return
     end
     if not self.ui or not self.ui.document then
+        if opts and opts.on_done then opts.on_done("capture") end
         Toast.error(_("No book is open"))
         return
     end
 
     local snap = BookOrbitBookSync.capture(self)
     if not snap then
+        if opts and opts.on_done then opts.on_done("capture") end
         Toast.error(_("Could not read this book's data"))
         return
     end
 
-    self:requestLifecycleOutboxDrain("manual", true)
     self:requestManualBookSync(snap, opts)
 end
 

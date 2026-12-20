@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: bookorbit.koplugin\n"
 "Report-Msgid-Bugs-To: https://github.com/bookorbit/bookorbit/issues\n"
-"POT-Creation-Date: 2026-12-18 04:31+0000\n"
+"POT-Creation-Date: 2026-12-20 10:42+0000\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -80,38 +80,46 @@ msgid "Highlight sync needs attention"
 msgstr ""
 
 #: bookorbit_activity.lua
+msgid "Could not connect. Check Wi-Fi and sync again."
+msgstr ""
+
+#: bookorbit_activity.lua
+msgid "Sync failed. Try again."
+msgstr ""
+
+#: bookorbit_activity.lua main.lua
 msgid "login failed"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "server not reachable"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "server request failed"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "invalid server response"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "server update required"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "request too large"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "background request interrupted"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "partial sync failure"
 msgstr ""
 
-#: bookorbit_activity.lua
+#: bookorbit_activity.lua main.lua
 msgid "lifecycle sync could not be saved"
 msgstr ""
 
@@ -2551,6 +2559,10 @@ msgid "Download complete"
 msgstr ""
 
 #: bookorbit_catalog_bulk_download.lua
+msgid "Update queued"
+msgstr ""
+
+#: bookorbit_catalog_bulk_download.lua
 msgid "Downloading - %1"
 msgstr ""
 
@@ -2564,6 +2576,10 @@ msgstr ""
 
 #: bookorbit_catalog_bulk_download.lua
 msgid "Bulk download stopped"
+msgstr ""
+
+#: bookorbit_catalog_bulk_download.lua
+msgid "Updates queued"
 msgstr ""
 
 #: bookorbit_catalog_bulk_download.lua
@@ -2768,6 +2784,10 @@ msgid ""
 "%1\n"
 "\n"
 "%2"
+msgstr ""
+
+#: bookorbit_catalog_download.lua
+msgid "Update queued. It will finish after reading data is uploaded and the book is closed."
 msgstr ""
 
 #: bookorbit_catalog_download.lua bookorbit_catalog_lists.lua
@@ -3362,6 +3382,18 @@ msgstr ""
 
 #: bookorbit_delivery.lua
 msgid "This server does not support a server default. Update BookOrbit first."
+msgstr ""
+
+#: bookorbit_delivery.lua
+msgid "Reading position"
+msgstr ""
+
+#: bookorbit_delivery.lua
+msgid "Book installed. Position verification is pending until first open."
+msgstr ""
+
+#: bookorbit_delivery.lua
+msgid "Book updates"
 msgstr ""
 
 #: bookorbit_detail_data.lua
@@ -5484,6 +5516,10 @@ msgstr ""
 
 #: bookorbit_updater.lua
 msgid "Update failed: %1"
+msgstr ""
+
+#: main.lua
+msgid "highlights and bookmarks are waiting for verified positions in this version"
 msgstr ""
 
 #: main.lua

@@ -101,7 +101,7 @@ end
 function Delivery.reportRestoration(plugin)
     if require("bookorbit_revision_capabilities").position < 1 or not plugin:isLoggedIn()
         or not require("ui/network/manager"):isConnected() then return false end
-    return plugin:submitSyncJob({ family = "revision_restoration", label = require("gettext")("Reading position"),
+    return plugin:submitSyncJob({ family = "revision_restoration", label = _("Reading position"),
         priority = require("bookorbit_sync_coordinator").PRIORITY.auto, interactive = false,
         run = function() require("bookorbit_delivery_restoration").report(plugin, plugin:newClient()) end })
 end
@@ -176,10 +176,10 @@ function Delivery.run(plugin)
     if type(page.items) ~= "table" or #page.items > 10 then return nil, "invalid_delivery_response" end
     plugin.delivery_cursor = type(page.nextCursor) == "string" and page.nextCursor:match("^[a-f0-9%-]+$") and #page.nextCursor == 36
         and page.nextCursor or nil
-    for _, job in ipairs(page.items) do
+    for index, job in ipairs(page.items) do
         if not current() then return nil, "cancelled" end
         local installed, failure = Runner.run(client, job, options)
-        if installed then plugin:recordSyncSuccess("delivery", require("gettext")("Book installed. Position verification is pending until first open."))
+        if installed then plugin:recordSyncSuccess("delivery", _("Book installed. Position verification is pending until first open."))
         elseif failure ~= "waiting_for_uploads" and failure ~= "waiting_for_close" then
             plugin:recordSyncError("delivery", type(failure) == "number" and "network" or "installation_pending")
         end
@@ -197,7 +197,7 @@ function Delivery.request(plugin, source)
             Delivery.request(plugin, "poll")
         end)
     end
-    return plugin:submitSyncJob({ family = "revision_delivery", label = require("gettext")("Book updates"), source = source,
+    return plugin:submitSyncJob({ family = "revision_delivery", label = _("Book updates"), source = source,
         priority = require("bookorbit_sync_coordinator").PRIORITY.auto, interactive = false,
         run = function() Delivery.run(plugin) end })
 end

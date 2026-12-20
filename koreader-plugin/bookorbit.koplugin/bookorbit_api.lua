@@ -663,8 +663,10 @@ function BookOrbitApi:uploadAnnotations(books)
     for _, book in ipairs(books) do
         local changes = {}
         for _, annotation in ipairs(book.annotations) do
-            local legacy = Sidecar.legacyAnnotation(annotation)
-            legacy.sourceAnchor = nil
+            local legacy = {}
+            for key, value in pairs(Sidecar.legacyAnnotation(annotation)) do
+                if key ~= "sourceAnchor" then legacy[key] = value end
+            end
             table.insert(changes, legacy)
         end
         table.insert(legacy_books, { hash = book.hash, annotations = changes })
