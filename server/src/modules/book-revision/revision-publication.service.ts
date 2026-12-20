@@ -1,7 +1,7 @@
 import { RevisionCoordinationService } from './revision-coordination.service';
 import { ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { randomUUID } from 'node:crypto';
 import { rm, stat } from 'node:fs/promises';
@@ -349,6 +349,51 @@ export class RevisionPublicationService {
     await removeCancelledPublication(expected.targetPath, id);
     if (!expected.ownerKey)
       await this.db.update(schema.revisionPublications).set({ ownerSettledAt: new Date() }).where(eq(schema.revisionPublications.id, id));
+  }
+
+  @Interval(60_000)
+  async expireFanfictionRevisions(): Promise<void> {
+    const { revisionPublications: publications, bookFileRevisions: revisions, bookFiles: files } = schema;
+    const expired = and(
+      eq(publications.reason, 'fanficfare'),
+      eq(publications.state, 'cleanup_complete'),
+      or(isNull(publications.ownerKey), isNotNull(publications.ownerSettledAt)),
+      sql`${publications.updatedAt} + interval '1 month' <= now()`,
+      isNotNull(revisions.storagePath),
+      ne(files.currentRevisionId, sql`${revisions.id}::text`),
+    );
+    const startedAt = Date.now();
+    const event = 'expireFanfictionRevisions';
+    const batch = await this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select({ fileId: files.id, revisionId: revisions.id, path: revisions.storagePath })
+        .from(files)
+        .innerJoin(revisions, eq(revisions.bookFileId, files.id))
+        .innerJoin(publications, and(eq(publications.expectedRevisionId, revisions.id), eq(publications.bookFileId, files.id)))
+        .where(expired)
+        .orderBy(asc(publications.updatedAt), asc(publications.id))
+        .limit(100)
+        .for('update', { skipLocked: true });
+      if (rows.length) this.logger.log(`[${event}] [start] count=${rows.length} - expiring fanfiction rollback copies`);
+      let removed = 0;
+      for (const row of rows) {
+        try {
+          const path = this.retention.path(row.fileId, row.revisionId);
+          if (row.path !== path) throw new ConflictException('Unexpected retained revision path');
+          await this.retention.remove(row.fileId, row.revisionId, path, path);
+        } catch (error) {
+          this.logger.warn(
+            `[${event}] [fail] fileId=${row.fileId} durationMs=${Date.now() - startedAt} errorClass=${error instanceof Error ? error.name : 'Unknown'} error="Could not remove retained revision"`,
+          );
+          continue;
+        }
+        await tx.update(revisions).set({ storagePath: null }).where(eq(revisions.id, row.revisionId));
+        removed++;
+      }
+      return { count: rows.length, removed };
+    });
+    if (batch.count)
+      this.logger.log(`[${event}] [end] durationMs=${Date.now() - startedAt} removed=${batch.removed} - expired fanfiction rollback copies`);
   }
 
   @Interval(30_000)

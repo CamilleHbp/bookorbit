@@ -1,3 +1,7 @@
+import { ManagedMetadataService } from '../src/modules/metadata/managed-metadata.service';
+import { MetadataService } from '../src/modules/metadata/metadata.service';
+import { FanfictionReviewService } from '../src/modules/fanfiction/fanfiction-review.service';
+import { TagMatchingService } from '../src/modules/tag-matching/tag-matching.service';
 import { AnnotationConversionService } from '../src/modules/annotation/annotation-conversion.service';
 import { AnnotationSyncService } from '../src/modules/annotation/annotation-sync.service';
 import { PositionConverterService } from '../src/modules/position-converter/position-converter.service';
@@ -89,6 +93,10 @@ describe.skipIf(!configPath)('revision publication with PostgreSQL and real file
         FanfictionJobService,
         RevisionInterruptionService,
         FanfictionRecoveryService,
+        { provide: ManagedMetadataService, useValue: {} },
+        { provide: MetadataService, useValue: {} },
+        { provide: FanfictionReviewService, useValue: {} },
+        { provide: TagMatchingService, useValue: {} },
         { provide: FanfictionAccessService, useValue: {} },
         { provide: FanfictionConnectionService, useValue: {} },
         { provide: DB, useValue: db },
@@ -649,6 +657,29 @@ describe.skipIf(!configPath)('revision publication with PostgreSQL and real file
     await recovery.recover();
     expect((await journal(prepared.publicationId)).state).toBe('failed');
     expect(await db.select().from(schema.bookFileRevisions).where(eq(schema.bookFileRevisions.bookFileId, fileId))).toHaveLength(1);
+  });
+
+  it.each(['fanficfare', 'replacement'] as const)('expires only completed fanfiction rollback files after one month (%s)', async (reason) => {
+    const prepared = await service.prepare(fileId, libraryId, originalId, input, reason);
+    await service.resume(prepared.publicationId, libraryId);
+    const row = await journal(prepared.publicationId);
+    await expect(readFile(row.backupPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await service.expireFanfictionRevisions();
+    const retained = await catalog.retained(fileId, libraryId, originalId, row.nextRevisionId);
+    await db
+      .update(schema.revisionPublications)
+      .set({ updatedAt: new Date(Date.now() - 32 * 86400000) })
+      .where(eq(schema.revisionPublications.id, row.id));
+    await service.expireFanfictionRevisions();
+    await service.expireFanfictionRevisions();
+    if (reason === 'fanficfare') {
+      await expect(readFile(retained.path)).rejects.toMatchObject({ code: 'ENOENT' });
+      await expect(catalog.retained(fileId, libraryId, originalId, row.nextRevisionId)).rejects.toThrow('no longer retained');
+    } else {
+      expect((await requireInspectedFile(retained.path)).sha256).toBe(originalSha);
+    }
+    expect((await requireInspectedFile(target)).sha256).toBe(row.nextSha256);
+    await expect(catalog.manifest(fileId, libraryId, originalId)).resolves.toMatchObject({ sha256: originalSha });
   });
 
   it('recovers a prepared operation and retains a verified previous EPUB', async () => {
