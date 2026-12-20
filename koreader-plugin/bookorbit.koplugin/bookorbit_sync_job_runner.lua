@@ -20,6 +20,7 @@ function SyncJobRunner.prepare(job)
             end, debug.traceback)
             if not ok then
                 logger.err("BookOrbit: sync job failed:", err)
+                if job.on_error then pcall(job.on_error, err) end
                 done()
             end
         end)

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: bookorbit.koplugin\n"
 "Report-Msgid-Bugs-To: https://github.com/bookorbit/bookorbit/issues\n"
-"POT-Creation-Date: 2026-12-18 04:31+0000\n"
+"POT-Creation-Date: 2026-12-20 10:40+0000\n"
 "Language: \n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -77,6 +77,14 @@ msgstr ""
 
 #: bookorbit_activity.lua
 msgid "Highlight sync needs attention"
+msgstr ""
+
+#: bookorbit_activity.lua
+msgid "Could not connect. Check Wi-Fi and sync again."
+msgstr ""
+
+#: bookorbit_activity.lua
+msgid "Sync failed. Try again."
 msgstr ""
 
 #: bookorbit_activity.lua

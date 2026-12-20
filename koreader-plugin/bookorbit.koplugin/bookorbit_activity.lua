@@ -41,6 +41,8 @@ local ERROR_TEXT = {
 }
 
 local ERROR_LABELS = {
+    wifi_timeout = function() return _("Could not connect. Check Wi-Fi and sync again.") end,
+    sync_failed = function() return _("Sync failed. Try again.") end,
     auth = function() return _("login failed") end,
     network = function() return _("server not reachable") end,
     server = function() return _("server request failed") end,

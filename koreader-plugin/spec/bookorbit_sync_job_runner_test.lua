@@ -53,7 +53,9 @@ assertEqual(completed, 1, "asynchronous job controls its own completion")
 async_done()
 assertEqual(completed, 2, "asynchronous completion reaches coordinator callback")
 
+local notified = false
 local failed_job = SyncJobRunner.prepare{
+    on_error = function() notified = true end,
     run = function()
         error("expected failure")
     end,
@@ -62,6 +64,7 @@ failed_job.run(function()
     completed = completed + 1
 end, failed_job)
 assertEqual(completed, 3, "failed job releases coordinator")
+assertEqual(notified, true, "failed job notifies the waiting page")
 assertEqual(logged_errors, 1, "failed job is logged")
 
 print("bookorbit_sync_job_runner_test.lua: ok")

@@ -10,6 +10,7 @@ regular methods.
 local Device = require("device")
 local Event = require("ui/event")
 local Math = require("optmath")
+local waitForConnection = require("bookorbit_sync_connection")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
@@ -337,11 +338,9 @@ function ProgressSync:updateProgress(ensure_networking, interactive, on_suspend)
         return
     end
 
-    if ensure_networking and NetworkMgr:willRerunWhenConnected(function()
-            self:runInSyncCoroutine(function()
-                self:updateProgress(ensure_networking, interactive, on_suspend)
-            end)
-        end) then
+    if ensure_networking and waitForConnection(self, "progress_push", function()
+            self:updateProgress(ensure_networking, interactive, on_suspend)
+        end, nil, interactive) then
         return
     end
 
@@ -413,11 +412,9 @@ function ProgressSync:getProgress(ensure_networking, interactive)
         return
     end
 
-    if ensure_networking and NetworkMgr:willRerunWhenConnected(function()
-            self:runInSyncCoroutine(function()
-                self:getProgress(ensure_networking, interactive)
-            end)
-        end) then
+    if ensure_networking and waitForConnection(self, "progress_pull", function()
+            self:getProgress(ensure_networking, interactive)
+        end, nil, interactive) then
         return
     end
 
