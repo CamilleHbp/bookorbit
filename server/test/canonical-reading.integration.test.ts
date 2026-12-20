@@ -16,6 +16,7 @@ import * as schema from '../src/db/schema';
 import { CanonicalReadingService, resetCanonicalReadingEvents } from '../src/modules/book-revision/canonical-reading.service';
 import { BookRepository } from '../src/modules/book/book.repository';
 import { BookProgressProjectionService } from '../src/modules/book/book-progress-projection.service';
+import { ReadingAttemptEventsService } from '../src/modules/user-book-status/reading-attempt-events.service';
 import { ReadingAttemptService } from '../src/modules/user-book-status/reading-attempt.service';
 import { ReadingAttemptRepository } from '../src/modules/user-book-status/reading-attempt.repository';
 
@@ -42,6 +43,7 @@ describe.skipIf(!configPath)('canonical reading events with PostgreSQL', () => {
         CanonicalReadingService,
         BookProgressProjectionService,
         ReadingAttemptService,
+        ReadingAttemptEventsService,
         ReadingAttemptRepository,
         { provide: DB, useValue: db },
       ],
