@@ -1,4 +1,6 @@
 import { staleGeneratedPositionForFile } from './annotation-position-revision';
+import { bookTitleKey, keyOrderBy } from '../../common/utils/title-order-sql.utils';
+import type { TitleOrderMode } from '@bookorbit/types';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   SQL,
@@ -67,6 +69,7 @@ export type AnnotationWithCfi = AnnotationRow & {
 export type HubAnnotationRow = AnnotationWithCfi & {
   bookTitle: string | null;
   author: string | null;
+  isbn: string | null;
   jumpFileFormat: string | null;
   xpointer: string | null;
 };
@@ -87,6 +90,7 @@ export interface HubAccess {
 }
 
 export interface HubFilters {
+  titleOrder?: TitleOrderMode;
   access?: HubAccess;
   bookId?: number;
   colors?: string[];
@@ -108,6 +112,7 @@ export interface HubSort {
 }
 
 export interface AnnotationFilters {
+  annotationId?: number;
   bookFileId?: number;
   colors?: string[];
   search?: string;
@@ -172,6 +177,7 @@ export class AnnotationRepository {
       cfiStatus: sql<string | null>`case when ${stale} then 'pending' else ${annotationPositions.status} end`,
       cfiExtras: annotationPositions.extras,
       bookTitle: bookMetadata.title,
+      isbn: sql<string | null>`coalesce(${bookMetadata.isbn13}, ${bookMetadata.isbn10})`,
       author: sql<
         string | null
       >`(select string_agg(${authors.name}, ', ' order by ${bookAuthors.displayOrder}) from ${bookAuthors} inner join ${authors} on ${authors.id} = ${bookAuthors.authorId} where ${bookAuthors.bookId} = ${annotations.bookId})`,
@@ -476,9 +482,9 @@ export class AnnotationRepository {
   }
 
   /** Restores trashed rows exactly like {@link restore}, one transaction for the batch. */
-  async bulkRestore(userId: number, ids: number[], access?: HubAccess): Promise<number> {
+  async bulkRestore(userId: number, ids: number[], access?: HubAccess, within?: DbTx): Promise<number> {
     if (ids.length === 0) return 0;
-    return this.db.transaction(async (tx) => {
+    const restoreAll = async (tx: DbTx) => {
       const restored = await tx
         .update(annotations)
         .set({ deletedAt: null, version: sql`${annotations.version} + 1`, updatedAt: sql`now()` })
@@ -490,7 +496,8 @@ export class AnnotationRepository {
         tx,
       );
       return restored.length;
-    });
+    };
+    return within ? restoreAll(within) : this.db.transaction(restoreAll);
   }
 
   // A device may have removed the highlight even when its delete ack was lost. Re-deliver the
@@ -609,7 +616,13 @@ export class AnnotationRepository {
       .where(and(...conditions))
       // Book by book, then each book in reading order, so chapters come out as they are read
       // rather than alphabetically. The book id keeps two books sharing a title apart.
-      .orderBy(asc(bookMetadata.title), asc(annotations.bookId), ...readingPositionOrder('asc'), asc(highlightedAt()), asc(annotations.id))
+      .orderBy(
+        keyOrderBy(bookTitleKey(filters.titleOrder), 'ASC'),
+        asc(annotations.bookId),
+        ...readingPositionOrder('asc'),
+        asc(highlightedAt()),
+        asc(annotations.id),
+      )
       .limit(limit);
     return rows as HubAnnotationRow[];
   }
@@ -623,6 +636,7 @@ export class AnnotationRepository {
         web: sql<number>`count(*) filter (where ${annotations.origin} = 'web')`,
         koreader: sql<number>`count(*) filter (where ${annotations.origin} = 'koreader')`,
         kobo: sql<number>`count(*) filter (where ${annotations.origin} = 'kobo')`,
+        import: sql<number>`count(*) filter (where ${annotations.origin} = 'import')`,
       })
       .from(annotations)
       .where(and(...conditions));
@@ -720,7 +734,7 @@ export class AnnotationRepository {
    */
   async findHubBookFacets(
     userId: number,
-    params: { status: 'active' | 'trashed'; q?: string; limit: number; order?: 'recent' | 'count'; access?: HubAccess },
+    params: { status: 'active' | 'trashed'; q?: string; limit: number; order?: 'recent' | 'count'; access?: HubAccess; titleOrder?: TitleOrderMode },
   ) {
     const conditions: SQL[] = [
       eq(annotations.userId, userId),
@@ -737,6 +751,7 @@ export class AnnotationRepository {
         )!,
       );
     }
+    const titleKey = bookTitleKey(params.titleOrder);
     return this.db
       .select({
         bookId: annotations.bookId,
@@ -747,8 +762,8 @@ export class AnnotationRepository {
       .from(annotations)
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, annotations.bookId))
       .where(and(...conditions))
-      .groupBy(annotations.bookId, bookMetadata.title)
-      .orderBy(...(params.order === 'count' ? [desc(count()), asc(bookMetadata.title)] : [desc(max(highlightedAt())), asc(bookMetadata.title)]))
+      .groupBy(annotations.bookId, bookMetadata.title, titleKey)
+      .orderBy(params.order === 'count' ? desc(count()) : desc(max(highlightedAt())), keyOrderBy(titleKey, 'ASC'), asc(annotations.bookId))
       .limit(params.limit);
   }
 
@@ -866,6 +881,9 @@ export class AnnotationRepository {
   private buildConditions(bookId: number, userId: number, filters: AnnotationFilters): SQL[] {
     const conditions = this.baseConditions(bookId, userId);
 
+    if (filters.annotationId !== undefined) {
+      conditions.push(eq(annotations.id, filters.annotationId));
+    }
     if (filters.bookFileId !== undefined) {
       conditions.push(
         sql`exists (select 1 from ${annotationPositions} ap_file where ap_file.annotation_id = ${annotations.id} and ap_file.book_file_id = ${filters.bookFileId})`,

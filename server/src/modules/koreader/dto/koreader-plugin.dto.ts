@@ -166,12 +166,10 @@ export class KoreaderAnnotationDto {
 
   @IsOptional()
   @IsString()
-  @MaxLength(10000)
   text?: string;
 
   @IsOptional()
   @IsString()
-  @MaxLength(5000)
   note?: string;
 
   @IsOptional()

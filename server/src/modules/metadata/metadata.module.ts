@@ -15,6 +15,8 @@ import { MetadataExtractionService } from './metadata-extraction.service';
 import { MetadataEventsService } from './metadata-events.service';
 import { ManagedMetadataService } from './managed-metadata.service';
 import { ManagedTagService } from './managed-tag.service';
+import { IssueNamingRepository } from './issue-naming/issue-naming.repository';
+import { IssueNamingService } from './issue-naming/issue-naming.service';
 import { MetadataService } from './metadata.service';
 
 @Module({
@@ -32,6 +34,8 @@ import { MetadataService } from './metadata.service';
     ManagedMetadataService,
     ManagedTagService,
     RegexMetadataService,
+    IssueNamingRepository,
+    IssueNamingService,
     MetadataService,
     MetadataExtractionService,
     MetadataEventsService,
@@ -42,6 +46,8 @@ import { MetadataService } from './metadata.service';
     ManagedMetadataService,
     ManagedTagService,
     RegexMetadataService,
+    IssueNamingRepository,
+    IssueNamingService,
     MetadataService,
     MetadataExtractionService,
     MetadataEventsService,

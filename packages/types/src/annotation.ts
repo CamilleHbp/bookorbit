@@ -103,6 +103,9 @@ export interface EpubAnnotationInput {
   chapterTitle?: string | null;
   sourceAnchor?: ReadingAnchor;
 }
+/** Where a highlight was first made. `import` is one read from a file. */
+export const ANNOTATION_ORIGINS = ["web", "koreader", "kobo", "import"] as const;
+export type AnnotationOrigin = (typeof ANNOTATION_ORIGINS)[number];
 
 export interface AnnotationItem {
   sourceAnchor?: ReadingAnchor | null;
@@ -116,7 +119,7 @@ export interface AnnotationItem {
   style: string;
   note: string | null;
   chapterTitle: string | null;
-  origin: "web" | "koreader" | "kobo";
+  origin: AnnotationOrigin;
   positionStatus: AnnotationPositionStatus | null;
   chapterIndex: number | null;
   highlightedAt: string;

@@ -48,6 +48,7 @@ export const BOOK_MERGE_RULES: Readonly<Record<string, BookMergeRuleKind>> = {
   'reading_sessions.book_id': 'repoint',
   'reading_session_sync_cursors.book_id': 'repoint',
   'audiobook_progress.book_id': 'follow-audio',
+  'audiobook_up_next_items.book_id': 'repoint',
   'annotations.book_id': 'repoint',
   'bookmarks.book_id': 'repoint',
   'book_journal_entries.book_id': 'repoint',
@@ -57,6 +58,7 @@ export const BOOK_MERGE_RULES: Readonly<Record<string, BookMergeRuleKind>> = {
   'story_edits.book_id': 'reconcile',
   'user_book_read_aloud_sync_settings.book_id': 'fill',
   'collection_books.book_id': 'repoint',
+  'discovery_seed_exclusions.book_id': 'repoint',
 
   'kobo_book_entitlements.book_id': 'follow-entitlement',
   'kobo_reading_states.book_id': 'follow-entitlement',
@@ -82,6 +84,7 @@ export const BOOK_MERGE_RULES: Readonly<Record<string, BookMergeRuleKind>> = {
   'upload_sessions.target_book_id': 'repoint',
   'upload_sessions.result_book_id': 'repoint',
   'book_dock_kept_files.book_id': 'repoint',
+  'story_guide_imports.book_id': 'repoint',
   'book_duplicate_dismissals.book_id_a': 'repoint',
   'book_duplicate_dismissals.book_id_b': 'repoint',
   'book_duplicate_groups.root_book_id': 'drop',
@@ -105,6 +108,7 @@ export const BOOK_MERGE_SET_NULL_COLUMNS = [
   'upload_sessions.target_book_id',
   'upload_sessions.result_book_id',
   'book_dock_kept_files.book_id',
+  'story_guide_imports.book_id',
   'reading_attempts.book_id',
   'book_link_groups.lead_book_id',
 ] as const;

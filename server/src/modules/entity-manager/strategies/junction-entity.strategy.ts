@@ -1,4 +1,5 @@
 import type { TagMatchingLifecycleService } from '../../tag-matching/tag-matching-lifecycle.service';
+import { bookTitleKey, keyOrderBy } from '../../../common/utils/title-order-sql.utils';
 import { BadRequestException, Inject, NotFoundException } from '@nestjs/common';
 import { and, asc, count, desc, eq, exists, inArray, notExists, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -376,7 +377,7 @@ export abstract class JunctionEntityStrategy implements EntityStrategy {
       .innerJoin(books, eq(books.id, this.junctionBookIdCol))
       .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
       .where(and(eq(this.junctionEntityIdCol, id as number), ...(scope ? buildEntityBookScopeClauses(this.db, scope) : [])))
-      .orderBy(asc(bookMetadata.title))
+      .orderBy(keyOrderBy(bookTitleKey(scope?.titleOrder), 'ASC'), asc(bookMetadata.bookId))
       .limit(limit);
     return rows.map((r) => r.title);
   }

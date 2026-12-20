@@ -34,13 +34,13 @@ import {
   type FileWriteCapabilityFile,
   type FileWriteCapabilityLibraryConfig,
 } from './file-write-capability';
-import { createBookWriteFieldMask } from './file-write.constants';
+import { CBX_FORMATS, COMIC_FIELDS_SCANS_MISS, createBookWriteFieldMask } from './file-write.constants';
 import { FileLockService, bookOperationLockKey } from './file-lock.service';
 import { FileWriteRepository } from './file-write.repository';
 import { FormatWriterRegistry } from './format-writer.registry';
 import { inspectCoverImage } from './formats/shared/cover-image';
 import { probeAudioDurationMs } from './formats/audio/audio-metadata-embedder';
-import type { BookWritePayload } from './interfaces/book-write-payload.interface';
+import type { BookWritePayload, BookWritePayloadKey } from './interfaces/book-write-payload.interface';
 import type { FormatWriteOptions } from './interfaces/format-write-options.interface';
 import { AUDIO_COVER_UNCHANGED_REASON } from './interfaces/format-writer.interface';
 import { describeWriteFailure } from './write-failure-reason';
@@ -67,6 +67,7 @@ const FILE_WRITE_SKIP_LOG_EVENT = 'file_write.skip_log';
 const FILE_WRITE_CHAPTERS_EVENT = 'file_write.chapters';
 const FILE_WRITE_AUDIO_COVER_EVENT = 'file_write.audio_cover';
 const CHAPTER_WRITE_FORMAT_SET = new Set<string>(CHAPTER_WRITE_FORMATS);
+const CBX_FORMAT_SET = new Set<string>(CBX_FORMATS);
 const UNKNOWN_FORMAT = 'unknown';
 const DEFAULT_WRITE_DEBOUNCE_MS = 3_000;
 const DEFAULT_MAX_CONCURRENT_WRITES = 2;
@@ -778,7 +779,8 @@ export class FileWriteService implements OnModuleDestroy {
     const journaled = format === 'epub' && !dryRun;
     let result: WriteResult;
     try {
-      const write = (path: string) => writer.write(path, payload, { fieldMask: createBookWriteFieldMask(), dryRun, ...audioTrackContext });
+      const fieldMask = await this.resolveFieldMask(file, format, payload, dryRun);
+      const write = (path: string) => writer.write(path, payload, { fieldMask, dryRun, ...audioTrackContext });
       result = journaled
         ? await this.metadataRevisions.rewriteWithinBookOperation(bookId, file, write)
         : await this.lockService.withLock(file.absolutePath, () => write(file.absolutePath));
@@ -811,6 +813,32 @@ export class FileWriteService implements OnModuleDestroy {
     await this.fileWriteRepo.insertLog({ bookId, bookFileId: file.id, userId: userId ?? null, format, result, triggeredBy });
 
     return result;
+  }
+
+  /**
+   * Every field, less the ones a write would delete from a comic on no evidence. BookOrbit may never
+   * have stored them, so an empty one only counts as cleared once BookOrbit has written it there.
+   */
+  private async resolveFieldMask(
+    file: FileWriteTarget,
+    format: string,
+    payload: BookWritePayload,
+    dryRun: boolean,
+  ): Promise<Set<BookWritePayloadKey>> {
+    const fieldMask = createBookWriteFieldMask();
+    if (dryRun || !CBX_FORMAT_SET.has(format)) return fieldMask;
+
+    const empty = COMIC_FIELDS_SCANS_MISS.filter((field) => {
+      const value = payload[field];
+      return value == null || value === '' || (Array.isArray(value) && value.length === 0);
+    });
+    if (empty.length === 0) return fieldMask;
+
+    const written = await this.fileWriteRepo.findFieldsEverWritten(file.id, empty);
+    for (const field of empty) {
+      if (!written.has(field)) fieldMask.delete(field);
+    }
+    return fieldMask;
   }
 
   private notifyTargetWriteFailure(

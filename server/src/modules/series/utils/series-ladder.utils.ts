@@ -1,8 +1,15 @@
 import type { SeriesGapPosition, SeriesIndex, SeriesUnit, SeriesVolumeSlot, SeriesVolumeStatus } from '@bookorbit/types';
-import { parseSeriesIndex, compareSeriesIndices, SERIES_VOLUME_SLOT_LIMIT, seriesRunOf, seriesUnitClass } from '@bookorbit/types';
+import { isUnplacedInSeries, parseSeriesIndex, compareSeriesIndices, SERIES_VOLUME_SLOT_LIMIT, seriesRunOf, seriesUnitClass } from '@bookorbit/types';
 
 import type { SeriesMemberRow, SeriesVolumeMember } from '../series.repository';
-import { computeSeriesClassGaps, computeSeriesGaps, resolveLadderRange, splitSeriesRuns, wholeSeriesVolume } from './series-gaps.utils';
+import {
+  computeSeriesClassGaps,
+  computeSeriesGaps,
+  hasOnlyChapters,
+  resolveLadderRange,
+  splitSeriesRuns,
+  wholeSeriesVolume,
+} from './series-gaps.utils';
 
 export type SeriesVolumeCounts = {
   ownedVolumeCount: number;
@@ -82,17 +89,22 @@ function groupSeriesMembers<T extends SeriesVolumeMember>(params: {
   members: T[];
   bookCount: number;
   expectedBookCount: number | null;
+  /** Books counted with the line that never take part in its numbers. */
+  unplaced?: T[];
 }): {
   runs: GroupedRun<T>[];
   /** The line's missing numbers when it is one run; empty across several, where a bare number names no run. */
   gaps: number[];
 } {
+  const unplaced = params.unplaced?.length
+    ? [{ run: null, gaps: [], range: undefined, byIndex: new Map<number, T>(), unnumbered: params.unplaced }]
+    : [];
   const split = splitSeriesRuns(params.members);
   if (split.length <= 1) {
     const only = groupRun(split[0]?.run ?? null, params.members, params.bookCount, params.expectedBookCount);
-    return { runs: [only], gaps: only.gaps };
+    return { runs: [only, ...unplaced], gaps: only.gaps };
   }
-  return { runs: split.map(({ run, members }) => groupRun(run, members, members.length, null)), gaps: [] };
+  return { runs: [...split.map(({ run, members }) => groupRun(run, members, members.length, null)), ...unplaced], gaps: [] };
 }
 
 function tallyVolumes(grouped: { runs: readonly GroupedRun<SeriesVolumeMember>[] }): SeriesVolumeCounts {
@@ -108,8 +120,9 @@ function tallyVolumes(grouped: { runs: readonly GroupedRun<SeriesVolumeMember>[]
 /**
  * The members the ladder and its counts run on. Volumes and chapters are separate number lines, so
  * a series with volumes draws those (chapters are counted apart); one with only chapters or issues
- * draws them. A provider total counts volumes, so it never applies to a chapter line. A series with
- * nothing classified keeps its own book count, exactly as before units existed.
+ * draws them, and its specials after them. A provider total counts volumes, so it never applies to a
+ * chapter line. A series with nothing classified keeps its own book count, exactly as before units
+ * existed.
  */
 function ladderInput<T extends SeriesVolumeMember>(params: {
   members: T[];
@@ -119,11 +132,15 @@ function ladderInput<T extends SeriesVolumeMember>(params: {
   members: T[];
   bookCount: number;
   expectedBookCount: number | null;
+  unplaced?: T[];
 } {
   const volumes = params.members.filter((member) => seriesUnitClass(member.unit) === 'volume');
   if (volumes.length === params.members.length) return params;
-  if (volumes.length > 0) return { members: volumes, bookCount: volumes.length, expectedBookCount: params.expectedBookCount };
-  return { members: params.members, bookCount: params.members.length, expectedBookCount: null };
+  if (hasOnlyChapters(params.members)) {
+    const chapters = params.members.filter((member) => seriesUnitClass(member.unit) === 'chapter');
+    return { members: chapters, bookCount: chapters.length, expectedBookCount: null, unplaced: volumes };
+  }
+  return { members: volumes, bookCount: volumes.length, expectedBookCount: params.expectedBookCount };
 }
 
 /**
@@ -152,8 +169,9 @@ export function buildVolumeLadder(params: {
   truncated: boolean;
   bookCount: number;
   expectedBookCount: number | null;
+  slotLimit?: number;
 }): SeriesLadder {
-  const { members, bookCount, expectedBookCount } = params;
+  const { members, bookCount, expectedBookCount, slotLimit = SERIES_VOLUME_SLOT_LIMIT } = params;
 
   if (members.length === 0) {
     return { volumes: [], truncated: params.truncated, gaps: [], chapterGaps: [], chapterGapPositions: [], next: null, counts: null };
@@ -171,7 +189,7 @@ export function buildVolumeLadder(params: {
   const volumes: SeriesVolumeSlot[] = [];
   let truncated = false;
   for (const { run, range, byIndex, unnumbered } of grouped.runs) {
-    const remaining = SERIES_VOLUME_SLOT_LIMIT - volumes.length;
+    const remaining = slotLimit - volumes.length;
     const runFields = run === null ? {} : { volumeIndex: run };
     const slots: SeriesVolumeSlot[] = unnumbered.map((member) => ({
       index: wholeSeriesVolume(member.seriesIndex) === null ? parseSeriesIndex(member.seriesIndex) : null,
@@ -236,6 +254,12 @@ function nextFromSlots(volumes: SeriesVolumeSlot[], members: SeriesMemberRow[]):
   const slot = reading ?? volumes.find((s) => s.status === 'unread' && s.bookId !== null);
   if (slot?.bookId != null) {
     const member = members.find((m) => m.bookId === slot.bookId);
+    // A special drawn after the volumes still comes after the chapters beside them.
+    const chapterFirst =
+      slot.status === 'unread' && member !== undefined && isUnplacedInSeries(member) && !hasOnlyChapters(members)
+        ? members.find((m) => m.status !== 'read' && seriesUnitClass(m.unit) === 'chapter')
+        : undefined;
+    if (chapterFirst) return nextOf(chapterFirst);
     return member ? { ...nextOf(member), title: slot.title } : { bookId: slot.bookId, index: null, title: slot.title, unit: null, volumeIndex: null };
   }
   // Nothing open inside the drawn ladder; a capped one may still have something past its end.

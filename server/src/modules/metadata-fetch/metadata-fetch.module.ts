@@ -1,10 +1,13 @@
 import { HardcoverReaderReviewsService } from './hardcover-reader-reviews.service';
 import { Module } from '@nestjs/common';
 
+import { AppSettingsModule } from '../app-settings/app-settings.module';
 import { MetadataCacheModule } from '../metadata-cache/metadata-cache.module';
 import { MetadataHttpProviderModule } from '../metadata-http-provider/metadata-http-provider.module';
 import { MetadataPreferencesModule } from '../metadata-preferences/metadata-preferences.module';
+import { AudibleDiscoveryService } from './audible-discovery.service';
 import { BookProviderCacheRegistrar } from './book-provider-cache.registrar';
+import { GoodreadsDiscoveryService } from './goodreads-discovery.service';
 import { METADATA_PROVIDERS } from './constants';
 import { MetadataFetchController } from './metadata-fetch.controller';
 import { MetadataFetchPipeline } from './metadata-fetch-pipeline';
@@ -47,7 +50,7 @@ const PROVIDER_CLASSES = [
 ];
 
 @Module({
-  imports: [MetadataPreferencesModule, MetadataCacheModule, MetadataHttpProviderModule],
+  imports: [AppSettingsModule, MetadataPreferencesModule, MetadataCacheModule, MetadataHttpProviderModule],
   providers: [
     ...PROVIDER_CLASSES,
     {
@@ -67,8 +70,19 @@ const PROVIDER_CLASSES = [
     MetadataFetchService,
     MetadataFetchPipeline,
     BookProviderCacheRegistrar,
+    AudibleDiscoveryService,
+    GoodreadsDiscoveryService,
   ],
   controllers: [MetadataFetchController],
-  exports: [HardcoverReaderReviewsService, MetadataFetchService, MetadataFetchPipeline, ProviderRegistry, ProviderThrottleTracker, ProviderIdStore],
+  exports: [
+    HardcoverReaderReviewsService,
+    AudibleDiscoveryService,
+    GoodreadsDiscoveryService,
+    MetadataFetchService,
+    MetadataFetchPipeline,
+    ProviderRegistry,
+    ProviderThrottleTracker,
+    ProviderIdStore,
+  ],
 })
 export class MetadataFetchModule {}
