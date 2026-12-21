@@ -114,6 +114,8 @@ def make_configuration(url, ini, transport):
     from fanficfare.fetchers.base_fetcher import Fetcher, FetcherResponse
     from fanficfare.fetchers import SleepDecorator
 
+    royalroad = validate_url(url)[1].removeprefix('www.') == 'royalroad.com'
+
     class ControlledFetcher(Fetcher):
         def get_cookiejar(self, filename=None, mozilla=False):
             if filename:
@@ -125,6 +127,8 @@ def make_configuration(url, ini, transport):
             raise PolicyError('Cookie storage must use the website connection', code='configuration_blocked')
 
         def request(self, method, url, headers=None, parameters=None):
+            if royalroad and method == 'POST' and validate_url(url)[1] != 'www.royalroad.com':
+                raise PolicyError('Unexpected Royal Road form destination', code='configuration_blocked')
             status, content, redirected = transport.request(method, url, parameters, headers)
             if status >= 400:
                 raise exceptions.HTTPErrorFFF(url, status, 'Source request failed', content)
@@ -146,7 +150,7 @@ def make_configuration(url, ini, transport):
         def get_fetcher(self, make_new=False):
             if self.fetcher is None:
                 self.fetcher = ControlledFetcher(self.getConfig, self.getConfigList)
-                if validate_url(url)[1].removeprefix('www.') == 'royalroad.com':
+                if royalroad:
                     self.sleeper = SleepDecorator()
                     self.sleeper.decorate_fetcher(self.fetcher)
             return self.fetcher

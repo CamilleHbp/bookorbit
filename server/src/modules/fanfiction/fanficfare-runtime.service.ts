@@ -58,7 +58,7 @@ export class FanficfareRuntimeService {
   async health(): Promise<FanficfareRuntimeHealth> {
     try {
       const result = (await this.temporary({ operation: 'health' })) as FanficfareRuntimeHealth;
-      if (result.version !== '4.63.0' || result.protocolVersion !== 1 || result.ready !== true) throw new ServiceUnavailableException();
+      if (result.version !== '4.63.4' || result.protocolVersion !== 1 || result.ready !== true) throw new ServiceUnavailableException();
       return result;
     } catch {
       return { version: null, protocolVersion: 1, ready: false, errorCode: 'runtime_unavailable' };

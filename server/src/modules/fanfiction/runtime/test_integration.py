@@ -149,12 +149,14 @@ class ConfigurationTest(unittest.TestCase):
         source = BytesIO()
         Image.new('RGB', (2400, 1800), (50, 120, 180)).save(source, 'PNG')
         fetched = []
+        urls = ['https://test1.com/illustration.png', 'https://test1.com/alias.png']
 
         def chapter(adapter, url):
-            return adapter.utf8FromSoup(url, adapter.make_soup('<p>Illustration</p><img src="https://test1.com/illustration.png"/>'))
+            markup = '<p>Illustration</p>' + ''.join(f'<img src="{src}"/>' for src in urls)
+            return adapter.utf8FromSoup(url, adapter.make_soup(markup))
 
         def request(_transport, method, url, parameters=None, headers=None):
-            self.assertEqual(url, 'https://test1.com/illustration.png')
+            self.assertIn(url, urls)
             fetched.append(url)
             return 200, source.getvalue(), url
 
@@ -169,15 +171,18 @@ class ConfigurationTest(unittest.TestCase):
                             images = [name for name in archive.namelist() if name.endswith('.webp')]
                             self.assertEqual(len(images), 1)
                             self.assertLessEqual(len(archive.read(images[0])), 256 * 1024)
+                            sources = set()
                             for name in archive.namelist():
                                 if name.endswith('.xhtml'):
                                     for image in ET.fromstring(archive.read(name)).iter('{http://www.w3.org/1999/xhtml}img'):
                                         path = posixpath.normpath(posixpath.join(posixpath.dirname(name), image.attrib['src']))
                                         self.assertIn(path, images)
+                                        sources.add(image.attrib['longdesc'])
+                            self.assertEqual(sources, set(urls))
                             opf = next(name for name in archive.namelist() if name.endswith('.opf'))
                             self.assertIn(b'image/webp', archive.read(opf))
                         Path('output.epub').replace('input.epub')
-                self.assertEqual(len(fetched), 2)
+                self.assertCountEqual(fetched, urls * 2)
             finally:
                 os.chdir(original)
 

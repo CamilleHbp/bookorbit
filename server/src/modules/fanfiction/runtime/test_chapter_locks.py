@@ -7,7 +7,7 @@ from zipfile import ZipFile, ZIP_STORED
 
 from chapter_locks import preserve_chapter_locks, LOCK, elements, chapter_metadata, chapters
 from chapter_lock_merge import BASELINE, ChapterLockConflict, baseline_data, merge_additions
-from publisher_edition import parse
+from publisher_edition import parse, package, shared_images, redirect_images
 from safe_transport import PolicyError
 
 URL = 'https://example.org/chapter/1'
@@ -25,7 +25,7 @@ def epub(path, docs, assets=None):
     assets = assets or {}
     items = ''.join('<item id="c' + str(i) + '" href="' + name + '" media-type="application/xhtml+xml"/>' for i, name in enumerate(docs))
     items += '<item id="css" href="style.css" media-type="text/css"/>'
-    items += ''.join('<item id="a' + str(i) + '" href="' + name + '" media-type="application/octet-stream"/>' for i, name in enumerate(assets))
+    items += ''.join('<item id="a' + str(i) + '" href="' + name + '" media-type="' + ('image/png' if name.endswith('.png') else 'application/octet-stream') + '"/>' for i, name in enumerate(assets))
     spine = ''.join('<itemref idref="c' + str(i) + '"/>' for i in range(len(docs)))
     with ZipFile(path, 'w') as z:
         z.writestr('mimetype', 'application/epub+zip', compress_type=ZIP_STORED)
@@ -37,6 +37,33 @@ def epub(path, docs, assets=None):
 
 
 class ChapterLocksTest(unittest.TestCase):
+    def test_locked_chapter_reuses_new_edition_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            old, new = [Path(directory)/n for n in ('old.epub', 'new.epub')]
+            epub(old, {'a.xhtml': chapter('<img src="local.png"/>', locked=True)}, {'local.png': b'picture'})
+            epub(new, {'a.xhtml': chapter('<img src="remote.png"/>')}, {'remote.png': b'picture'})
+            preserve_chapter_locks(old, new)
+            with ZipFile(new) as archive:
+                self.assertIn(b'src="remote.png"', archive.read('OPS/a.xhtml'))
+                self.assertEqual([x for x in archive.namelist() if x.endswith('.png')], ['OPS/remote.png'])
+
+    def test_publisher_images_share_a_path_only_when_all_references_are_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'edition.epub'
+            for extra in ('', '<p style="background:url(other.png)">Text</p>'):
+                body = chapter('<img src="other.png" alt="Example"/>' + extra)
+                epub(path, {'a.xhtml': body}, {'first.png': b'image', 'other.png': b'image'})
+                with ZipFile(path) as archive:
+                    name, doc = package(archive)
+                    aliases = shared_images(archive, name, doc)
+                    if extra:
+                        self.assertEqual(aliases, {})
+                        self.assertIn('other.png', doc.toxml())
+                    else:
+                        self.assertEqual(aliases, {'OPS/other.png': 'OPS/first.png'})
+                        self.assertNotIn('other.png', doc.toxml())
+                        self.assertEqual(redirect_images(body, 'OPS/a.xhtml', aliases), body.replace(b'other.png', b'first.png'))
+
     def test_keep_selected_chapter_and_resource_without_locking_it_or_replacing_other_chapters(self):
         with tempfile.TemporaryDirectory() as directory:
             old, new = [Path(directory)/n for n in ('old.epub', 'new.epub')]

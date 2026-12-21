@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from xml.parsers import expat
 
 from epub_policy import LIBRARY_EPUB_LIMIT, validate_epub
-from publisher_edition import package, parse
+from publisher_edition import RASTER_IMAGES, package, parse
 from safe_transport import PolicyError
 from chapter_lock_merge import BASELINE, ChapterLockConflict, merge_additions, baseline_data
 
@@ -132,6 +132,14 @@ def preserve_chapter_locks(previous, output, retained_locks=frozenset(), selecte
             for item in elements(old_opf, 'item'):
                 path = posixpath.normpath(posixpath.join(posixpath.dirname(old_opf_path), unquote(item.getAttribute('href'))))
                 media[path] = item.getAttribute('media-type')
+            images = {}
+            for item in elements(opf, 'item'):
+                kind = item.getAttribute('media-type')
+                href = item.getAttribute('href')
+                if kind in RASTER_IMAGES and re.fullmatch(r'[a-zA-Z0-9_./-]+', href):
+                    path = posixpath.normpath(posixpath.join(posixpath.dirname(opf_path), href))
+                    if path in new.NameToInfo:
+                        images[(kind, hashlib.sha256(new.read(path)).digest())] = path
             assets = {}
             copied = {}
             replacements = {}
@@ -149,6 +157,12 @@ def preserve_chapter_locks(previous, output, retained_locks=frozenset(), selecte
                 destination = posixpath.join(posixpath.dirname(opf_path), 'bookorbit-preserved', digest + extension)
                 copied[path] = destination
                 kind = media.get(path) or mimetypes.guess_type(path)[0] or 'application/octet-stream'
+                if kind in RASTER_IMAGES:
+                    key = (kind, hashlib.sha256(data).digest())
+                    if key in images:
+                        copied[path] = images[key]
+                        return images[key]
+                    images[key] = destination
                 if kind == 'text/css':
                     data = rewrite_css(data.decode('utf-8-sig'), path, destination).encode()
                 assets[destination] = (data, kind)
