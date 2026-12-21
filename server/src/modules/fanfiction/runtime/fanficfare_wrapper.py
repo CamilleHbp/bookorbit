@@ -1,4 +1,5 @@
 import sys
+from string import Template
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,7 +46,7 @@ from fanfiction_net_login import login_fanfiction_net
 from scribblehub_login import login_scribblehub
 from flaresolverr_transport import FlareSolverrTransport
 
-VERSION = '4.63.0'
+VERSION = '4.63.4'
 TEST_SITES = {'test1.com', 'test2.com'}
 AO3_ALIASES = {'archive.transformativeworks.org', 'insecure.archiveofourown.org', 'secure.ao3.org'}
 ROYAL_ROAD_HOSTS = {'www.royalroad.com', 'royalroad.com', 'www.royalroadl.com', 'royalroadl.com'}
@@ -483,7 +484,15 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
             story.setMetadata('storyUrl', canonical)
         with recover_chapters(adapter, check.chapter_directory(request.get('chapterDirectory')), checkpoint_url, transport) as downloaded:
             progress.downloaded = downloaded
-            writers.getWriter('epub', configuration, adapter).writeStory(outstream=output, notification=progress.chapters)
+            writer = writers.getWriter('epub', configuration, adapter)
+            # BookOrbit uses these alongside fff_chapter_data for locks and continuation cutoffs.
+            template = writer.EPUB_CHAPTER_START
+            metadata = ('<meta name="chapterurl" content="${url}" />\n'
+                        '<meta name="chapterorigtitle" content="${origchapter}" />\n'
+                        '<meta name="chaptertoctitle" content="${tocchapter}" />\n'
+                        '<meta name="chaptertitle" content="${chapter}" />\n')
+            writer.EPUB_CHAPTER_START = Template(template.template.replace('</head>', metadata + '</head>'))
+            writer.writeStory(outstream=output, notification=progress.chapters)
         if transport.failure is not None:
             raise transport.failure
         output.flush()
