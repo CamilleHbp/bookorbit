@@ -1,5 +1,7 @@
 """Complete editions published by Michael J. Cropo on his own website."""
 import hashlib
+import posixpath
+from urllib.parse import unquote
 import re
 from pathlib import Path
 from zipfile import ZipFile
@@ -8,6 +10,7 @@ from xml.dom import minidom
 from epub_policy import validate_epub, LIBRARY_EPUB_LIMIT
 from safe_transport import PolicyError
 
+RASTER_IMAGES = {'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'}
 SITE = 'aspartanswarchronicles.com'
 ROOT = 'https://' + SITE + '/files/books/'
 EDITIONS = {
@@ -37,6 +40,73 @@ def package(archive):
 
 def value(node):
     return ''.join(c.data for c in node.childNodes if c.nodeType in (c.TEXT_NODE, c.CDATA_SECTION_NODE)).strip()
+
+
+# Publisher files already have their own layout. Only redirect ordinary local
+# image references, and retain the original edition if any use is ambiguous.
+IMAGE_SRC = re.compile(rb'(\ssrc\s*=\s*)(["\x27])([a-zA-Z0-9_./-]+)\2')
+
+
+def redirect_images(data, path, aliases):
+    def replace(match):
+        source = match[3].decode()
+        target = aliases.get(posixpath.normpath(posixpath.join(posixpath.dirname(path), source)))
+        if not target:
+            return match[0]
+        relative = posixpath.relpath(target, posixpath.dirname(path) or '.')
+        return match[1] + match[2] + relative.encode() + match[2]
+
+    return IMAGE_SRC.sub(replace, data)
+
+
+def shared_images(archive, name, doc):
+    if any(n.endswith(('.js', 'signatures.xml', 'encryption.xml')) for n in archive.namelist()):
+        return {}
+    paths = {}
+    aliases = {}
+    removed = set()
+    protected = {node.getAttribute('content') for node in doc.getElementsByTagNameNS(OPF, 'meta')}
+    for node in doc.getElementsByTagName('*'):
+        for attr in ('idref', 'fallback', 'refines', 'media-overlay'):
+            if node.hasAttribute(attr):
+                protected.add(node.getAttribute(attr).lstrip('#'))
+    seen = set()
+    for item in doc.getElementsByTagNameNS(OPF, 'item'):
+        kind = item.getAttribute('media-type')
+        href = item.getAttribute('href')
+        if kind not in RASTER_IMAGES or not re.fullmatch(r'[a-zA-Z0-9_./-]+', href):
+            continue
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(name), href))
+        if path in seen:
+            return {}
+        seen.add(path)
+        if path not in archive.NameToInfo:
+            continue
+        key = (kind, hashlib.sha256(archive.read(path)).digest())
+        target = paths.setdefault(key, path)
+        if target != path and item.getAttribute('id') not in protected and set(item.attributes.keys()) == {'id', 'href', 'media-type'}:
+            aliases[path] = target
+            removed.add(item)
+    if not aliases:
+        return {}
+    filenames = {posixpath.basename(path).encode() for path in aliases}
+    for node in doc.getElementsByTagName('*'):
+        if node not in removed and any(posixpath.basename(node.getAttribute(a)).encode() in filenames for a in ('href', 'src')):
+            return {}
+    for path in archive.namelist():
+        if path == name or not path.lower().endswith(('.html', '.xhtml', '.htm', '.css', '.svg', '.xml', '.ncx', '.smil', '.opf')):
+            continue
+        data = archive.read(path)
+        if re.search(rb'<(?:script|base)\b|xml:base|\[\s*src\b', data, re.I):
+            return {}
+        if path.lower().endswith(('.html', '.xhtml', '.htm')):
+            data = redirect_images(data, path, aliases)
+        if filenames.intersection(re.findall(rb'[\w.-]+', unquote(data.decode('utf-8', 'replace')).encode())):
+            return {}
+    for item in removed:
+        item.parentNode.removeChild(item)
+    return aliases
+
 
 
 def edition(request, transport):
@@ -98,7 +168,14 @@ def edition(request, transport):
         stamp.setAttribute('name', STAMP)
         stamp.setAttribute('content', digest)
         metadata.appendChild(stamp)
+        aliases = shared_images(archive, name, doc)
         with ZipFile('output.epub', 'w') as out:
             for item in archive.infolist():
-                out.writestr(item, doc.toxml(encoding='utf-8') if item.filename == name else archive.read(item))
+                if item.filename in aliases:
+                    continue
+                payload = doc.toxml(encoding='utf-8') if item.filename == name else archive.read(item)
+                if aliases and item.filename.lower().endswith(('.html', '.xhtml', '.htm')):
+                    payload = redirect_images(payload, item.filename, aliases)
+                out.writestr(item, payload)
+        validate_epub('output.epub')
     return {'preview': preview, 'output': 'output.epub'}

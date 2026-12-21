@@ -14,6 +14,22 @@ def source_bytes(image, format='PNG', **options):
 
 
 class ImageProcessingTest(unittest.TestCase):
+    def test_only_active_aliases_are_written_and_covers_remain_independent(self):
+        from fanficfare import story
+        install_image_processing()
+        store = story.ImageStore(dedup=True)
+        old = store.add_img('first', 'webp', 'image/webp', b'one', actuallyused=False)
+        active = store.add_img('second', 'webp', 'image/webp', b'one')
+        other = store.add_img('third', 'webp', 'image/webp', b'two')
+        cover = store.add_img('cover', 'webp', 'image/webp', b'one', cover=True)
+        self.assertEqual(active['newsrc'], old['newsrc'])
+        self.assertNotEqual(active['newsrc'], other['newsrc'])
+        self.assertNotEqual(active['newsrc'], cover['newsrc'])
+        self.assertEqual(store.get_img_by_url('second')['url'], 'second')
+        self.assertEqual(store.get_imgs(), [cover, active, other])
+        store.get_img_by_url('first')
+        self.assertEqual(len(store.get_imgs()), 3)
+
     def test_small_illustrations_use_lossless_webp_without_upscaling(self):
         source = Image.new('RGB', (90, 140), (21, 102, 203))
         encoded, extension, mime = convert_image('', source_bytes(source))

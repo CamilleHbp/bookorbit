@@ -1,4 +1,7 @@
+from hashlib import sha256
 from io import BytesIO
+
+from fanficfare.story import ImageStore
 
 from PIL import Image, ImageOps, features
 
@@ -33,6 +36,26 @@ def convert_image(_url, data, *_args, **_kwargs):
     raise ValueError('Image could not fit the size limit')
 
 
+class SharedImageStore(ImageStore):
+    """Keep FanFicFare's URL and UUID records, sharing only the EPUB path."""
+
+    def __init__(self, dedup=False):
+        # Upstream deduplication also aliases the source URL written to longdesc.
+        super().__init__(dedup=False)
+        self.paths = {}
+
+    def add_img(self, url, ext=None, mime=None, data=None, cover=False, actuallyused=True, failure=False):
+        info = super().add_img(url, ext, mime, data, cover, actuallyused, failure)
+        if data and not cover and not failure:
+            key = (mime, ext, sha256(data).digest())
+            info['newsrc'] = self.paths.setdefault(key, info['newsrc'])
+        return info
+
+    def get_imgs(self):
+        # Filter for active references first: the original URL may have disappeared.
+        return list({info['newsrc']: info for info in super().get_imgs()}.values())
+
+
 def install_image_processing():
     from fanficfare import story
 
@@ -40,3 +63,4 @@ def install_image_processing():
     if not features.check('webp'):
         raise RuntimeError('The image runtime requires WebP support')
     story.convert_image = convert_image
+    story.ImageStore = SharedImageStore
