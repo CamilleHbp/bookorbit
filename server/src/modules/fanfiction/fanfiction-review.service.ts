@@ -336,7 +336,10 @@ export class FanfictionReviewService {
           values.tags = selected;
         }
       }
-      const reviewedFields = action === 'apply' && !dto.keepAll ? fields.filter((field) => dto[field] !== undefined && dto[field] !== 'keep') : [];
+      const reviewedFields =
+        action === 'apply' && !dto.keepAll
+          ? fields.filter((field) => (field === 'genres' ? dto.genres === 'edit' : dto[field] !== undefined && dto[field] !== 'keep'))
+          : [];
       const result = {
         ...job.result,
         preparedUpdate: {
