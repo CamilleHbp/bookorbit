@@ -1,3 +1,4 @@
+import { FileLockService } from '../src/common/services/file-lock.service';
 import { TagMatchingService } from '../src/modules/tag-matching/tag-matching.service';
 import { CollectionService } from '../src/modules/collection/collection.service';
 import { FanfictionReaderService } from '../src/modules/fanfiction/fanfiction-reader.service';
@@ -117,6 +118,7 @@ describe.skipIf(!configPath)('durable managed Book Dock imports', () => {
         RevisionFileService,
         EpubManifestService,
         UploadProcessorService,
+        FileLockService,
         { provide: BookCoverStore, useValue: { removeCoverDirectory: vi.fn().mockResolvedValue(undefined) } },
         UploadValidatorService,
         BookRevisionService,
@@ -540,7 +542,10 @@ describe.skipIf(!configPath)('durable managed Book Dock imports', () => {
       expect(group.count).toBe(27);
       expect(page.items.find((row) => row.section === 'running')?.jobId).toBe(running.id);
       expect(page.items.find((row) => row.section === 'retrying')?.nextAttemptAt).toBeTruthy();
-      expect(page.items.find((row) => row.code === 'source_not_found')?.groupKey).toBeNull();
+      const missing = page.items.find((row) => row.code === 'source_not_found')!;
+      expect(missing.groupKey).toBeNull();
+      expect(missing.id).toBe(missing.jobId);
+      expect(missing.count).toBe(1);
       const first = await jobs.downloads(libraryId, { section: 'attention', group: group.groupKey!, offset: 0 }, requestUser);
       const last = await jobs.downloads(libraryId, { section: 'attention', group: group.groupKey!, offset: 20 }, requestUser);
       expect(first.items).toHaveLength(20);

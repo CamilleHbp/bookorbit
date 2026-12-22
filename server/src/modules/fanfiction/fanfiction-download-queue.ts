@@ -107,14 +107,15 @@ export async function downloadQueue(db: NodePgDatabase<typeof schema>, libraryId
         and ${dto.group ? sql`group_key=${dto.group}` : sql`true`}
       window grp as (partition by coalesce(group_key,job_id::text,source_id::text))
     ), ranked as (
-      select *, count(*) over (partition by section)::int as total,
+      select *, case when issue='story' and members=1 then null else group_key end as display_group,
+        count(*) over (partition by section)::int as total,
         sum(${dto.group ? sql`1` : sql`members`}) over (partition by section)::int as story_total,
         row_number() over (partition by section order by (group_key is not null) desc, members desc, updated_at desc, coalesce(job_id,source_id)) as position
       from grouped where ${dto.group ? sql`true` : sql`representative=1`}
     )
     select jsonb_build_object(
-      'id', ${dto.group ? sql`coalesce(job_id,source_id)::text` : sql`coalesce(group_key,job_id::text,source_id::text)`},
-      'section',section,'issue',issue,'groupKey',${dto.group ? sql`null::text` : sql`group_key`},'count',${dto.group ? sql`1` : sql`members`},
+      'id', ${dto.group ? sql`coalesce(job_id,source_id)::text` : sql`coalesce(display_group,job_id::text,source_id::text)`},
+      'section',section,'issue',issue,'groupKey',${dto.group ? sql`null::text` : sql`display_group`},'count',${dto.group ? sql`1` : sql`members`},
       'site',site,'title',title,'kind',kind,'jobId',job_id,'sourceId',source_id,'bookId',book_id,'code',code,
       'verificationUrl',case when code in ('fanfiction_net_browser_verification','source_browser_verification') then story_url end,
       'nextAttemptAt',${dto.group ? sql`retry_at` : sql`first_retry`},'progress',progress,
