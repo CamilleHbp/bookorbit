@@ -1,3 +1,5 @@
+import { LibraryScopeRepository } from '../src/common/library-scope/library-scope.repository';
+import { LibraryScopeService } from '../src/common/library-scope/library-scope.service';
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -87,6 +89,8 @@ describe.skipIf(!configPath)('durable KOReader delivery', () => {
         KoreaderCopyService,
         KoreaderRepository,
         BookReadService,
+        LibraryScopeRepository,
+        LibraryScopeService,
         BookRepository,
         RevisionCatalogService,
         RevisionCoordinationService,

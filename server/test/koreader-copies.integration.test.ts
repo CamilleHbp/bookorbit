@@ -1,3 +1,5 @@
+import { LibraryScopeRepository } from '../src/common/library-scope/library-scope.repository';
+import { LibraryScopeService } from '../src/common/library-scope/library-scope.service';
 import 'reflect-metadata';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { randomUUID } from 'node:crypto';
@@ -49,6 +51,8 @@ describe.skipIf(!configPath)('KOReader installed copy inventory', () => {
       providers: [
         KoreaderCopyService,
         BookReadService,
+        LibraryScopeRepository,
+        LibraryScopeService,
         BookRepository,
         RevisionCatalogService,
         RevisionCoordinationService,
