@@ -1,9 +1,33 @@
-import { inArray, sql, type SQL } from 'drizzle-orm';
+import { eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { koboEntitlementsOfBooks, koboTombstoneCtes } from './kobo-entitlement-tombstones';
 import { dropReads, retainFileReadingSessions, retainFinishedReads } from './reading-attempt-retention';
 import { refreshSeriesSortNames } from './book-sort-title';
 import * as schema from './schema';
+
+export async function clearReplacedFilePositions(tx: Pick<NodePgDatabase<typeof schema>, 'update'>, id: number): Promise<void> {
+  // Positions from the replaced bytes cannot be interpreted in the new DOM.
+  await tx
+    .update(schema.readingProgress)
+    .set({
+      cfi: null,
+      koreaderProgress: null,
+      pageNumber: null,
+      positionSeconds: null,
+      mediaOverlayFragment: null,
+      mediaOverlaySectionIndex: null,
+      updatedAt: sql`${schema.readingProgress.updatedAt}`,
+    })
+    .where(eq(schema.readingProgress.bookFileId, id));
+  await tx
+    .update(schema.koreaderDeviceProgress)
+    .set({
+      progress: null,
+      chapterIndex: null,
+      updatedAt: sql`${schema.koreaderDeviceProgress.updatedAt}`,
+    })
+    .where(eq(schema.koreaderDeviceProgress.bookFileId, id));
+}
 
 export async function recordBookFileHashHistory(
   db: Pick<NodePgDatabase<typeof schema>, 'execute'>,
