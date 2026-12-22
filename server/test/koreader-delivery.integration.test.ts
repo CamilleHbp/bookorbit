@@ -1,3 +1,5 @@
+import { UserService } from '../src/modules/user/user.service';
+import { ReadingAttemptEventsService } from '../src/modules/user-book-status/reading-attempt-events.service';
 import { LibraryScopeRepository } from '../src/common/library-scope/library-scope.repository';
 import { LibraryScopeService } from '../src/common/library-scope/library-scope.service';
 import 'reflect-metadata';
@@ -32,7 +34,8 @@ import { KoreaderPluginCopiesController } from '../src/modules/koreader/koreader
 import { KoreaderDeliverySchedulerService } from '../src/modules/koreader/koreader-delivery-scheduler.service';
 import { KoreaderDeliveryExecutionService } from '../src/modules/koreader/koreader-delivery-execution.service';
 import { KoreaderDeliveryAccessService } from '../src/modules/koreader/koreader-delivery-access.service';
-import { UserService } from '../src/modules/user/user.service';
+import { AuthService } from '../src/modules/auth/auth.service';
+import { KoreaderAuthFailureLimiter } from '../src/modules/koreader/koreader-auth-failure-limiter';
 import type { KoreaderDeliveryProgressDto } from '../src/modules/koreader/dto/koreader-delivery.dto';
 
 import { runKoreaderHttpFixture } from './helpers/koreader-runtime';
@@ -100,10 +103,22 @@ describe.skipIf(!configPath)('durable KOReader delivery', () => {
         EpubManifestService,
         BookProgressProjectionService,
         ReadingAttemptService,
+        ReadingAttemptEventsService,
         ReadingAttemptRepository,
+        KoreaderAuthFailureLimiter,
         PermissionService,
         { provide: DB, useValue: db },
         { provide: storageConfig.KEY, useValue: { appDataPath: root } },
+        {
+          provide: AuthService,
+          inject: [UserService],
+          useFactory: (accounts: UserService) => ({
+            findActingUser: async (id: number) => {
+              const account = await accounts.findByIdWithPermissions(id);
+              return account?.active ? account : null;
+            },
+          }),
+        },
         {
           provide: UserService,
           useValue: {
@@ -491,7 +506,8 @@ describe.skipIf(!configPath)('durable KOReader delivery', () => {
           KoreaderCopyService,
           KoreaderReadingService,
           KoreaderRepository,
-          UserService,
+          AuthService,
+          KoreaderAuthFailureLimiter,
           PermissionService,
         ].map((provide) => ({ provide, useValue: module.get(provide) })),
       }).compile();
@@ -554,7 +570,8 @@ describe.skipIf(!configPath)('durable KOReader delivery', () => {
         KoreaderDeliveryExecutionService,
         KoreaderCopyService,
         KoreaderRepository,
-        UserService,
+        AuthService,
+        KoreaderAuthFailureLimiter,
         PermissionService,
       ].map((provide) => ({ provide, useValue: module.get(provide) })),
     }).compile();
