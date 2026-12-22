@@ -1,3 +1,5 @@
+import { BookConsolidationService } from '../src/modules/book-consolidation/book-consolidation.service';
+import { BookConsolidationRepository } from '../src/modules/book-consolidation/book-consolidation.repository';
 import { TagMatchingService } from '../src/modules/tag-matching/tag-matching.service';
 import { FanficfareRuntimeService } from '../src/modules/fanfiction/fanficfare-runtime.service';
 import { installPostgresExtensions } from '../src/scripts/postgres-extensions';
@@ -76,6 +78,8 @@ describe.skipIf(!configPath)('managed story relocation', () => {
         FanfictionJobService,
         RevisionCoordinationService,
         FileRenameRepository,
+        BookConsolidationRepository,
+        BookConsolidationService,
         BookMoveRepository,
         { provide: DB, useValue: db },
         { provide: FanfictionAccessService, useValue: { administer: vi.fn(() => Promise.resolve()) } },
@@ -240,7 +244,15 @@ describe.skipIf(!configPath)('managed story relocation', () => {
       .values({ libraryId: libraryIds[0], libraryFolderId: folders[0].id, folderPath: `${folders[0].path}/target` })
       .returning();
     await expect(
-      rename.applyExistingFolderMerge({ sourceBookId: book.id, targetBookId: target.id, updates: [], fallbackPrimaryFileId: file.id }),
+      rename.transaction((tx) =>
+        module.get(BookConsolidationService).consolidate(tx, {
+          sourceBookId: book.id,
+          targetBookId: target.id,
+          sourceFileUpdates: [],
+          destination: null,
+          mergedByUserId: user.id,
+        }),
+      ),
     ).rejects.toThrow('managed story');
     await expect(
       move.applyBookMove({
