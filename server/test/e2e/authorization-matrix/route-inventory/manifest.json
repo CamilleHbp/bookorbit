@@ -1,10 +1,10 @@
 {
-  "totalRoutes": 927,
+  "totalRoutes": 931,
   "byPermission": {
-    "(none)": 327,
+    "(none)": 329,
     "Permission.ManageMetadataConfig": 52,
     "Permission.EmailSend": 34,
-    "Permission.LibraryEditMetadata": 88,
+    "Permission.LibraryEditMetadata": 90,
     "Permission.BookDockAccess": 19,
     "Permission.ManageAppSettings": 96,
     "Permission.ManageLibraries": 86,
@@ -51,6 +51,7 @@
     "routes-09.json",
     "routes-10.json",
     "routes-fanfiction.json",
-    "routes-nsfw-covers.json"
+    "routes-nsfw-covers.json",
+    "routes-reader-reviews.json"
   ]
 }
