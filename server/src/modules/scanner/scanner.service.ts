@@ -3276,6 +3276,7 @@ export class ScannerService implements OnApplicationBootstrap {
     fileByPath: FileByPathMap,
     fileByIno: FileByInoMap,
     counts: ScanCounts,
+    expected?: StoredBookFile,
   ): Promise<ProcessedFileResult & { fileId: number }> {
     const sizeUnchanged = fileStat.sizeBytes === byPath.sizeBytes;
     const mtimeUnchanged = fileStat.mtime.getTime() === byPath.mtime?.getTime();
@@ -3314,18 +3315,22 @@ export class ScannerService implements OnApplicationBootstrap {
 
     let observed = { ...fileStat, fileHash: byPath.fileHash };
     if (!sizeUnchanged || !mtimeUnchanged || !inoUnchanged || !relPathUnchanged || reassigned || !roleUnchanged) {
-      const saved = await this.scannerRepo.updateBookFile(byPath.id, {
-        ...(reassigned && { bookId }),
-        libraryFolderId,
-        relPath: fileStat.relPath,
-        ino: fileStat.ino,
-        sizeBytes: fileStat.sizeBytes,
-        mtime: fileStat.mtime,
-        format,
-        role,
-        sortOrder,
-        ...mediaOverlayFields,
-      });
+      const saved = await this.scannerRepo.updateBookFile(
+        byPath.id,
+        {
+          ...(reassigned && { bookId }),
+          libraryFolderId,
+          relPath: fileStat.relPath,
+          ino: fileStat.ino,
+          sizeBytes: fileStat.sizeBytes,
+          mtime: fileStat.mtime,
+          format,
+          role,
+          sortOrder,
+          ...mediaOverlayFields,
+        },
+        ...(expected ? ([expected] as const) : []),
+      );
       if (!saved) throw new ConflictException('Book file changed during the scan');
       observed = {
         ...fileStat,
@@ -3708,29 +3713,46 @@ export class ScannerService implements OnApplicationBootstrap {
     } catch (err) {
       const concurrent = await this.scannerRepo.findBookFileByAbsolutePath(fileStat.absolutePath);
       if (!concurrent) throw err;
-      return this.resolveExistingFilePath(
-        {
-          id: concurrent.file.id,
-          bookId: concurrent.file.bookId,
-          relPath: concurrent.file.relPath,
-          ino: concurrent.file.ino,
-          sizeBytes: concurrent.file.sizeBytes,
-          mtime: concurrent.file.mtime,
-          fileHash: concurrent.file.fileHash,
-          sortOrder: concurrent.file.sortOrder,
-          mediaOverlayAvailable: concurrent.file.mediaOverlayAvailable,
-          mediaOverlayCheckedAt: concurrent.file.mediaOverlayCheckedAt ?? null,
-        },
-        fileStat,
-        format,
-        role,
-        sortOrder,
-        bookId,
-        libraryFolderId,
-        fileByPath,
-        fileByIno,
-        counts,
-      );
+      try {
+        return await this.resolveExistingFilePath(
+          {
+            id: concurrent.file.id,
+            bookId: concurrent.file.bookId,
+            relPath: concurrent.file.relPath,
+            ino: concurrent.file.ino,
+            sizeBytes: concurrent.file.sizeBytes,
+            mtime: concurrent.file.mtime,
+            fileHash: concurrent.file.fileHash,
+            sortOrder: concurrent.file.sortOrder,
+            mediaOverlayAvailable: concurrent.file.mediaOverlayAvailable,
+            mediaOverlayCheckedAt: concurrent.file.mediaOverlayCheckedAt ?? null,
+          },
+          fileStat,
+          format,
+          role,
+          sortOrder,
+          bookId,
+          libraryFolderId,
+          fileByPath,
+          fileByIno,
+          counts,
+          concurrent.file,
+        );
+      } catch (conflict) {
+        // A transfer can vacate the old path during inspection of a newly seeded file.
+        // Retry the insert once only if the replacement still matches this scan.
+        if (!(conflict instanceof ConflictException) || (await this.scannerRepo.findBookFileByAbsolutePath(fileStat.absolutePath))) throw conflict;
+        const current = await stat(fileStat.absolutePath, { bigint: true });
+        if (
+          !current.isFile() ||
+          current.ino !== fileStat.ino ||
+          Number(current.size) !== fileStat.sizeBytes ||
+          current.mtime.getTime() !== fileStat.mtime.getTime() ||
+          (await computeFileHash(fileStat.absolutePath)) !== fileHash
+        )
+          throw conflict;
+        created = await this.scannerRepo.createBookFile(fileData);
+      }
     }
     counts.addedCount++;
     fileByPath.set(fileStat.absolutePath, {
