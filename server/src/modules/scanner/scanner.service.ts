@@ -414,7 +414,7 @@ export class ScannerService implements OnApplicationBootstrap {
   // ── Targeted watcher scans ─────────────────────────────────────────────────
   private readonly targetedBookScanQueue: TargetedScanJob[] = [];
   private readonly pendingFileRepairs = new Set<number>();
-  private activeTargetedBookScans = 0;
+  private readonly activeTargetedBookScans = new Map<TargetedScanJob, TargetedScanJob[]>();
   private readonly scanGateReleases = new Map<number, LibraryOperationRelease>();
   /** Targeted scans held back while another operation rewrites the library, keyed by library then path. */
   private readonly deferredTargetedScans = new Map<number, Map<string, TargetedScanJob>>();
@@ -1096,14 +1096,27 @@ export class ScannerService implements OnApplicationBootstrap {
   }
 
   private drainTargetedBookScanQueue(): void {
-    while (this.activeTargetedBookScans < TARGETED_BOOK_SCAN_MAX_CONCURRENCY && this.targetedBookScanQueue.length > 0) {
+    while (this.activeTargetedBookScans.size < TARGETED_BOOK_SCAN_MAX_CONCURRENCY && this.targetedBookScanQueue.length > 0) {
       const job = this.targetedBookScanQueue.shift()!;
       const holder = this.libraryGate.current(job.libraryId);
       if (holder && (holder !== 'scan' || job.type === 'registered')) {
         this.deferTargetedScan(job);
         continue;
       }
-      this.activeTargetedBookScans += 1;
+      // A folder move emits events for the parent, nested folders and files. Only one scan may transfer a given record at a time.
+      const overlapping = [...this.activeTargetedBookScans.keys()].find(
+        (active) =>
+          active.libraryId === job.libraryId &&
+          (active.path === job.path ||
+            (active.type === 'directory' && isInsideRoot(active.path, job.path)) ||
+            (job.type === 'directory' && isInsideRoot(job.path, active.path))),
+      );
+      if (overlapping) {
+        this.activeTargetedBookScans.get(overlapping)!.push(job);
+        continue;
+      }
+      const pending: TargetedScanJob[] = [];
+      this.activeTargetedBookScans.set(job, pending);
       const scan =
         job.type === 'registered'
           ? this.refreshRegisteredFile(job)
@@ -1118,7 +1131,8 @@ export class ScannerService implements OnApplicationBootstrap {
         )
         .finally(() => {
           if (job.type === 'registered') this.pendingFileRepairs.delete(job.fileId);
-          this.activeTargetedBookScans -= 1;
+          this.activeTargetedBookScans.delete(job);
+          for (const waiting of pending) this.targetedBookScanQueue.push(waiting);
           this.drainTargetedBookScanQueue();
         });
     }
