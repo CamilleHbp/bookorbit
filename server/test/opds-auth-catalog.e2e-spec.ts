@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { mkdir, readFile, stat, utimes, writeFile } from 'fs/promises';
 import { dirname, join, relative } from 'path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { eq, inArray } from 'drizzle-orm';
 import { Permission } from '@bookorbit/types';
@@ -765,18 +766,27 @@ describe('OPDS auth and catalog (e2e)', { timeout: 120_000 }, () => {
       expect(expired.json()).toMatchObject({ errorCode: 'DELIVERY_SELECTION_EXPIRED' });
     });
 
-    it('recovers an externally rewritten secondary format and retains its sibling editions', async () => {
+    it.each(['settled', 'recent'])('recovers a %s external rewrite of a secondary format and retains its sibling editions', async (age) => {
       const fileId = visibleAlphaAlternativeFileIds.fb2;
       const url = `/api/v1/opds/${visibleBookAlpha.bookId}/download?fileId=${fileId}`;
       const path = join(visibleLibrary.folderPath, 'visible-alpha.fb2');
-      const replacement = (await readFile(path, 'utf8')).replace('fixture content', 'updated contents');
+      const previous = await readFile(path, 'utf8');
+      const replacement = previous.replace(/fixture content|updated contents/, age === 'settled' ? 'updated contents' : 'recently updated contents');
+      expect(replacement).not.toBe(previous);
       await writeFile(path, replacement);
       const past = new Date(Date.now() - 120_000);
       await utimes(path, past, past);
+      // Backdating mtime leaves ctime fresh. Let both timestamps age for the fast recovery case.
+      if (age === 'settled') await delay(61_000);
       const conflict = await opdsGet(url, ownerCredentials);
       expect(conflict.statusCode).toBe(409);
       expect(conflict.json()).toMatchObject({ errorCode: 'DELIVERY_SOURCE_CHANGED' });
 
+      if (age === 'recent') {
+        await delay(5000);
+        expect((await opdsGet(url, ownerCredentials)).statusCode).toBe(409);
+        await delay(6000);
+      }
       await expect.poll(async () => (await opdsGet(url, ownerCredentials)).statusCode, { timeout: 5000 }).toBe(200);
       expect((await opdsGet(url, ownerCredentials)).body).toBe(replacement);
       const files = await ctx.db
