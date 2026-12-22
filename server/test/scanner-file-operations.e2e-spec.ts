@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto';
 import { mkdir, realpath, rename, rm, stat, writeFile } from 'fs/promises';
 import { dirname, join, relative } from 'path';
 
-import { and, count, eq, like } from 'drizzle-orm';
+import { and, count, eq, like, sql } from 'drizzle-orm';
 import { Logger } from '@nestjs/common';
 
 import { sanitizeLogValue } from '../src/common/utils/log-sanitize.utils';
@@ -11,7 +11,7 @@ import { WATCHER_DEBOUNCE_MS } from '../src/modules/scanner/file-watcher.service
 import { createM4bFixture } from './e2e/metadata-write/metadata-write-fixture-builder';
 import type { FixtureEntry, FixtureTree } from './e2e/scanner/scanner-fixture-builder';
 import { jpeg, writeEpubWithCover, writeImage } from './e2e/scanner/cover-slot-fixtures';
-import { createFixtureTree, file } from './e2e/scanner/scanner-fixture-builder';
+import { createFixtureTree, file, writeScannerFile } from './e2e/scanner/scanner-fixture-builder';
 import {
   assertNoIntegrityViolations,
   closeScannerE2EContext,
@@ -848,9 +848,7 @@ async function applyOperation(rootPath: string, operation: FileOperation): Promi
       break;
     }
     case 'writeFile': {
-      const outputPath = join(rootPath, operation.path);
-      await mkdir(dirname(outputPath), { recursive: true });
-      await writeFile(outputPath, operation.content ?? `${operation.path}\n`.repeat(600));
+      await writeScannerFile(rootPath, operation.path, operation.content);
       break;
     }
     case 'sleep':
@@ -1898,7 +1896,7 @@ describe('Scanner file operations (e2e)', () => {
               .select({ folderPath: schema.books.folderPath, libraryFolderId: schema.books.libraryFolderId, status: schema.books.status })
               .from(schema.books)
               .where(eq(schema.books.libraryId, outerId))
-              .orderBy(schema.books.folderPath);
+              .orderBy(sql`lower(${schema.books.folderPath})`);
             expect(rows).toEqual([
               { folderPath: join(innerRoot, 'Dune'), libraryFolderId: innerFolder.id, status: 'present' },
               { folderPath: join(outerRoot, 'Loose'), libraryFolderId: expect.any(Number), status: 'present' },

@@ -48,8 +48,8 @@ beforeEach(() => {
   vi.mocked(stat).mockResolvedValue(signature as Awaited<ReturnType<typeof stat>>);
 });
 
-async function setup(locked = current) {
-  const saved = { ...current, ...fresh, currentRevisionId: 'new' };
+async function setup(locked = current, bookId = current.bookId) {
+  const saved = { ...current, ...fresh, bookId, currentRevisionId: 'new' };
   const values = vi.fn(() => ({ returning: vi.fn().mockResolvedValue([{ id: 'new' }]), onConflictDoNothing: vi.fn().mockResolvedValue(undefined) }));
   const set = vi.fn(() => ({ where: vi.fn(() => ({ returning: vi.fn().mockResolvedValue([saved]) })) }));
   const tx = {
@@ -70,6 +70,17 @@ async function setup(locked = current) {
 }
 
 describe('revision observation', () => {
+  it('moves playback state in the revision transaction only on reassignment', async () => {
+    const onReassigned = vi.fn().mockResolvedValue(undefined);
+    const unchanged = await setup();
+    await unchanged.service.observeFile(1, {}, undefined, onReassigned);
+    expect(onReassigned).not.toHaveBeenCalled();
+    const { service, tx } = await setup(current, 4);
+    await service.observeFile(1, { bookId: 4 }, undefined, onReassigned);
+    expect(onReassigned).toHaveBeenCalledExactlyOnceWith(tx, current.bookId, 4);
+    onReassigned.mockRejectedValueOnce(new Error('playback update failed'));
+    await expect(service.observeFile(1, { bookId: 4 }, undefined, onReassigned)).rejects.toThrow('playback update failed');
+  });
   it('bounds concurrent inspection and releases capacity after completion', async () => {
     const releases: Array<(value: 'stable') => void> = [];
     vi.mocked(waitForStableFile).mockImplementation(() => new Promise<'stable'>((resolve) => releases.push(resolve)));

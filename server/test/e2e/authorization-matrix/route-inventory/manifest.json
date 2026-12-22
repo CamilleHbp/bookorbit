@@ -1,24 +1,24 @@
 {
-  "totalRoutes": 826,
+  "totalRoutes": 926,
   "byPermission": {
-    "(none)": 303,
+    "(none)": 327,
     "Permission.ManageMetadataConfig": 52,
     "Permission.EmailSend": 34,
-    "Permission.LibraryEditMetadata": 74,
+    "Permission.LibraryEditMetadata": 87,
     "Permission.BookDockAccess": 19,
     "Permission.ManageAppSettings": 96,
-    "Permission.ManageLibraries": 36,
+    "Permission.ManageLibraries": 86,
     "Permission.ManageUsers": 23,
     "Permission.ManageEmail": 8,
     "Permission.KoboSync": 13,
     "Permission.NotificationAccess": 6,
     "Permission.DemoRestricted": 21,
-    "Permission.KoreaderSync": 11,
+    "Permission.KoreaderSync": 23,
     "Permission.OpdsAccess": 4,
     "Permission.ViewAuditLog": 4,
     "Permission.ViewUserActivity": 6,
     "Permission.LibraryDeleteBooks": 23,
-    "Permission.LibraryDownload": 4,
+    "Permission.LibraryDownload": 7,
     "Permission.LibraryUpload": 2,
     "Permission.ManageBookDock": 10,
     "Permission.ManageIcons": 1,
@@ -36,7 +36,8 @@
   },
   "byLibraryAccess": {
     "'viewer'": 6,
-    "'editor'": 8
+    "'editor'": 8,
+    "'owner'": 39
   },
   "routeChunks": [
     "routes-01.json",
@@ -48,6 +49,7 @@
     "routes-07.json",
     "routes-08.json",
     "routes-09.json",
-    "routes-10.json"
+    "routes-10.json",
+    "routes-fanfiction.json"
   ]
 }

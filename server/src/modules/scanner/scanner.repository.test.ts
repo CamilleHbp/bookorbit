@@ -70,6 +70,21 @@ function makeRepo() {
 }
 
 describe('ScannerRepository', () => {
+  it('queues a burst of file moves and makes the next slot available even if inspection fails', async () => {
+    const { repo, revisions } = makeRepo();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    revisions.observeFile.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValueOnce({ id: 3 });
+    const moves = [1, 2, 3].map((id) => repo.updateBookFile(id, { absolutePath: '/library/' + id + '.epub' }));
+    await vi.waitFor(() => expect(revisions.observeFile).toHaveBeenCalledTimes(2));
+    first.reject(new Error('file removed'));
+    await expect(moves[0]).rejects.toThrow('file removed');
+    await expect(moves[2]).resolves.toEqual({ id: 3 });
+    second.resolve();
+    await moves[1];
+    expect(revisions.observeFile.mock.calls.map(([id]) => id)).toEqual([1, 2, 3]);
+  });
+
   it('handles scan job lifecycle writes', async () => {
     const { repo, queues, db, chains } = makeRepo();
     queues.insert.push([{ id: 501, libraryId: 3, triggeredBy: 'manual' }]);
