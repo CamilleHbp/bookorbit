@@ -1,8 +1,13 @@
 import { spawn } from 'node:child_process';
 
 export function runKoreaderHttpFixture(port: number, config: object): Promise<string> {
+  const validation = process.env.KOREADER_TEST_RUN;
+  if (validation && !/^[a-z0-9]+$/.test(validation)) throw new Error('Invalid KOReader test run');
+  const root = validation
+    ? `/srv/homeserver/builds/bookorbit-validation-${validation}`
+    : '/srv/homeserver/data/bookorbit/app/validation/native-revisions';
   const command = `umask 077
-task_validation=/srv/homeserver/data/bookorbit/app/validation/native-revisions
+task_validation=${root}
 task_work=$(mktemp -d "$task_validation/http-delivery-XXXXXX") || exit 1
 trap 'rm -f "$task_work/config.json"' EXIT
 cat > "$task_work/config.json"
