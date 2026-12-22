@@ -1,10 +1,10 @@
 {
-  "totalRoutes": 826,
+  "totalRoutes": 830,
   "byPermission": {
-    "(none)": 303,
+    "(none)": 305,
     "Permission.ManageMetadataConfig": 52,
     "Permission.EmailSend": 34,
-    "Permission.LibraryEditMetadata": 74,
+    "Permission.LibraryEditMetadata": 76,
     "Permission.BookDockAccess": 19,
     "Permission.ManageAppSettings": 96,
     "Permission.ManageLibraries": 36,
@@ -48,6 +48,7 @@
     "routes-07.json",
     "routes-08.json",
     "routes-09.json",
-    "routes-10.json"
+    "routes-10.json",
+    "routes-reader-reviews.json"
   ]
 }
