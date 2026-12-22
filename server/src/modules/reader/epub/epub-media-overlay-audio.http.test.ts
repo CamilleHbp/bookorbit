@@ -264,7 +264,7 @@ describe('media-overlay audio over HTTP', () => {
       expect(response.statusCode).toBe(200);
       expect(response.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
       expect(String(response.headers['vary']).toLowerCase()).toContain('sec-fetch-dest');
-      expect(response.headers['cache-control']).toBe('private, max-age=3600');
+      expect(response.headers['cache-control']).toBe('private, no-store');
     });
 
     it('serves the entry unchanged to a client that sends no fetch metadata', async () => {
@@ -272,6 +272,7 @@ describe('media-overlay audio over HTTP', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.headers['content-type']).toBe('text/javascript');
+      expect(response.headers['cache-control']).toBe('private, no-store');
       expect(response.body).toBe('document.title = "ran";');
     });
 
