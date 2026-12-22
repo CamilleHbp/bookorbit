@@ -125,6 +125,7 @@ export class BookRevisionService {
             })
             .returning({ id: schema.bookFileRevisions.id });
           revisionId = revision.id;
+          await tx.delete(schema.annotationXpointerFailures).where(eq(schema.annotationXpointerFailures.bookFileId, id));
         }
         if (current.fileHash && current.fileHash !== fresh.fileHash) {
           await recordBookFileHashHistory(tx, id, current.fileHash, 'external_change');

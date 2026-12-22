@@ -526,6 +526,7 @@ export class RevisionPublicationService {
         updatedAt: new Date(),
       })
       .where(eq(schema.bookFiles.id, journal.bookFileId));
+    await tx.delete(schema.annotationXpointerFailures).where(eq(schema.annotationXpointerFailures.bookFileId, journal.bookFileId));
     if (journal.reason === 'file_write')
       await this.koboFiles.preserveMetadataOnlyCopy(tx, old.bookId, journal.bookFileId, old.fileHash, installed.fileHash);
     await tx
