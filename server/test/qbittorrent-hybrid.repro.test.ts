@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import type { BookRequestDownloadRow } from '../src/db/schema';
+import { BookRequestEventsService } from '../src/modules/book-request/book-request-events.service';
+import { DownloadRemovalService } from '../src/modules/book-request/fulfillment/download-removal.service';
 import { BookRequestGateway } from '../src/modules/book-request/book-request.gateway';
 import { BookRequestRepository } from '../src/modules/book-request/book-request.repository';
 import { QbittorrentAdapter } from '../src/modules/book-request/download-clients/adapters/qbittorrent.adapter';
@@ -187,6 +189,8 @@ describe.skipIf(process.env.BO_REPRO_1318 !== '1')('issue 1318 against real qBit
     const monitorModule = await Test.createTestingModule({
       providers: [
         DownloadMonitorService,
+        BookRequestEventsService,
+        { provide: DownloadRemovalService, useValue: { cleanupStagedClientDownload: vi.fn().mockResolvedValue(undefined) } },
         {
           provide: BookRequestDownloadRepository,
           useValue: {
@@ -200,7 +204,10 @@ describe.skipIf(process.env.BO_REPRO_1318 !== '1')('issue 1318 against real qBit
               ),
           },
         },
-        { provide: BookRequestRepository, useValue: { findRequestViewerIds: vi.fn().mockResolvedValue(new Map()) } },
+        {
+          provide: BookRequestRepository,
+          useValue: { updateIf: vi.fn().mockResolvedValue(undefined), findRequestViewerIds: vi.fn().mockResolvedValue(new Map()) },
+        },
         { provide: DownloadClientConfigService, useValue: { resolveConfig: vi.fn().mockResolvedValue(config) } },
         { provide: DownloadClientRegistry, useValue: { require: vi.fn().mockReturnValue(adapter) } },
         { provide: DirectDownloadService, useValue: {} },
