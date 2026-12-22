@@ -55,6 +55,7 @@ async function setup(locked = current, bookId = current.bookId) {
   const set = vi.fn(() => ({ where: vi.fn(() => ({ returning: vi.fn().mockResolvedValue([saved]) })) }));
   const tx = {
     execute: vi.fn().mockResolvedValue(undefined),
+    delete: vi.fn(() => ({ where: vi.fn().mockResolvedValue(undefined) })),
     select: vi.fn((fields?: unknown) => query(fields ? [] : [locked])),
     insert: vi.fn(() => ({ values })),
     update: vi.fn(() => ({ set })),
@@ -132,6 +133,7 @@ describe('revision observation', () => {
     await service.observeFile(1, { mtime: new Date(2) });
     expect(tx.insert).not.toHaveBeenCalled();
     expect(tx.execute).not.toHaveBeenCalled();
+    expect(tx.delete).not.toHaveBeenCalled();
     expect(tx.update).toHaveBeenCalledExactlyOnceWith(schema.bookFiles);
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ currentRevisionId: 'old' }));
   });
@@ -141,6 +143,7 @@ describe('revision observation', () => {
     const { service, tx } = await setup();
     await service.observeFile(1, {});
     expect(tx.insert).toHaveBeenCalledExactlyOnceWith(schema.bookFileRevisions);
+    expect(tx.delete).toHaveBeenCalledExactlyOnceWith(schema.annotationXpointerFailures);
   });
 
   it('does not adopt bytes belonging to an incomplete publication', async () => {

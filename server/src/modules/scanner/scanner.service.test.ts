@@ -4690,6 +4690,28 @@ describe('bootstrap, wrappers, and cover refresh', () => {
     expect(repair).toHaveBeenCalledTimes(2);
   });
 
+  it('serializes overlapping watcher scans and keeps unrelated folders moving', async () => {
+    const { service } = makeService(makeRepo());
+    const parent = Promise.withResolvers<void>();
+    const nested = Promise.withResolvers<void>();
+    const directory = vi
+      .spyOn(service as any, 'scanBookDirectory')
+      .mockReturnValueOnce(parent.promise)
+      .mockReturnValueOnce(nested.promise);
+    const book = vi.spyOn(service as any, 'scanBookFolder').mockResolvedValue(undefined);
+    service.scanBookDirectoryAsync('/library/Group', 1);
+    service.scanBookDirectoryAsync('/library/Group/Book', 1);
+    service.scanBookFolderAsync('/library/Group/Book/story.epub', 1);
+    service.scanBookFolderAsync('/library/Group2/other.epub', 1);
+    expect(directory).toHaveBeenCalledTimes(1);
+    expect(book).toHaveBeenCalledExactlyOnceWith('/library/Group2/other.epub', 1);
+    parent.resolve();
+    await vi.waitFor(() => expect(directory).toHaveBeenCalledTimes(2));
+    expect(book).toHaveBeenCalledTimes(1);
+    nested.resolve();
+    await vi.waitFor(() => expect(book).toHaveBeenCalledWith('/library/Group/Book/story.epub', 1));
+  });
+
   it('limits concurrent targeted scans from watcher bursts', async () => {
     const repo = makeRepo();
     const { service } = makeService(repo);

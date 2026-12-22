@@ -363,14 +363,29 @@ describe.skipIf(!configPath)('revision publication with PostgreSQL and real file
         extras: { revisionId: file.currentRevisionId, sha256: file.sha256 },
       })),
     );
+    const target = { bookFileId: fileId, converterVersion: 2 };
+    await repository.recordXpointerFailures(
+      notes.slice(0, 140).map((note) => ({
+        annotationId: note.id,
+        annotationVersion: note.version,
+        userId: ownerUserId,
+        ...target,
+        retryAfter: new Date(Date.now() + 60 * 60_000),
+      })),
+    );
     expect(
-      (await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], 2)).map((row) => row.id),
+      (await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], target)).map((row) => row.id),
     ).toEqual([notes[140].id]);
-    expect(await repository.findAddCandidates(-1, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], 2)).toEqual([]);
-    expect(await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], 3)).toHaveLength(100);
+    expect(await repository.findAddCandidates(-1, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], target)).toEqual([]);
+    expect(
+      await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], {
+        ...target,
+        converterVersion: 3,
+      }),
+    ).toHaveLength(100);
     const prepared = await service.prepare(fileId, libraryId, originalId, input, 'fanficfare');
     await service.resume(prepared.publicationId, libraryId);
-    const retryable = await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], 2);
+    const retryable = await repository.findAddCandidates(ownerUserId, 'koreader', 'reader', file.bookId, 100, ['xpointer', 'cfi'], target);
     expect(retryable.map((row) => row.id)).toEqual(notes.slice(0, 100).map((row) => row.id));
     expect(retryable.every((row) => row.version === 1)).toBe(true);
     await module.close();
