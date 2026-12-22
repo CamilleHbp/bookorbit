@@ -79,8 +79,13 @@ onScopeDispose(() => {
       </li>
     </ul>
     <div class="flex flex-wrap gap-2">
-      <Button v-if="cursor" variant="outline" :disabled="busy" @click="next">{{ t('fanfiction.nextPage') }}</Button
-      ><Button v-if="stories.length" variant="ghost" :disabled="busy" @click="refresh">{{ t('fanfiction.refresh') }}</Button>
+      <Button v-if="cursor" variant="outline" :disabled="busy" @click="next">{{ t('fanfiction.nextPage') }}</Button><Button
+        v-if="stories.length"
+        variant="ghost"
+        :disabled="busy"
+        @click="refresh"
+        >{{ t('fanfiction.refresh') }}</Button
+      >
     </div>
   </section>
 </template>

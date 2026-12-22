@@ -47,8 +47,7 @@ function genre(values: string[]) {
         </select></label
       >
       <div class="space-y-1 text-sm">
-        <label :for="`${id}-tag`">{{ t('fanfiction.storyTags') }}</label
-        ><ChipInput
+        <label :for="`${id}-tag`">{{ t('fanfiction.storyTags') }}</label><ChipInput
           :split-on-separators="false"
           :input-id="`${id}-tag`"
           :model-value="filters.tag ? [filters.tag] : []"
@@ -59,8 +58,7 @@ function genre(values: string[]) {
         />
       </div>
       <div class="space-y-1 text-sm">
-        <label :for="`${id}-genre`">{{ t('fanfiction.metadataReview.fields.genres') }}</label
-        ><ChipInput
+        <label :for="`${id}-genre`">{{ t('fanfiction.metadataReview.fields.genres') }}</label><ChipInput
           :split-on-separators="false"
           :input-id="`${id}-genre`"
           :model-value="filters.genre ? [filters.genre] : []"

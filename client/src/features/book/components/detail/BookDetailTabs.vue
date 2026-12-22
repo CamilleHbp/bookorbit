@@ -4,12 +4,14 @@ import { BOOK_STORY_ADMIN_KEY } from '@/features/fanfiction/composables/useBookS
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { normalizeBookDetailTab, type BookDetailTab } from '@/features/book/lib/book-detail-tabs'
+import { usePublicDemo } from '@/composables/usePublicDemo'
 
 const props = defineProps<{ bookId: number; canEditMetadata?: boolean; hasChapters?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const canManageStory = inject(BOOK_STORY_ADMIN_KEY, ref(false))
+const { publicDemo } = usePublicDemo()
 
 const activeTab = computed(() => {
   const requested = normalizeBookDetailTab(route.query.tab)
@@ -22,7 +24,7 @@ const tabs = computed<{ label: string; tab: BookDetailTab }[]>(() => {
   if (props.canEditMetadata) {
     result.push({ label: t('book.detail.tabs.editMetadata'), tab: 'edit' })
   }
-  result.push({ label: t('book.detail.tabs.files'), tab: 'files' })
+  if (!publicDemo.value) result.push({ label: t('book.detail.tabs.files'), tab: 'files' })
   if (props.hasChapters) result.push({ label: t('book.detail.tabs.chapters'), tab: 'chapters' })
   result.push({ label: t('book.detail.tabs.readingLog'), tab: 'reading-log' })
   result.push({ label: t('book.detail.tabs.highlights'), tab: 'highlights' })

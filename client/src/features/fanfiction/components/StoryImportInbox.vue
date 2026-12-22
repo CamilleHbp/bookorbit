@@ -157,8 +157,9 @@ defineExpose({ canLeave, reload })
               :to="{ name: 'book-detail', params: { bookId: book.bookId } }"
               class="flex min-h-11 items-center justify-between gap-3 py-2 text-sm"
             >
-              <span class="min-w-0 break-words">{{ book.title }}</span
-              ><span class="shrink-0 text-primary underline underline-offset-4">{{ t('fanfiction.openBook') }}</span>
+              <span class="min-w-0 break-words">{{ book.title }}</span><span class="shrink-0 text-primary underline underline-offset-4">{{
+                t('fanfiction.openBook')
+              }}</span>
             </RouterLink>
           </li>
         </ul>

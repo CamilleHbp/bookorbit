@@ -254,8 +254,12 @@ function date(value: string) {
         <template v-if="removing"
           ><p class="text-sm">{{ t('fanfiction.connections.removeHelp') }}</p>
           <div class="flex flex-wrap gap-2">
-            <Button type="button" variant="destructive" :disabled="busy" @click="remove">{{ t('fanfiction.connections.remove') }}</Button
-            ><Button type="button" variant="outline" @click="cancelRemoval">{{ t('common.cancel') }}</Button>
+            <Button type="button" variant="destructive" :disabled="busy" @click="remove">{{ t('fanfiction.connections.remove') }}</Button><Button
+              type="button"
+              variant="outline"
+              @click="cancelRemoval"
+              >{{ t('common.cancel') }}</Button
+            >
           </div></template
         >
         <Button v-else type="button" variant="ghost" :disabled="busy" @click="requestRemoval">{{ t('fanfiction.connections.remove') }}</Button>

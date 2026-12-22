@@ -211,8 +211,12 @@ onMounted(initialize)
           </ul>
         </fieldset>
         <div class="sticky bottom-0 flex flex-wrap gap-2 border-t border-border bg-background py-3">
-          <Button type="submit" :disabled="matching.saving">{{ t('tagMatching.save') }}</Button
-          ><Button variant="outline" type="button" :disabled="matching.saving" @click="matching.ignore">{{ t('tagMatching.ignore') }}</Button
+          <Button type="submit" :disabled="matching.saving">{{ t('tagMatching.save') }}</Button><Button
+            variant="outline"
+            type="button"
+            :disabled="matching.saving"
+            @click="matching.ignore"
+            >{{ t('tagMatching.ignore') }}</Button
           ><Button variant="ghost" type="button" :disabled="matching.saving" @click="matching.cancel">{{ t('common.cancel') }}</Button>
         </div>
       </form>
@@ -265,8 +269,7 @@ onMounted(initialize)
               >
                 <span class="block break-words text-sm font-medium">{{
                   row.bookId ? t('tagMatching.missingFandom', { title: row.value }) : row.value
-                }}</span
-                ><span class="mt-1 block text-xs text-muted-foreground"
+                }}</span><span class="mt-1 block text-xs text-muted-foreground"
                   >{{ row.source || t('tagMatching.allSources') }} · {{ t(`tagMatching.fields.${row.field}`) }} ·
                   {{ t('tagMatching.books', { count: row.bookCount }) }}</span
                 ><span v-if="row.targetNames?.length" class="mt-2 block break-words text-sm">{{ row.targetNames.join(', ') }}</span>

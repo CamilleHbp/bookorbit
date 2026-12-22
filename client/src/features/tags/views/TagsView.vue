@@ -110,8 +110,13 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
         <div id="tag-picker" class="min-h-0 flex-col gap-3 pt-2 lg:flex lg:flex-1 lg:pt-0" :class="pickerExpanded ? 'flex flex-1' : 'hidden'">
           <TagGroupPanel :revision="0" :prefix="prefix" reader compact @filter="browser.setGroup" />
           <div v-if="activeGroup" class="flex items-center justify-between gap-2 text-xs">
-            <span class="break-all">{{ t('tools.tagManager.activeGroup', { group: activeGroup }) }}</span
-            ><button class="shrink-0 text-primary underline" type="button" @click="browser.clearGroup">{{ t('tools.tagManager.allTags') }}</button>
+            <span class="break-all">{{ t('tools.tagManager.activeGroup', { group: activeGroup }) }}</span><button
+              class="shrink-0 text-primary underline"
+              type="button"
+              @click="browser.clearGroup"
+            >
+              {{ t('tools.tagManager.allTags') }}
+            </button>
           </div>
           <label class="relative block"
             ><Search :size="16" class="pointer-events-none absolute start-3 top-3 text-muted-foreground" aria-hidden="true" /><input
@@ -143,8 +148,9 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
                   :disabled="selected.length >= 50 && !selected.includes(tag.name)"
                   @change="browser.toggleTag(tag.name)"
                 />
-                <span class="min-w-0 flex-1 break-words">{{ tag.name }}</span
-                ><span class="text-xs tabular-nums text-muted-foreground">{{ tag.bookCount }}</span>
+                <span class="min-w-0 flex-1 break-words">{{ tag.name }}</span><span class="text-xs tabular-nums text-muted-foreground">{{
+                  tag.bookCount
+                }}</span>
               </label>
             </div>
           </div>
@@ -208,8 +214,7 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
             :aria-label="t('tagBrowser.remove', { tag })"
             @click="browser.toggleTag(tag)"
           >
-            <span class="min-w-0 break-all">{{ tag }}</span
-            ><X :size="14" class="shrink-0" aria-hidden="true" />
+            <span class="min-w-0 break-all">{{ tag }}</span><X :size="14" class="shrink-0" aria-hidden="true" />
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-2 border-b border-border pb-3">

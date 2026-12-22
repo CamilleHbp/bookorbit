@@ -21,7 +21,7 @@ import { FanfictionAccessService } from '../src/modules/fanfiction/fanfiction-ac
 import { FanficfareRuntimeService } from '../src/modules/fanfiction/fanficfare-runtime.service';
 import { FanfictionVaultService } from '../src/modules/fanfiction/fanfiction-vault.service';
 
-const configPath = process.env.REVISION_TEST_DB_CONFIG;
+const configPath = process.env.TAG_MATCHING_TEST_DB_CONFIG ?? process.env.REVISION_TEST_DB_CONFIG;
 describe.skipIf(!configPath || !process.env.FANFICFARE_TEST_PYTHON)('private website connections', () => {
   let pool: Pool;
   let db: ReturnType<typeof drizzle<typeof schema>>;

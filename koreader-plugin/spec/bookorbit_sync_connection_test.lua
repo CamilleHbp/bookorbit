@@ -1,11 +1,11 @@
 package.path = "koreader-plugin/bookorbit.koplugin/?.lua;" .. package.path
 local timer, callback, reported, notice, resumed
 local network = {}
-function network:willRerunWhenConnected(fn)
+function network.willRerunWhenConnected(fn)
     callback = fn
     return true
 end
-package.loaded["ui/network/manager"] = network
+package.loaded["bookorbit_wifi_session"] = network
 package.loaded["ui/uimanager"] = {
     scheduleIn = function(_, seconds, fn)
         assert(seconds == 50)
@@ -52,15 +52,18 @@ callback()
 expired()
 assert(not timer and resumed == 1 and not reported)
 
-function network:willRerunWhenConnected(fn) fn() return true end
+function network.willRerunWhenConnected(fn) fn() return true end
 assert(wait(plugin, "book_sync", resume))
 assert(resumed == 2 and not timer)
 assert(wait(plugin, "sweep", function() error("failed after reconnect") end))
 assert(reported == "sweep:sync_failed")
-function network:willRerunWhenConnected() return false end
-assert(not wait(plugin, "book_sync", resume))
+function network.willRerunWhenConnected(_, opts)
+    assert(opts.manual, "quiet manual sync must still manage Wi-Fi")
+    return false
+end
+assert(not wait(plugin, "book_sync", resume, nil, false, true))
 assert(not timer)
-function network:willRerunWhenConnected() error("radio unavailable") end
+function network.willRerunWhenConnected() error("radio unavailable") end
 assert(wait(plugin, "progress_push", resume, nil, true))
 assert(notice == "wifi_timeout" and reported == "progress_push:wifi_timeout")
 print("bookorbit_sync_connection_test.lua: ok")

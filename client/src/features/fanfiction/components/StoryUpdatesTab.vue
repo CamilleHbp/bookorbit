@@ -311,8 +311,7 @@ function chapterResolved(updated: import('@bookorbit/types').FanfictionJob) {
           <div class="flex flex-wrap gap-2">
             <Button :disabled="updating || job.result?.changes?.incompletePreview || job.result?.changes?.differentStory" @click="approveContent">{{
               t('fanfiction.downloads.useWebsite')
-            }}</Button
-            ><Button variant="outline" :disabled="updating" @click="discardContent">{{ t('fanfiction.maintenance.keepCopy') }}</Button>
+            }}</Button><Button variant="outline" :disabled="updating" @click="discardContent">{{ t('fanfiction.maintenance.keepCopy') }}</Button>
           </div>
         </div>
         <div v-if="job.result?.replacement" class="my-3 space-y-2">
@@ -349,8 +348,12 @@ function chapterResolved(updated: import('@bookorbit/types').FanfictionJob) {
             <p>{{ t('fanfiction.restoreConfirm', { date: dateLabel(restore.createdAt) }) }}</p>
             <p v-if="restore.chapterCount">{{ t('fanfiction.chapterCount', { count: restore.chapterCount }) }}</p>
             <div class="flex flex-wrap gap-2">
-              <Button :disabled="updating" @click="confirmRestore">{{ t('fanfiction.rollback') }}</Button
-              ><Button variant="outline" :disabled="updating" @click="cancelRestore">{{ t('common.cancel') }}</Button>
+              <Button :disabled="updating" @click="confirmRestore">{{ t('fanfiction.rollback') }}</Button><Button
+                variant="outline"
+                :disabled="updating"
+                @click="cancelRestore"
+                >{{ t('common.cancel') }}</Button
+              >
             </div>
           </div>
           <article
