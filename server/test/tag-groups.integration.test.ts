@@ -1,7 +1,8 @@
 import { TagMatchingLifecycleService } from '../src/modules/tag-matching/tag-matching-lifecycle.service';
 import { Test } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
-import { Pool, type PoolClient } from 'pg';
+import { Pool } from 'pg';
+import { aroundEach } from 'vitest';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { eq } from 'drizzle-orm';
 import { EMPTY_CONTENT_FILTER_RULES } from '@bookorbit/types';
@@ -13,7 +14,6 @@ const url = process.env.TAG_GROUPS_TEST_DATABASE_URL;
 
 describe.skipIf(!url)('tag groups against PostgreSQL', () => {
   let pool: Pool;
-  let connection: PoolClient;
   let db: NodePgDatabase<typeof schema>;
   let strategy: TagStrategy;
   let libraryId: number;
@@ -22,17 +22,34 @@ describe.skipIf(!url)('tag groups against PostgreSQL', () => {
   let otherBookId: number;
   let tagIds: Map<string, number>;
 
-  beforeAll(async () => {
+  beforeAll(() => {
     if (!url || !/test/i.test(new URL(url).pathname)) throw new Error('Use a dedicated test database');
     pool = new Pool({ connectionString: url });
-    connection = await pool.connect();
-    db = drizzle(connection, { schema });
-    const module = await Test.createTestingModule({ providers: [TagStrategy, TagMatchingLifecycleService, { provide: DB, useValue: db }] }).compile();
-    strategy = module.get(TagStrategy);
+  });
+
+  // Give nested strategy transactions a savepoint so a rename cannot commit the fixture.
+  aroundEach(async (runTest) => {
+    const rollback = new Error('Rollback tag group fixture');
+    try {
+      await drizzle(pool, { schema }).transaction(async (tx) => {
+        db = tx;
+        const module = await Test.createTestingModule({
+          providers: [TagStrategy, TagMatchingLifecycleService, { provide: DB, useValue: tx }],
+        }).compile();
+        strategy = module.get(TagStrategy);
+        try {
+          await runTest();
+        } finally {
+          await module.close();
+        }
+        throw rollback;
+      });
+    } catch (error) {
+      if (error !== rollback) throw error;
+    }
   });
 
   beforeEach(async () => {
-    await connection.query('BEGIN');
     const libs = await db
       .insert(schema.libraries)
       .values([{ name: 'Visible test library' }, { name: 'Private test library' }])
@@ -85,11 +102,7 @@ describe.skipIf(!url)('tag groups against PostgreSQL', () => {
     );
   });
 
-  afterEach(async () => {
-    await connection.query('ROLLBACK');
-  });
   afterAll(async () => {
-    connection?.release();
     await pool?.end();
   });
 
