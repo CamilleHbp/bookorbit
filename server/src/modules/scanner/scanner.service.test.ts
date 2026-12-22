@@ -964,6 +964,33 @@ describe('genuinely new primary file', () => {
     expect(repo.updateBookPrimaryFile).not.toHaveBeenCalledWith(1, null);
   });
 
+  it.each(['vacant', 'claimed', 'changed'])('only retries a reseeded file at a vacant, unchanged path (%s)', async (state) => {
+    const file = makeFileStat({ ino: 2001n });
+    const moved = makeBookFile({ id: 42, bookId: 99 });
+    const candidate = makeCandidate('/library/Author/Book', [file]);
+    mockFindCandidates.mockResolvedValue({ candidates: [candidate], skippedDirs: new Set(), unchangedDirs: new Set(), dirMtimes: new Map() });
+    if (state === 'changed') mockStat.mockResolvedValue({ isFile: () => true, ino: 3001n, size: 1024n, mtime: file.mtime } as any);
+    const repo = makeRepo({
+      createBookFile: vi
+        .fn()
+        .mockRejectedValueOnce(new Error('duplicate absolute path'))
+        .mockResolvedValue(makeBookFile({ id: 43 })),
+      findBookFileByAbsolutePath: vi
+        .fn()
+        .mockResolvedValueOnce({ file: moved })
+        .mockResolvedValue(state === 'claimed' ? { file: moved } : null),
+      updateBookFile: vi.fn().mockRejectedValue(new ConflictException('File moved')),
+    });
+    const done = awaitScan(repo);
+    const { service } = makeService(repo);
+    await service.startScan(1, 'manual');
+    await done;
+    expect(repo.updateBookFile).toHaveBeenCalledExactlyOnceWith(42, expect.objectContaining({ ino: file.ino }), moved);
+    expect(repo.createBookFile).toHaveBeenCalledTimes(state === 'vacant' ? 2 : 1);
+    if (state === 'vacant') expect(repo.updateBookPrimaryFile).toHaveBeenCalledWith(1, 43);
+    expect(repo.updateBookPrimaryFile).not.toHaveBeenCalledWith(1, 42);
+  });
+
   it('extracts metadata when an existing book had no primary file selected', async () => {
     const file = makeFileStat();
     const candidate = makeCandidate('/library/Author/Book', [file]);
