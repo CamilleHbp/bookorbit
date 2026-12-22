@@ -1,3 +1,4 @@
+import { TagMatchingLifecycleService } from '../src/modules/tag-matching/tag-matching-lifecycle.service';
 import { Test } from '@nestjs/testing';
 import { ForbiddenException } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
@@ -26,7 +27,7 @@ describe.skipIf(!url)('tag groups against PostgreSQL', () => {
     pool = new Pool({ connectionString: url });
     connection = await pool.connect();
     db = drizzle(connection, { schema });
-    const module = await Test.createTestingModule({ providers: [TagStrategy, { provide: DB, useValue: db }] }).compile();
+    const module = await Test.createTestingModule({ providers: [TagStrategy, TagMatchingLifecycleService, { provide: DB, useValue: db }] }).compile();
     strategy = module.get(TagStrategy);
   });
 
