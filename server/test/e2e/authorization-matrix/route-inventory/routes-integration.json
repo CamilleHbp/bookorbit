@@ -1,0 +1,54 @@
+[
+  {
+    "file": "server/src/modules/entity-manager/entity-manager.controller.ts",
+    "className": "EntityManagerController",
+    "methodName": "browseTagGroups",
+    "httpMethod": "GET",
+    "path": "/entity-manager/tag/groups",
+    "permissions": ["Permission.LibraryEditMetadata"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  },
+  {
+    "file": "server/src/modules/taxonomy/taxonomy.controller.ts",
+    "className": "TagsController",
+    "methodName": "browse",
+    "httpMethod": "GET",
+    "path": "/tags/browse",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  },
+  {
+    "file": "server/src/modules/taxonomy/taxonomy.controller.ts",
+    "className": "TagsController",
+    "methodName": "groups",
+    "httpMethod": "GET",
+    "path": "/tags/groups",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "read"
+  },
+  {
+    "file": "server/src/modules/user/user.controller.ts",
+    "className": "UserController",
+    "methodName": "updateTagGrouping",
+    "httpMethod": "PATCH",
+    "path": "/users/me/tag-grouping",
+    "permissions": [],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "write"
+  }
+]
