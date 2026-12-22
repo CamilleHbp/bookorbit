@@ -1,3 +1,4 @@
+import { audioToolsConfig } from '../src/config/config';
 import { BookCoverStore } from '../src/modules/book-cover-store/book-cover-store.service';
 import { AudiobookChaptersService } from '../src/modules/audiobook-chapters/audiobook-chapters.service';
 import { TagMatchingService } from '../src/modules/tag-matching/tag-matching.service';
@@ -64,6 +65,7 @@ describe.skipIf(!configPath)('managed story metadata with PostgreSQL', () => {
         RevisionCatalogService,
         RevisionCoordinationService,
         MetadataService,
+        { provide: audioToolsConfig.KEY, useValue: audioToolsConfig() },
         { provide: DB, useValue: db },
         { provide: ConfigService, useValue: { get: () => '/unused-managed-tags-test' } },
         ...[MetadataExtractionService, MetadataScoreService, NarratorService, ComicMetadataRepository, BookCoverStore, AudiobookChaptersService].map(
@@ -122,16 +124,21 @@ describe.skipIf(!configPath)('managed story metadata with PostgreSQL', () => {
         .returning();
       await db.insert(schema.tagMatchingTargets).values({ ruleId: rule.id, genreId: genre.id });
       const matching = module.get(TagMatchingService);
-      const incoming = { source: 'example.test', sourceKey: source().key, labels: [{ field: 'genres' as const, value: 'remote' }] };
+      const incoming = { source: 'example.test', sourceKey: source('file:metadata').key, labels: [{ field: 'genres' as const, value: 'remote' }] };
+      await db.transaction((tx) => matching.sync(tx, bookId, { ...incoming, sourceKey: source().key }));
+      const website = await db.transaction((tx) => module.get(ManagedMetadataService).snapshot(tx, bookId, libraryId, source().key));
+      expect(website.current.genres).toEqual(['Manual genre']);
       await db.transaction((tx) => matching.sync(tx, bookId, incoming));
       const managed = module.get(ManagedMetadataService);
       const preview = { title: 'Story', description: '', authors: [], tags: [], genres: [] };
-      await db.transaction((tx) => managed.apply(tx, bookId, { ...source(), userId: user.id }, preview, ['tags', 'genres']));
-      const snapshot = await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source().key));
+      await db.transaction((tx) => managed.apply(tx, bookId, { ...source('file:metadata'), userId: user.id }, preview, ['tags', 'genres']));
+      const snapshot = await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source('file:metadata').key));
       expect(snapshot.current.tags).toEqual(['Manual tag']);
       expect(snapshot.current.genres).toEqual(expect.arrayContaining(['Manual genre', genre.name]));
       await db.transaction((tx) =>
-        managed.apply(tx, bookId, { ...source(), userId: user.id }, { ...preview, genres: ['Manual genre'] }, ['genres'], [], false, ['genres']),
+        managed.apply(tx, bookId, { ...source('file:metadata'), userId: user.id }, { ...preview, genres: ['Manual genre'] }, ['genres'], [], false, [
+          'genres',
+        ]),
       );
       await db.transaction((tx) => matching.sync(tx, bookId, incoming));
       expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId))).current.genres).toEqual(['Manual genre']);
@@ -144,7 +151,7 @@ describe.skipIf(!configPath)('managed story metadata with PostgreSQL', () => {
         managed.apply(
           tx,
           bookId,
-          { ...source(), userId: user.id },
+          { ...source('file:metadata'), userId: user.id },
           { ...preview, tags: [personalTag], genres: [personalGenre] },
           ['tags', 'genres'],
           [],
@@ -163,6 +170,24 @@ describe.skipIf(!configPath)('managed story metadata with PostgreSQL', () => {
       await db.delete(schema.libraryTagRulebooks).where(eq(schema.libraryTagRulebooks.libraryId, libraryId));
       await db.delete(schema.users).where(eq(schema.users.id, user.id));
     }
+  });
+
+  it('updates automatic sort titles with a managed title while preserving manual sort titles', async () => {
+    const managed = module.get(ManagedMetadataService);
+    const applyTitle = (title: string) =>
+      db.transaction((tx) => managed.apply(tx, bookId, source(), { title, description: '', authors: [], tags: [] }, ['title']));
+    const read = async () => (await db.select().from(schema.bookMetadata).where(eq(schema.bookMetadata.bookId, bookId)))[0];
+    await db
+      .update(schema.bookMetadata)
+      .set({ language: 'en', sortTitle: 'Old sort', sortTitleSource: 'embedded' })
+      .where(eq(schema.bookMetadata.bookId, bookId));
+    await applyTitle('The Lantern');
+    expect(await read()).toMatchObject({ title: 'The Lantern', sortTitle: 'Lantern, The', sortTitleSource: 'auto' });
+    await applyTitle('The Hearth');
+    expect(await read()).toMatchObject({ title: 'The Hearth', sortTitle: 'Hearth, The', sortTitleSource: 'auto' });
+    await db.update(schema.bookMetadata).set({ sortTitle: 'My sort', sortTitleSource: 'manual' }).where(eq(schema.bookMetadata.bookId, bookId));
+    await applyTitle('The Garden');
+    expect(await read()).toMatchObject({ title: 'The Garden', sortTitle: 'My sort', sortTitleSource: 'manual' });
   });
 
   it('refreshes unlocked metadata without changing custom covers or unrelated fields', async () => {
@@ -333,12 +358,15 @@ describe.skipIf(!configPath)('managed story metadata with PostgreSQL', () => {
     const managed = module.get(ManagedMetadataService);
     const preview = { title: 'Story', description: '', authors: [], tags: [], genres: ['Fantasy'] };
     await db.transaction((tx) => managed.apply(tx, bookId, source(), preview));
-    expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source().key))).current.genres).toEqual(['Fantasy']);
+    expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source().key))).current.genres).toEqual([]);
+    await db.transaction((tx) => managed.apply(tx, bookId, source('file:metadata'), preview));
+    await db.transaction((tx) => managed.apply(tx, bookId, source(), { ...preview, genres: ['Website genre'] }));
+    expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source('file:metadata').key))).current.genres).toEqual(['Fantasy']);
     await db
       .update(schema.bookMetadata)
       .set({ lockedFields: ['genres'] })
       .where(eq(schema.bookMetadata.bookId, bookId));
-    await db.transaction((tx) => managed.apply(tx, bookId, source(), { ...preview, genres: ['Romance'] }));
-    expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source().key))).current.genres).toEqual(['Fantasy']);
+    await db.transaction((tx) => managed.apply(tx, bookId, source('file:metadata'), { ...preview, genres: ['Romance'] }));
+    expect((await db.transaction((tx) => managed.snapshot(tx, bookId, libraryId, source('file:metadata').key))).current.genres).toEqual(['Fantasy']);
   });
 });

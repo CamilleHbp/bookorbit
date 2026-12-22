@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { and, asc, eq } from 'drizzle-orm';
 import type { FanfictionPreview, FanfictionMetadataField, FanfictionMetadataValues, FanfictionLabelEdits } from '@bookorbit/types';
 import { createHash } from 'node:crypto';
+import { refreshSortTitlesForBooks } from '../../db/book-sort-title';
 import type { DatabaseTransaction } from '../../db/transaction';
 import {
   authors,
@@ -139,7 +140,7 @@ export class ManagedMetadataService {
     this.logger.log(`[metadata.managed_story] [start] bookId=${bookId} libraryId=${source.libraryId} - applying story metadata`);
     try {
       const [current] = await tx
-        .select({ title: bookMetadata.title, description: bookMetadata.description })
+        .select({ title: bookMetadata.title, description: bookMetadata.description, language: bookMetadata.language })
         .from(bookMetadata)
         .innerJoin(books, eq(books.id, bookMetadata.bookId))
         .where(and(eq(bookMetadata.bookId, bookId), eq(books.libraryId, source.libraryId)))
@@ -160,6 +161,9 @@ export class ManagedMetadataService {
           .update(bookMetadata)
           .set({ ...patch, updatedAt: new Date() })
           .where(eq(bookMetadata.bookId, bookId));
+      if (patch.title !== undefined) {
+        await refreshSortTitlesForBooks(tx, [bookId], new Map([[bookId, { title: current.title, language: current.language }]]));
+      }
       if (filtered.authors !== undefined) {
         const names = [
           ...new Map(
