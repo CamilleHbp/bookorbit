@@ -4,6 +4,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { stat } from 'node:fs/promises';
 import { DB } from '../../db';
+import { clearReplacedFilePositions, recordBookFileHashHistory } from '../../db/book-file-hash-history';
 import type { DatabaseTransaction } from '../../db/transaction';
 import * as schema from '../../db/schema';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
@@ -126,10 +127,8 @@ export class BookRevisionService {
           revisionId = revision.id;
         }
         if (current.fileHash && current.fileHash !== fresh.fileHash) {
-          await tx
-            .insert(schema.bookFileHashHistory)
-            .values({ bookFileId: id, fileHash: current.fileHash, reason: 'external_change' })
-            .onConflictDoNothing();
+          await recordBookFileHashHistory(tx, id, current.fileHash, 'external_change');
+          await clearReplacedFilePositions(tx, id);
         }
         const [file] = await tx
           .update(schema.bookFiles)

@@ -1,4 +1,5 @@
 import { RevisionCoordinationService } from './revision-coordination.service';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { Test } from '@nestjs/testing';
 import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,6 +54,7 @@ async function setup(locked = current, bookId = current.bookId) {
   const values = vi.fn(() => ({ returning: vi.fn().mockResolvedValue([{ id: 'new' }]), onConflictDoNothing: vi.fn().mockResolvedValue(undefined) }));
   const set = vi.fn(() => ({ where: vi.fn(() => ({ returning: vi.fn().mockResolvedValue([saved]) })) }));
   const tx = {
+    execute: vi.fn().mockResolvedValue(undefined),
     select: vi.fn((fields?: unknown) => query(fields ? [] : [locked])),
     insert: vi.fn(() => ({ values })),
     update: vi.fn(() => ({ set })),
@@ -98,12 +100,30 @@ describe('revision observation', () => {
     const { service, tx, values, set } = await setup();
     await service.observeFile(1, { sizeBytes: 80 });
     expect(tx.insert).toHaveBeenNthCalledWith(1, schema.bookFileRevisions);
-    expect(tx.insert).toHaveBeenNthCalledWith(2, schema.bookFileHashHistory);
-    expect(values).toHaveBeenCalledWith({ bookFileId: 1, fileHash: current.fileHash, reason: 'external_change' });
+    expect(tx.execute).toHaveBeenCalledTimes(1);
+    const history = new PgDialect().sqlToQuery(tx.execute.mock.calls[0][0]);
+    expect(history.sql).toContain('insert into "book_file_hash_history"');
+    expect(history.params).toEqual([current.fileHash, 'external_change', 1]);
+    expect(history.sql).toContain('do update set reason');
+    expect(history.sql).toContain('koreader_hash_revision + 1');
+    expect(tx.update).toHaveBeenNthCalledWith(1, schema.readingProgress);
+    expect(tx.update).toHaveBeenNthCalledWith(2, schema.koreaderDeviceProgress);
+    expect(tx.update).toHaveBeenNthCalledWith(3, schema.bookFiles);
+    expect(set).toHaveBeenNthCalledWith(1, {
+      cfi: null,
+      koreaderProgress: null,
+      pageNumber: null,
+      positionSeconds: null,
+      mediaOverlayFragment: null,
+      mediaOverlaySectionIndex: null,
+      updatedAt: expect.anything(),
+    });
+    expect(set).toHaveBeenNthCalledWith(2, { progress: null, chapterIndex: null, updatedAt: expect.anything() });
     expect(set).toHaveBeenCalledWith(
       expect.objectContaining({ sizeBytes: 100, sha256: fresh.sha256, fileHash: fresh.fileHash, currentRevisionId: 'new' }),
     );
-    expect(values.mock.invocationCallOrder[1]).toBeLessThan(set.mock.invocationCallOrder[0]);
+    expect(values.mock.invocationCallOrder[0]).toBeLessThan(tx.execute.mock.invocationCallOrder[0]);
+    expect(tx.execute.mock.invocationCallOrder[0]).toBeLessThan(set.mock.invocationCallOrder[0]);
   });
 
   it('does not create a revision for unchanged bytes', async () => {
@@ -111,6 +131,8 @@ describe('revision observation', () => {
     const { service, tx, set } = await setup();
     await service.observeFile(1, { mtime: new Date(2) });
     expect(tx.insert).not.toHaveBeenCalled();
+    expect(tx.execute).not.toHaveBeenCalled();
+    expect(tx.update).toHaveBeenCalledExactlyOnceWith(schema.bookFiles);
     expect(set).toHaveBeenCalledWith(expect.objectContaining({ currentRevisionId: 'old' }));
   });
 

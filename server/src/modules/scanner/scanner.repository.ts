@@ -2,6 +2,7 @@ import { realignAudioTrackOrder } from '../../db/audio-track-order';
 import {
   bumpKoreaderHashRevisions,
   recordBookFileHashHistory,
+  clearReplacedFilePositions,
   deleteBookFilesWithHashInvalidation,
   deleteBooksWithHashInvalidation,
 } from '../../db/book-file-hash-history';
@@ -578,27 +579,7 @@ export class ScannerRepository {
         previousBookId = previous?.bookId ?? null;
         if (data.fileHash && previous?.fileHash && previous.fileHash !== data.fileHash) {
           await recordBookFileHashHistory(tx, id, previous.fileHash, 'rescan');
-          // Positions from the replaced bytes cannot be interpreted in the new DOM.
-          await tx
-            .update(schema.readingProgress)
-            .set({
-              cfi: null,
-              koreaderProgress: null,
-              pageNumber: null,
-              positionSeconds: null,
-              mediaOverlayFragment: null,
-              mediaOverlaySectionIndex: null,
-              updatedAt: sql`${schema.readingProgress.updatedAt}`,
-            })
-            .where(eq(schema.readingProgress.bookFileId, id));
-          await tx
-            .update(koreaderDeviceProgress)
-            .set({
-              progress: null,
-              chapterIndex: null,
-              updatedAt: sql`${koreaderDeviceProgress.updatedAt}`,
-            })
-            .where(eq(koreaderDeviceProgress.bookFileId, id));
+          await clearReplacedFilePositions(tx, id);
         }
       }
       const [file] = await tx
