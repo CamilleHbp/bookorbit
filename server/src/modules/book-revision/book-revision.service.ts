@@ -4,6 +4,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { stat } from 'node:fs/promises';
 import { DB } from '../../db';
+import type { DatabaseTransaction } from '../../db/transaction';
 import * as schema from '../../db/schema';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { inspectStableFile, sameFileSignature, waitForStableFile } from './file-inspection';
@@ -24,6 +25,7 @@ export class BookRevisionService {
     id: number,
     changes: Partial<typeof schema.bookFiles.$inferInsert>,
     observedVersion?: Pick<typeof schema.bookFiles.$inferSelect, 'bookId' | 'absolutePath' | 'libraryFolderId' | 'updatedAt' | 'fileHash'>,
+    onReassigned?: (tx: DatabaseTransaction, previousBookId: number, destinationBookId: number) => Promise<void>,
   ) {
     const event = 'book.revision_inspect';
     const startedAt = Date.now();
@@ -143,6 +145,7 @@ export class BookRevisionService {
           })
           .where(eq(schema.bookFiles.id, id))
           .returning();
+        if (file && current.bookId !== file.bookId) await onReassigned?.(tx, current.bookId, file.bookId);
         return { file, changed };
       });
       this.logger.log(

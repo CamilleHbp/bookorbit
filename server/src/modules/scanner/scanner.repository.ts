@@ -30,6 +30,7 @@ import {
   userLibraryAccess,
   users,
 } from '../../db/schema';
+import { ConcurrencyLimiter } from '../../common/utils/concurrency-limiter';
 import { chunk } from '../../common/utils/batch.utils';
 import { rankFileRowsByBook } from '../../common/utils/primary-file-selection.utils';
 import { afterPosition, keysetOrder, microseconds, type JobKey, type JobPosition, type KeysetColumns } from '../jobs/job-keyset';
@@ -91,6 +92,9 @@ const SCAN_PAGE_COLUMNS = {
 
 @Injectable()
 export class ScannerRepository {
+  // A watcher burst can start several folder scans at once. Queue them within the revision inspector's two slots.
+  private readonly inspections = new ConcurrencyLimiter(2);
+
   constructor(
     @Inject(DB) private readonly db: Db,
     private readonly revisions: BookRevisionService,
@@ -541,7 +545,11 @@ export class ScannerRepository {
     expected?: Pick<typeof bookFiles.$inferSelect, 'bookId' | 'absolutePath' | 'libraryFolderId' | 'updatedAt' | 'fileHash'>,
   ) {
     if (data.ino !== undefined || data.sizeBytes !== undefined || data.mtime !== undefined || data.absolutePath !== undefined) {
-      return this.revisions.observeFile(id, data, expected);
+      return this.inspections.run(() =>
+        this.revisions.observeFile(id, data, expected, (tx, previousBookId, destinationBookId) =>
+          this.moveAudiobookProgressForReassignedFile(tx, id, previousBookId, destinationBookId),
+        ),
+      );
     }
     return this.db.transaction(async (tx) => {
       let previousBookId: number | null = null;
