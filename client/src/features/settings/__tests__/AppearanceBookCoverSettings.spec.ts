@@ -72,6 +72,7 @@ describe('AppearanceBookCoverSettings', () => {
     demoState.publicDemo = true
     const wrapper = mountSettings()
 
+    expect(wrapper.find('#hide-sensitive-covers').exists()).toBe(true)
     expect(wrapper.find('#default-cover-search-provider').exists()).toBe(false)
     expect(coverSearchPreferenceMock.load).not.toHaveBeenCalled()
   })

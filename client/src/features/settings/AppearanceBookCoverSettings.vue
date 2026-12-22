@@ -340,14 +340,14 @@ onMounted(async () => {
       {{ t('settings.appearance.bookCovers.title') }}
     </p>
     <div class="settings-card mb-4">
-      <div v-if="!publicDemo" class="settings-row">
+      <div class="settings-row">
         <div>
           <label for="hide-sensitive-covers" class="settings-label">{{ t('settings.appearance.bookCovers.sensitive.label') }}</label>
           <p class="settings-hint">{{ t('settings.appearance.bookCovers.sensitive.hint') }}</p>
         </div>
         <ToggleSwitch id="hide-sensitive-covers" v-model="hideSensitiveCovers" />
       </div>
-      <div class="settings-row">
+      <div v-if="!publicDemo" class="settings-row">
         <div>
           <label for="default-cover-search-provider" class="settings-label">
             {{ t('settings.appearance.bookCovers.coverSearch.label') }}
