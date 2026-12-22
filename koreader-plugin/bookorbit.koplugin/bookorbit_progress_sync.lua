@@ -21,6 +21,7 @@ local _ = require("bookorbit_gettext")
 
 local BookOrbitStateManager = require("bookorbit_state_manager")
 local DeviceNames = require("bookorbit_device_names")
+local WifiSession = require("bookorbit_wifi_session")
 -- Loaded on first use: specs load this module without KOReader's widgets.
 local Toast = setmetatable({}, { __index = function(_t, key) return require("bookorbit_toast")[key] end })
 
@@ -52,13 +53,14 @@ end
 
 -- The This book sheet, opened as the prompt.
 local function openPrompt(self, body, newer, before_upload, on_jump, on_stay)
-    require("bookorbit_book_sheet").openPrompt(self, {
+    local page = require("bookorbit_book_sheet").openPrompt(self, {
         remote = { percentage = body.percentage, device = body.device, device_name = body.device_name, timestamp = body.timestamp },
         newer = newer,
         before_upload = before_upload,
         on_jump = on_jump,
         on_stay = on_stay,
     })
+    if before_upload then WifiSession.holdForAnswer(page) end
 end
 
 function ProgressSync:getLastPercent()

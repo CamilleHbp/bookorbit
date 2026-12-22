@@ -1,10 +1,10 @@
-local NetworkMgr = require("ui/network/manager")
+local WifiSession = require("bookorbit_wifi_session")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
 
 -- KOReader can drop the callback on cancellation, a busy radio or a failed
 -- connection. Give its 45-second connectivity check time to finish.
-local function waitForConnection(plugin, event, resume, on_failure, interactive)
+local function waitForConnection(plugin, event, resume, on_failure, interactive, manual)
     local waiting = true
     local function fail(code)
         if on_failure then pcall(on_failure, code) end
@@ -29,7 +29,7 @@ local function waitForConnection(plugin, event, resume, on_failure, interactive)
             end
         end)
     end
-    local ok, deferred = pcall(NetworkMgr.willRerunWhenConnected, NetworkMgr, connected)
+    local ok, deferred = pcall(WifiSession.willRerunWhenConnected, connected, { manual = manual or interactive })
     if not waiting then return true end
     if not ok then
         logger.err("BookOrbit: could not request Wi-Fi:", deferred)
