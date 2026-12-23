@@ -219,6 +219,9 @@ export class FanfictionUpdateService {
           job.result.changes.differences = await chapterDifferences(previousManifest, next, savedText, websiteText);
           job.result.contentReview = { approved: false, previousState: source.state === 'paused' ? 'paused' : 'active' };
         }
+        if (previousManifest.coverHash && !next.coverHash)
+          throw new BadRequestException({ message: 'The updated EPUB is missing its saved cover', errorCode: 'invalid_epub' });
+        await this.runtime.validateUpdate(path, signal);
         const prepared = await this.publications.prepare(fileId, source.libraryId, expected, path, 'fanficfare', authority);
         await this.sources.recordChapterChanges(job);
         if (job.result.contentReview && !job.result.contentReview.approved) return job.result;
