@@ -1,7 +1,7 @@
 {
-  "totalRoutes": 935,
+  "totalRoutes": 944,
   "byPermission": {
-    "(none)": 332,
+    "(none)": 340,
     "Permission.ManageMetadataConfig": 52,
     "Permission.EmailSend": 34,
     "Permission.LibraryEditMetadata": 91,
@@ -25,7 +25,7 @@
     "Permission.HardcoverSync": 1,
     "Permission.ReadwiseSync": 1,
     "Permission.StorygraphSync": 1,
-    "Permission.BookRequestAccess": 36,
+    "Permission.BookRequestAccess": 37,
     "Permission.ManageBookRequests": 31,
     "Permission.BookRequestSelfFulfill": 19,
     "Permission.LibraryGenerateReadAloud": 16,
@@ -53,6 +53,7 @@
     "routes-fanfiction.json",
     "routes-integration.json",
     "routes-nsfw-covers.json",
-    "routes-reader-reviews.json"
+    "routes-reader-reviews.json",
+    "routes-session-and-catalog.json"
   ]
 }
