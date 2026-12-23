@@ -16,7 +16,10 @@ const rootDir = join(scriptDir, "..", "..");
 const lockDir = join(rootDir, "node_modules", ".cache", "bookorbit");
 const lockPath = join(lockDir, "test-run.lock");
 
-const DEFAULT_RUN_TIMEOUT_MS = 15 * 60 * 1000;
+// Revision fixtures run serially against one database and wait for real files to settle.
+// Give the full suite room without changing any individual test or hook timeout.
+const revisionRun = process.env.REVISION_TEST_DB_CONFIG && process.cwd() === join(rootDir, "server");
+const DEFAULT_RUN_TIMEOUT_MS = (revisionRun ? 120 : 15) * 60 * 1000;
 const DEFAULT_WAIT_TIMEOUT_MS = 45 * 60 * 1000;
 const POLL_MS = 750;
 const SIGKILL_GRACE_MS = 5000;
