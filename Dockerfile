@@ -61,6 +61,10 @@ RUN mkdir -p /deploy/migrations && cp -r /app/server/src/db/migrations/. /deploy
 RUN node server/browser-extension/package.mjs /app/bookorbit-story-updates.zip
 
 # Stage 3: Runtime image
+FROM base AS epubcheck
+ADD --checksum=sha256:6c07e68584b2e2ce2f89fe06e1246dfead3eb36b46b340e7d93524f29dcff6c5 https://github.com/w3c/epubcheck/releases/download/v5.3.0/epubcheck-5.3.0.zip /tmp/check.zip
+RUN unzip -q /tmp/check.zip -d /tmp && mv /tmp/epubcheck-5.3.0 /opt/epubcheck
+
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 
@@ -109,6 +113,11 @@ COPY --from=server-builder --chown=node:node /app/bookorbit-story-updates.zip ./
 COPY --from=client-builder --chown=node:node /app/client/src/locales ./locales
 COPY --from=server-builder --chown=node:node /app/server/entrypoint.sh /app/server/file-env.sh ./
 COPY --chown=node:node LICENSE NOTICE ADDITIONAL_TERMS.md ./
+RUN apk add --no-cache openjdk21-jre-headless
+COPY --from=epubcheck /opt/epubcheck /opt/epubcheck
+ENV FANFICFARE_EPUBCHECK=/opt/epubcheck/epubcheck.jar
+RUN java -jar /opt/epubcheck/epubcheck.jar --version
+
 COPY --chown=node:node server/bin/kepubify/ ./bin/kepubify/
 COPY --chown=node:node server/vendor/foliate/ ./vendor/foliate/
 COPY --chown=node:node koreader-plugin/bookorbit.koplugin/ ./koreader-plugin/bookorbit.koplugin/

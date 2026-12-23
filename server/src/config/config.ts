@@ -28,6 +28,7 @@ export const fanficfareConfig = registerAs('fanficfare', () => ({
   flaresolverrUrl: process.env.FANFICFARE_FLARESOLVERR_URL?.trim() || undefined,
   encryptionKey: process.env.FANFICFARE_ENCRYPTION_KEY?.trim() || undefined,
   python: process.env.FANFICFARE_PYTHON?.trim() || process.env.KOBO_CLOUDSCRAPER_PYTHON?.trim() || resolve('.venv/kobo-cloudscraper/bin/python'),
+  epubcheck: process.env.FANFICFARE_EPUBCHECK?.trim(),
   timeoutMs: 1_800_000,
   maxWorkers: 2,
 }));

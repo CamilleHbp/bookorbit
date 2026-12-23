@@ -8,7 +8,8 @@ import type {
   FanfictionRecognizedUrl,
 } from '@bookorbit/types';
 import { downloadPressure } from './download-resources';
-import { spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, opendir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
@@ -54,6 +55,21 @@ export class FanficfareRuntimeService {
     @Inject(fanficfareConfig.KEY) private readonly config: ConfigType<typeof fanficfareConfig>,
     @Inject(storageConfig.KEY) private readonly storage: ConfigType<typeof storageConfig>,
   ) {}
+
+  async validateUpdate(path: string, signal?: AbortSignal): Promise<void> {
+    if (!this.config.epubcheck) return;
+    try {
+      await promisify(execFile)('java', ['-Xmx512m', '-XX:ActiveProcessorCount=2', '-jar', this.config.epubcheck, path, '--quiet', '--error'], {
+        signal,
+        timeout: 120000,
+        maxBuffer: 64 * 1024,
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ServiceUnavailableException('EPUBCheck is unavailable');
+      throw new BadRequestException({ message: 'The updated EPUB failed validation. The saved edition was kept.', errorCode: 'invalid_epub' });
+    }
+  }
 
   async health(): Promise<FanficfareRuntimeHealth> {
     try {

@@ -13,6 +13,7 @@ from chapter_store import ChapterDownloadYield, recover_chapters
 from chapter_locks import chapters as indexed_chapters, preserve_chapter_locks
 from chapter_floor import read_policy, apply_policy, preserve_policy, validate_output
 from update_check import UpdateCheck
+from update_epub import prepare_update
 import publisher_edition
 from tag_matching import install as install_tag_matching, matched_preview
 
@@ -385,6 +386,7 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     if url in publisher_edition.EDITIONS:
         result = publisher_edition.edition(request, transport)
         if operation in ('update', 'refresh') and result.get('output') == 'output.epub':
+            prepare_update('input.epub', 'output.epub')
             preserve_chapter_locks('input.epub', 'output.epub')
         return finish(result)
     configuration = make_configuration(url, ini, transport)
@@ -500,6 +502,7 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     progress.emit({'stage': 'validating', 'completedChapters': chapter_count, 'totalChapters': chapter_count})
     validate_epub('output.epub', LIBRARY_EPUB_LIMIT if operation in ('update', 'refresh') else NEW_EPUB_LIMIT)
     if operation in ('update', 'refresh'):
+        prepare_update('input.epub', 'output.epub')
         preserve_chapter_locks('input.epub', 'output.epub', retained_locks)
         preserve_policy('input.epub', 'output.epub', continuation)
         if continuation is not None:
