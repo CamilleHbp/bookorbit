@@ -62,8 +62,9 @@ RUN node server/browser-extension/package.mjs /app/bookorbit-story-updates.zip
 
 # Stage 3: Runtime image
 FROM base AS epubcheck
-ADD --checksum=sha256:6c07e68584b2e2ce2f89fe06e1246dfead3eb36b46b340e7d93524f29dcff6c5 https://github.com/w3c/epubcheck/releases/download/v5.3.0/epubcheck-5.3.0.zip /tmp/check.zip
-RUN unzip -q /tmp/check.zip -d /tmp && mv /tmp/epubcheck-5.3.0 /opt/epubcheck
+RUN wget -q -O /tmp/check.zip https://github.com/w3c/epubcheck/releases/download/v5.3.0/epubcheck-5.3.0.zip && \
+    echo '6c07e68584b2e2ce2f89fe06e1246dfead3eb36b46b340e7d93524f29dcff6c5  /tmp/check.zip' | sha256sum -c - && \
+    unzip -q /tmp/check.zip -d /tmp && mv /tmp/epubcheck-5.3.0 /opt/epubcheck
 
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
