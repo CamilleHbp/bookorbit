@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import type {
   ReadingAttempt,
   ReadingAttemptListResponse,
@@ -12,10 +12,11 @@ import type {
 import type { ReadingAttemptRow } from '../../db/schema';
 import { ReadingAttemptRepository, type AttemptProjection, type AttemptTransaction } from './reading-attempt.repository';
 import { ReadingAttemptEventsService } from './reading-attempt-events.service';
+import { mergeEarlierRead } from './reading-attempt-merge';
 import { READING_DATE_ERROR_CODES } from './user-book-status.constants';
 import { hasReachedProgressThreshold } from '../../common/utils/progress-threshold.utils';
 import type { DatabaseTransaction } from '../../db/transaction';
-import { cawpileFromColumns, withoutCawpileColumns, type CawpileColumnValues } from '../../common/utils/cawpile.utils';
+import { cawpileFromColumns, withoutCawpileColumns, type CawpileColumnValues, type CawpileInput } from '../../common/utils/cawpile.utils';
 
 function dateToUtcDate(value: string | null): Date | null {
   return value ? new Date(`${value}T00:00:00.000Z`) : null;
@@ -54,6 +55,9 @@ type ManualStatusOptions = {
   /** The reader's timezone, which dates their sessions; looked up when absent. */
   timeZone?: string;
 };
+
+/** Stars a book takes from its latest finished read, and the CAWPILE scores that came with them. */
+export type InheritedBookRating = { rating: number; cawpile?: CawpileInput };
 
 @Injectable()
 export class ReadingAttemptService {
@@ -348,6 +352,7 @@ export class ReadingAttemptService {
           userId: input.userId,
           bookId: input.bookId,
           startedOn: input.occurredOn,
+          startInferred: true,
           endedOn: input.occurredOn,
           outcome: 'completed',
           origin: input.origin,
@@ -360,6 +365,7 @@ export class ReadingAttemptService {
           userId: input.userId,
           bookId: input.bookId,
           startedOn: input.occurredOn,
+          startInferred: true,
           origin: input.origin,
         });
         changed = true;
@@ -502,6 +508,33 @@ export class ReadingAttemptService {
     });
     await this.rebuildProjection(userId, bookId, changed);
     return this.toDto({ ...row, totalSessions: 0, totalSeconds: 0 }, bookId);
+  }
+
+  /**
+   * Makes a read and the one before it a single read. Going back in a book that was already marked
+   * finished opens another read, so a listener who fell asleep before the end is left with two.
+   *
+   * The later read is the one kept: an open read is where new sessions land, and one being stored
+   * meanwhile must not join a read that is going away. `previousId` is the read the caller saw before
+   * it, so a history that changed since is refused rather than merged differently.
+   *
+   * Returns the rating the book has to take when its latest finish got its stars from the earlier read.
+   */
+  async mergeWithPrevious(userId: number, bookId: number, attemptId: number, previousId: number): Promise<InheritedBookRating | null> {
+    const bookRating = await this.repo.bookTransaction<InheritedBookRating | null>(userId, bookId, async (tx) => {
+      const read = await this.repo.findOwned(userId, bookId, attemptId, tx);
+      if (!read) throw new NotFoundException('Reading attempt not found');
+      const previous = await this.repo.findPrevious(tx, userId, bookId, read);
+      if (previous?.id !== previousId) throw new ConflictException('The reading attempts have changed');
+
+      const change = mergeEarlierRead(read, previous);
+      const merged = await this.repo.absorb(tx, userId, read.id, previous.id, change);
+      await this.adoptSessions(tx, userId, bookId, merged, undefined, true);
+      if (change.rating == null || !(await this.repo.isLatestCompleted(tx, userId, bookId, read.id))) return null;
+      return { rating: change.ratingExact ?? change.rating, cawpile: cawpileFromColumns(previous) ?? undefined };
+    });
+    await this.rebuildProjection(userId, bookId);
+    return bookRating;
   }
 
   async delete(userId: number, bookId: number, attemptId: number): Promise<void> {
