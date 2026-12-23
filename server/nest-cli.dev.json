@@ -25,6 +25,7 @@
       "modules/fanfiction/runtime/chapter_store.py",
       "modules/fanfiction/runtime/chapter_checkpoint.py",
       "modules/fanfiction/runtime/update_check.py",
+      "modules/fanfiction/runtime/update_epub.py",
       "modules/fanfiction/runtime/publisher_edition.py",
       "modules/fanfiction/runtime/fanfiction_net_login.py"
     ],
