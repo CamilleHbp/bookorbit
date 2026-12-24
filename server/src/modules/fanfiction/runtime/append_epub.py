@@ -122,9 +122,18 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         other_path, other_opf, new_chapters = chapters(incoming, metadata_only=True)
         before = [normalize(url) for url, _ in old_chapters]
         after = [normalize(url) for url, _ in new_chapters]
-        if not before or before != after[:len(before)] or len(set(after)) != len(after) or (reusable is not None and not set(before) <= reusable):
+        before_set, after_set = set(before), set(after)
+        shared = [identity for identity in before if identity in after_set]
+        if (not shared or len(before_set) != len(before) or len(after_set) != len(after)
+                or shared != [identity for identity in after if identity in before_set]
+                or (reusable is not None and not set(shared) <= reusable)):
             return None
-        if len(before) == len(after) and not replacements:
+        new_start = after.index(shared[-1]) + 1
+        # A local-only chapter stays in its original place. An unrecognized
+        # website entry before the append point might restore a removed duplicate.
+        if any(identity not in before_set for identity in after[:new_start]):
+            return None
+        if new_start == len(after) and not replacements:
             return 'unchanged'
         if opf.documentElement.getAttribute('version').split('.')[0] != other_opf.documentElement.getAttribute('version').split('.')[0]:
             return None
@@ -134,12 +143,13 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         new_items = {join_href(other_path, node.getAttribute('href')): node for node in nodes(other_opf, 'item')}
         old_paths = [record[0] for record in old_chapters.values()]
         new_paths = [record[0] for record in new_chapters.values()]
-        mapped = dict(zip(new_paths, old_paths))
+        old_by_identity = dict(zip(before, old_paths))
+        mapped = {path: old_by_identity[identity] for identity, path in zip(after, new_paths) if identity in old_by_identity}
         if not replacements <= mapped.keys():
             raise UnsupportedAppend()
         additions = []
         prefix = posixpath.join(posixpath.dirname(opf_path), 'bookorbit-updates')
-        for number, (identity, source) in enumerate(zip(after[len(before):], new_paths[len(before):]), len(before) + 1):
+        for number, (identity, source) in enumerate(zip(after[new_start:], new_paths[new_start:]), len(before) + 1):
             identifier = 'bo-update-' + hashlib.sha256(identity.encode()).hexdigest()
             # FanFicFare discovers installed chapters by their numbered filenames.
             target = posixpath.join(prefix, f'file{number:04d}.xhtml')
@@ -180,7 +190,7 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
             mapped[path] = target
             return target
 
-        for source in new_paths[len(before):] + list(sorted(replacements)):
+        for source in new_paths[new_start:] + sorted(replacements):
             target = mapped[source]
             doc = parse(incoming.read(source))
             for node in nodes(doc, '*'):

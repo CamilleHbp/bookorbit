@@ -495,7 +495,7 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
         saved_placeholder = empty_saved_home_url(adapter, old[7])
         if empty_home and empty_home == saved_placeholder:
             previous_count -= 1
-        if previous_count > chapter_count and request.get('reviewChanges') is not True:
+        if previous_count > chapter_count and not request.get('preserveInstalledEdition') and request.get('reviewChanges') is not True:
             return finish({'reviewRequired': 'chapter_reduction', 'preview': preview})
         if operation == 'update':
             (adapter.oldchapters, adapter.oldimgs, adapter.oldcover, adapter.calibrebookmark,

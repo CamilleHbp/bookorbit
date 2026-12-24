@@ -13,7 +13,7 @@ class AppendEpubTest(unittest.TestCase):
         self.old = Path(folder.name) / 'input.epub'
         self.new = Path(folder.name) / 'output.epub'
 
-    def write(self, path, text, count):
+    def write(self, path, text, count, chapter_ids=None):
         manifest = '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="css.css" media-type="text/css"/>'
         spine = ''
         toc = ''
@@ -21,14 +21,14 @@ class AppendEpubTest(unittest.TestCase):
             archive.writestr('mimetype', 'application/epub+zip')
             archive.writestr('META-INF/container.xml', '<container><rootfile full-path="package.opf"/></container>')
             archive.writestr('css.css', f'p {{ color: {text}; }}')
-            for n in range(1, count + 1):
+            for n, chapter_id in enumerate(chapter_ids or range(1, count + 1), 1):
                 name = f'OPS/file{n:04d}.xhtml'
                 manifest += f'<item id="c{n}" href="{name}" media-type="application/xhtml+xml"/>'
                 spine += f'<itemref idref="c{n}"/>'
                 toc += f'<navPoint id="c{n}" playOrder="{n}"><navLabel><text>Chapter {n}</text></navLabel><content src="{name}"/></navPoint>'
                 backlink = '<a href="file0001.xhtml#repair">First</a>' if n > 1 else ''
                 archive.writestr(name, f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {n}</title>'
-                                 f'<meta name="chapterurl" content="https://example.org/{n}"/><meta name="chaptertitle" content="Chapter {n}"/>'
+                                 f'<meta name="chapterurl" content="https://example.org/{chapter_id}"/><meta name="chaptertitle" content="Chapter {n}"/>'
                                  f'<link rel="stylesheet" href="../css.css"/></head><body><p id="repair">{text}</p>{backlink}</body></html>')
             archive.writestr('package.opf', f'<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata><meta name="local" content="{text}"/></metadata>'
                              f'<manifest>{manifest}</manifest><spine toc="toc">{spine}</spine></package>')
@@ -60,3 +60,18 @@ class AppendEpubTest(unittest.TestCase):
             self.assertIn(b'blue', archive.read('OPS/file0001.xhtml'))
             self.assertIn(b'green', archive.read('OPS/file0002.xhtml'))
             self.assertIn(b'green', archive.read('css.css'))
+
+    def test_local_only_chapter_stays_in_place_when_the_website_has_a_smaller_catalogue(self):
+        self.write(self.old, 'green', 3, [1, 25, 2])
+        self.write(self.new, 'blue', 2, [1, 2])
+        self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+        self.write(self.new, 'blue', 3, [1, 2, 3])
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.old) as original, ZipFile(self.new) as archive:
+            self.assertEqual(original.read('OPS/file0002.xhtml'), archive.read('OPS/file0002.xhtml'))
+            self.assertIn(b'chapterurl" content="https://example.org/3"', archive.read('bookorbit-updates/file0004.xhtml'))
+
+    def test_website_insertions_before_the_append_point_are_held(self):
+        self.write(self.old, 'green', 2, [1, 3])
+        self.write(self.new, 'blue', 3, [1, 2, 3])
+        self.assertIsNone(append_chapters(self.old, self.new))
