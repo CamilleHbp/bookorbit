@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { EpubRevisionManifest, RevisionChapter } from '@bookorbit/types';
-import { chapterConflicts, storyChapterChanges, storyUpdateSafety } from './fanfiction-chapter-changes';
+import { chapterConflicts, localChapterEdits, storyChapterChanges, storyUpdateSafety } from './fanfiction-chapter-changes';
 const chapter = (href: string, sourceUrl?: string, textHash = 'same'): RevisionChapter => ({
   href,
   title: href,
@@ -135,17 +135,41 @@ it('reviews only equal-length rewrites and reductions and binds choices to both 
     coverHash: null,
     chapters: [{ ...chapter('one', 'https://example.org/1', hash), bodyHash: hash, bodyLength: length }],
   });
+  const editedAt = Date.parse('2026-01-03T10:00:00Z');
+  const edits = new Map([['https://example.org/1', { at: editedAt }]]);
   const saved = edition('original', 10);
-  expect(chapterConflicts(saved, edition('original', 10))).toEqual([]);
-  expect(chapterConflicts(saved, edition('expanded', 11))).toEqual([]);
-  const [equal] = chapterConflicts(saved, edition('rewrite', 10));
+  const remote = (hash: string, length: number, modifiedAt = editedAt + 1) => {
+    const incoming = edition(hash, length);
+    incoming.chapters[0].sourceModifiedAt = modifiedAt;
+    return incoming;
+  };
+  expect(chapterConflicts(saved, remote('original', 10), edits)).toEqual([]);
+  expect(chapterConflicts(saved, edition('undated', 11), edits)).toEqual([]);
+  expect(chapterConflicts(saved, remote('older', 11, editedAt - 1), edits)).toEqual([]);
+  expect(chapterConflicts(saved, remote('same-time', 11, editedAt), edits)).toEqual([]);
+  expect(chapterConflicts(saved, remote('unmodified-locally', 11), new Map())).toEqual([]);
+  expect(chapterConflicts(saved, remote('expanded', 11), edits)).toHaveLength(1);
+  const [equal] = chapterConflicts(saved, remote('rewrite', 10), edits);
   expect(equal.savedLength).toBe(10);
-  const illustrated = edition('original', 10);
+  const illustrated = remote('original', 10);
   illustrated.chapters[0].illustrationHash = 'new illustration';
-  expect(chapterConflicts(saved, illustrated)).toHaveLength(1);
-  const shorter = edition('reduced', 8);
-  const [conflict] = chapterConflicts(saved, shorter);
+  expect(chapterConflicts(saved, illustrated, edits)).toHaveLength(1);
+  const shorter = remote('reduced', 8);
+  const [conflict] = chapterConflicts(saved, shorter, edits);
   const reviewed = [{ ...conflict, decision: 'saved' as const }];
-  expect(chapterConflicts(saved, shorter, reviewed)[0].decision).toBe('saved');
-  expect(chapterConflicts(saved, edition('different', 8), reviewed)[0].decision).toBeUndefined();
+  expect(chapterConflicts(saved, shorter, edits, reviewed)[0].decision).toBe('saved');
+  expect(chapterConflicts(saved, remote('different', 8), edits, reviewed)[0].decision).toBeUndefined();
+});
+
+it('dates the last local change per chapter across later updates and metadata-only writes', () => {
+  const first = 'https://example.org/1';
+  const second = 'https://example.org/2';
+  const chapterRows = (a: string, b: string) => [chapter('one', first, a), chapter('two', second, b)];
+  const edits = localChapterEdits([
+    { reason: 'fanficfare', createdAt: new Date(5000), chapters: chapterRows('local', 'website') },
+    { reason: 'file_write', createdAt: new Date(4000), chapters: chapterRows('local', 'old') },
+    { reason: 'replacement', createdAt: new Date(3000), chapters: chapterRows('local', 'old') },
+    { reason: 'baseline', createdAt: new Date(2000), chapters: chapterRows('original', 'old') },
+  ]);
+  expect([...edits]).toEqual([[first, { at: 3000, sourceUrl: first }]]);
 });

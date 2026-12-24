@@ -3,6 +3,7 @@ export interface RevisionChapter {
   href: string;
   title: string;
   sourceUrl?: string;
+  sourceModifiedAt?: number;
   textHash: string;
   membershipNotice?: boolean;
   comparisonHash?: string;

@@ -3,6 +3,7 @@ import io
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from chapter_dates import chapter_edit_date, page_identity
 from safe_transport import BrowserVerification, ConfigurationError, PolicyError, validate_url
 
 SAFE_OPTIONS = frozenset('''
@@ -142,10 +143,16 @@ def make_configuration(url, ini, transport):
                     raise BrowserVerification('Royal Road returned a sign-in form that requires browser verification')
                 if requested_path.startswith('/fiction/') and final_path == '/account/login':
                     raise exceptions.FailedToLogin(url, 'Royal Road requires a signed-in session for this story')
+            watched = configuration.chapter_date_url
+            if watched and method == 'GET' and page_identity(watched) == page_identity(url):
+                configuration.chapter_modified_at = chapter_edit_date(content, watched, redirected)
             check_storiesonline_notice(redirected, content)
             return FetcherResponse(content, redirected)
 
     class ControlledConfiguration(Configuration):
+        chapter_date_url = None
+        chapter_modified_at = None
+
         def get_config(self, sections, key, default=''):
             if key in ('username', 'password'):
                 # Credentials are literal input, not INI templates or booleans.

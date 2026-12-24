@@ -201,6 +201,18 @@ export class RevisionCatalogService {
     return this.get(bookFileId, file.currentRevisionId);
   }
 
+  async recentChapterRevisions(bookFileId: number, libraryId: number, through: Date) {
+    const revisions = schema.bookFileRevisions;
+    return this.db
+      .select({ chapters: revisions.chapters, reason: revisions.reason, createdAt: revisions.createdAt })
+      .from(revisions)
+      .innerJoin(schema.bookFiles, eq(schema.bookFiles.id, revisions.bookFileId))
+      .innerJoin(schema.books, eq(schema.books.id, schema.bookFiles.bookId))
+      .where(and(eq(revisions.bookFileId, bookFileId), eq(schema.books.libraryId, libraryId), lte(revisions.createdAt, through)))
+      .orderBy(desc(revisions.createdAt), desc(revisions.id))
+      .limit(24);
+  }
+
   async resolve(bookFileId: number, libraryId: number, targetRevisionId: string, anchor: ReadingAnchor) {
     const file = await this.requireFile(bookFileId, libraryId);
     if ((anchor.bookFileId !== undefined && anchor.bookFileId !== bookFileId) || (anchor.bookId !== undefined && anchor.bookId !== file.bookId)) {
