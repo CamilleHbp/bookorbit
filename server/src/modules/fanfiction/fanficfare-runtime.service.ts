@@ -22,8 +22,12 @@ import { FanfictionRuntimeProgress, type FanfictionProgressSink } from './fanfic
 export type ChapterScope = { libraryId: number; userId: number; sourceId: string; restartId?: string; jobId?: string };
 
 type RuntimeRequest = {
-  operation: 'health' | 'sites' | 'recognize' | 'validate' | 'merge' | 'preview' | 'download' | 'update' | 'refresh' | 'retain_chapters';
+  operation:
+    'health' | 'sites' | 'recognize' | 'validate' | 'merge' | 'preview' | 'download' | 'update' | 'refresh' | 'retain_chapters' | 'preserve_edition';
   selectedPaths?: Record<string, string>;
+  websiteChapters?: string[];
+  recheckChapterUrls?: string[];
+  preserveInstalledEdition?: boolean;
   urls?: string[];
   url?: string;
   configuration?: string;
@@ -250,13 +254,14 @@ export class FanficfareRuntimeService {
     url: string,
     document: FanfictionConnectionDocument,
     prepare: (inputPath: string) => Promise<void>,
-    consume: (path: string, preview: FanfictionPreview, unchangedEdition?: boolean) => Promise<T>,
+    consume: (path: string, preview: FanfictionPreview, unchangedEdition?: boolean, savedEditionPreserved?: boolean) => Promise<T>,
     signal?: AbortSignal,
     saveCookies?: FanfictionCookieSink,
     reviewChanges = false,
     scope?: ChapterScope,
     reportProgress?: FanfictionProgressSink,
     candidate?: { sha256: string; preview: FanfictionPreview },
+    recheckChapterUrls?: string[],
   ): Promise<T> {
     return this.workspace(async (directory) => {
       await prepare(join(directory, 'input.epub'));
@@ -279,6 +284,8 @@ export class FanficfareRuntimeService {
           url,
           ...document,
           reviewChanges,
+          recheckChapterUrls,
+          preserveInstalledEdition: !!scope,
           checkpointJobId: scope?.jobId,
           chapterDirectory: this.chapterDirectory(scope),
           checkStatePath: scope ? join(this.chapterDirectory(scope)!, '..', 'check.json') : undefined,
@@ -290,6 +297,7 @@ export class FanficfareRuntimeService {
       )) as {
         output?: string;
         unchangedEdition?: boolean;
+        savedEditionPreserved?: boolean;
         reviewRequired?: string;
         preview?: FanfictionPreview;
       };
@@ -306,7 +314,11 @@ export class FanficfareRuntimeService {
       const output = join(directory, result.output!);
       const preview = validateFanfictionPreview(result.preview);
       const consumed =
-        result.output === 'input.epub' && result.unchangedEdition === true ? await consume(output, preview, true) : await consume(output, preview);
+        result.output === 'input.epub' && result.unchangedEdition === true
+          ? await consume(output, preview, true)
+          : result.output === 'output.epub' && result.savedEditionPreserved === true
+            ? await consume(output, preview, false, true)
+            : await consume(output, preview);
       if (
         scope &&
         result.output === 'output.epub' &&

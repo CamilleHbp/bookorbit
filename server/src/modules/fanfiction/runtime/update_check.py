@@ -24,6 +24,7 @@ class UpdateCheck:
             'updated': str(adapter.story.getMetadataRaw('dateUpdated')),
             'configuration': request.get('configuration', ''),
             'tagMatching': request.get('tagMatching'),
+            'recheckChapters': sorted(request.get('recheckChapterUrls', [])),
             'images': [hashlib.sha256(image['data']).hexdigest()
                        for image in adapter.story.img_store.get_imgs()],
         }

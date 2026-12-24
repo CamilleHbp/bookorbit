@@ -5,6 +5,7 @@ import type {
   FanfictionChapterChanges,
   FanfictionChapterDifference,
   RevisionChapter,
+  BookRevisionReason,
 } from '@bookorbit/types';
 
 import { chapterSourceId } from '../../common/utils/chapter-source-id';
@@ -129,31 +130,61 @@ export function storyUpdateSafety(
   };
 }
 
-export function chapterConflicts(previous: EpubRevisionManifest, next: EpubRevisionManifest, reviewed: FanfictionChapterConflict[] = []) {
-  const id = chapterIds(previous, next);
-  const before = previous.chapters.filter((c) => !c.generated);
-  const after = next.chapters.filter((c) => !c.generated);
-  const unique = (chapters: RevisionChapter[]) => {
-    const result = new Map<string, RevisionChapter | null>();
-    for (const chapter of chapters) {
-      const key = id(chapter);
-      if (key) result.set(key, result.has(key) ? null : chapter);
+function uniqueSourceChapters(chapters: RevisionChapter[], id = (chapter: RevisionChapter) => chapterSourceId(chapter.sourceUrl)) {
+  const result = new Map<string, RevisionChapter | null>();
+  for (const chapter of chapters) {
+    const key = !chapter.generated && id(chapter);
+    if (key) result.set(key, result.has(key) ? null : chapter);
+  }
+  return result;
+}
+
+export function localChapterEdits(revisions: { chapters: RevisionChapter[] | null; createdAt: Date; reason: BookRevisionReason }[]) {
+  const unresolved = new Set(uniqueSourceChapters(revisions[0]?.chapters ?? []).keys());
+  const edits = new Map<string, { at: number; sourceUrl: string }>();
+  let newer = uniqueSourceChapters(revisions[0]?.chapters ?? []);
+  for (const [index, olderRevision] of revisions.slice(1).entries()) {
+    if (!unresolved.size || !olderRevision.chapters) break;
+    const revision = revisions[index];
+    const older = uniqueSourceChapters(olderRevision.chapters);
+    for (const key of unresolved) {
+      const current = newer.get(key);
+      const previous = older.get(key);
+      if (current && previous) {
+        const sameText =
+          current.bodyHash && previous.bodyHash ? current.bodyHash === previous.bodyHash : comparisonHash(current) === comparisonHash(previous);
+        if (sameText && current.illustrationHash === previous.illustrationHash) continue;
+      }
+      unresolved.delete(key);
+      if (current?.sourceUrl && previous && revision.reason !== 'fanficfare' && revision.reason !== 'baseline')
+        edits.set(key, { at: revision.createdAt.getTime(), sourceUrl: current.sourceUrl });
     }
-    return result;
-  };
-  const saved = unique(before);
+    newer = older;
+  }
+  return edits;
+}
+
+export function chapterConflicts(
+  previous: EpubRevisionManifest,
+  next: EpubRevisionManifest,
+  edits: ReadonlyMap<string, { at: number }>,
+  reviewed: FanfictionChapterConflict[] = [],
+) {
+  const id = chapterIds(previous, next);
+  const saved = uniqueSourceChapters(previous.chapters, id);
   const decisions = new Map(reviewed.map((c) => [c.key, c.decision]));
   const conflicts: FanfictionChapterConflict[] = [];
-  for (const [identity, incoming] of unique(after)) {
+  for (const [identity, incoming] of uniqueSourceChapters(next.chapters, id)) {
     const old = saved.get(identity);
-    if (!old || !incoming || !incoming.sourceUrl) continue;
+    const edit = edits.get(identity);
+    if (!old || !incoming?.sourceUrl || !edit || !incoming.sourceModifiedAt || incoming.sourceModifiedAt <= edit.at) continue;
     const oldHash = old.bodyHash ?? comparisonHash(old),
       newHash = incoming.bodyHash ?? comparisonHash(incoming);
     const savedLength = old.bodyLength ?? old.length,
       websiteLength = incoming.bodyLength ?? incoming.length;
-    if ((oldHash === newHash && old.illustrationHash === incoming.illustrationHash) || websiteLength > savedLength) continue;
+    if (oldHash === newHash && old.illustrationHash === incoming.illustrationHash) continue;
     const key = createHash('sha256')
-      .update(JSON.stringify([identity, oldHash, newHash, old.illustrationHash, incoming.illustrationHash]))
+      .update(JSON.stringify([identity, oldHash, newHash, old.illustrationHash, incoming.illustrationHash, edit.at]))
       .digest('hex');
     conflicts.push({
       key,

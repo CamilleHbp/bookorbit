@@ -3,7 +3,8 @@ import io
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from safe_transport import ConfigurationError, PolicyError, validate_url
+from chapter_dates import chapter_edit_date, page_identity
+from safe_transport import BrowserVerification, ConfigurationError, PolicyError, validate_url
 
 SAFE_OPTIONS = frozenset('''
 use_flaresolverr_proxy username password is_adult user_agent include_images include_titlepage include_tocpage
@@ -114,7 +115,7 @@ def make_configuration(url, ini, transport):
     from fanficfare.fetchers.base_fetcher import Fetcher, FetcherResponse
     from fanficfare.fetchers import SleepDecorator
 
-    royalroad = validate_url(url)[1].removeprefix('www.') == 'royalroad.com'
+    royalroad = validate_url(url)[1].removeprefix('www.') in ('royalroad.com', 'royalroadl.com')
 
     class ControlledFetcher(Fetcher):
         def get_cookiejar(self, filename=None, mozilla=False):
@@ -132,10 +133,26 @@ def make_configuration(url, ini, transport):
             status, content, redirected = transport.request(method, url, parameters, headers)
             if status >= 400:
                 raise exceptions.HTTPErrorFFF(url, status, 'Source request failed', content)
+            if royalroad and validate_url(redirected)[1].removeprefix('www.') == 'royalroad.com':
+                if b'id="anubis_challenge"' in content or b"<title>Making sure you're not a bot" in content:
+                    raise BrowserVerification('Royal Road requires browser verification')
+                requested_path = urlsplit(url).path.lower()
+                final_path = urlsplit(redirected).path.lower()
+                if (method == 'POST' and requested_path == final_path == '/account/login' and
+                        b'cf-turnstile-response' in content and b'g-recaptcha-response' in content):
+                    raise BrowserVerification('Royal Road returned a sign-in form that requires browser verification')
+                if requested_path.startswith('/fiction/') and final_path == '/account/login':
+                    raise exceptions.FailedToLogin(url, 'Royal Road requires a signed-in session for this story')
+            watched = configuration.chapter_date_url
+            if watched and method == 'GET' and page_identity(watched) == page_identity(url):
+                configuration.chapter_modified_at = chapter_edit_date(content, watched, redirected)
             check_storiesonline_notice(redirected, content)
             return FetcherResponse(content, redirected)
 
     class ControlledConfiguration(Configuration):
+        chapter_date_url = None
+        chapter_modified_at = None
+
         def get_config(self, sections, key, default=''):
             if key in ('username', 'password'):
                 # Credentials are literal input, not INI templates or booleans.

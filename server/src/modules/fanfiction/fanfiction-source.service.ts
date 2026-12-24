@@ -305,6 +305,26 @@ export class FanfictionSourceService {
     });
   }
 
+  async savedChapterDecisions(job: Job) {
+    const jobs = schema.fanfictionJobs;
+    const rows = await this.db
+      .select({ chapters: sql<NonNullable<NonNullable<Job['result']>['contentReview']>['chapters']>`${jobs.result}->'contentReview'->'chapters'` })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.libraryId, job.libraryId),
+          eq(jobs.userId, job.userId),
+          eq(jobs.sourceId, job.sourceId!),
+          sql`${jobs.state} in ('succeeded', 'no_change')`,
+          sql`${jobs.result}->'contentReview'->>'approved' = 'true'`,
+          sql`${jobs.result}->'contentReview'->'chapters' is not null`,
+        ),
+      )
+      .orderBy(desc(jobs.updatedAt), desc(jobs.id))
+      .limit(24);
+    return rows.flatMap(({ chapters }) => chapters?.filter((chapter) => chapter.decision === 'saved') ?? []);
+  }
+
   async completeUpdate(job: Job, result: NonNullable<import('@bookorbit/types').FanfictionJob['result']>, preview?: FanfictionPreview) {
     if (preview) preview = validateFanfictionPreview(preview);
     return this.db.transaction(async (tx) => {

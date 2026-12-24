@@ -4,6 +4,7 @@ import {
   chapterConflicts,
   chapterDifferences,
   differentStory,
+  localChapterEdits,
   storyChapterChanges,
   storyUpdateSafety,
 } from './fanfiction-chapter-changes';
@@ -131,6 +132,8 @@ export class FanfictionUpdateService {
       jobId: job.id,
       restartId: job.kind === 'refresh' ? job.id : undefined,
     };
+    const edits = localChapterEdits(current.createdAt ? await this.catalog.recentChapterRevisions(fileId, job.libraryId, current.createdAt) : []);
+    const recheckChapterUrls = [...edits.values()].map(({ sourceUrl }) => sourceUrl);
     const candidate =
       job.result?.contentReview?.candidateSha256 && job.result.preview
         ? { sha256: job.result.contentReview.candidateSha256, preview: job.result.preview }
@@ -146,7 +149,7 @@ export class FanfictionUpdateService {
         await pipeline(snapshot.stream, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
         previousManifest = await this.manifests.inspect(path);
       },
-      async (path, preview, unchangedEdition) => {
+      async (path, preview, unchangedEdition, savedEditionPreserved) => {
         await access();
         if (unchangedEdition && preview.canonicalUrl === source.canonicalUrl) return finish(expected, true);
         const matches = await this.sources.sameStory(preview.canonicalUrl, source.canonicalUrl, signal);
@@ -163,7 +166,8 @@ export class FanfictionUpdateService {
           });
         if (next.chapters.some((c) => c.membershipNotice))
           throw new BadRequestException({ message: 'StoriesOnline returned a membership preview', errorCode: 'access_denied' });
-        const conflicts = chapterConflicts(previousManifest, next, job.result?.contentReview?.chapters);
+        const historical = edits.size ? await this.sources.savedChapterDecisions(job) : [];
+        const conflicts = chapterConflicts(previousManifest, next, edits, [...historical, ...(job.result?.contentReview?.chapters ?? [])]);
         if (conflicts.some((chapter) => !chapter.decision)) {
           const [savedText, websiteText] = await Promise.all([this.manifests.chapterTextReader(savedPath), this.manifests.chapterTextReader(path)]);
           for (const conflict of conflicts.slice(0, 100)) {
@@ -181,15 +185,22 @@ export class FanfictionUpdateService {
           await this.sources.recordChapterChanges(job);
           return job.result;
         }
-        const selected = conflicts.filter((chapter) => chapter.decision === 'saved');
-        if (selected.length) {
-          if (basename(path) !== 'output.epub') throw new ConflictException('Website edition is missing');
-          await this.runtime.execute(
-            { operation: 'retain_chapters', selectedPaths: Object.fromEntries(selected.map((c) => [c.savedHref, c.websiteHref])) },
-            dirname(path),
-            signal,
-          );
-          next = await this.manifests.inspect(path);
+        const publisherEdition = source.site === 'aspartanswarchronicles.com';
+        if (basename(path) === 'output.epub' && !savedEditionPreserved && !publisherEdition) {
+          const websiteChapters = conflicts.filter((chapter) => chapter.decision === 'website').map((chapter) => chapter.websiteHref);
+          const outcome = (await this.runtime.execute({ operation: 'preserve_edition', websiteChapters }, dirname(path), signal)) as {
+            preserved: 'appended' | 'unchanged' | null;
+          };
+          if (outcome.preserved === 'unchanged') {
+            next = previousManifest;
+          } else if (outcome.preserved === 'appended') {
+            next = await this.manifests.inspect(path);
+          } else {
+            throw new ConflictException({
+              message: 'The website edition could not be applied without replacing the saved EPUB.',
+              errorCode: 'chapter_lock_conflict',
+            });
+          }
         }
         const safety = storyUpdateSafety(previousManifest, next);
         const removedPlaceholder =
@@ -201,7 +212,6 @@ export class FanfictionUpdateService {
           !safety.inserted &&
           !safety.removed &&
           previousManifest.contentHash === next.contentHash &&
-          current.metadataHash === next.metadataHash &&
           current.coverHash === next.coverHash
         ) {
           await this.revisions.observeFile(fileId, {});
@@ -235,6 +245,7 @@ export class FanfictionUpdateService {
       scope,
       reportProgress,
       candidate,
+      recheckChapterUrls,
     );
   }
 }

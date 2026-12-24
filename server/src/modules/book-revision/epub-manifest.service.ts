@@ -134,6 +134,7 @@ export class EpubManifestService {
       const html = (await read(href)).toString();
       const $ = load(html);
       const sourceUrl = $('meta[name="chapterurl"]').first().attr('content') ?? $('a.chapterurl').first().attr('href');
+      const sourceModifiedAt = sourceUrl ? Number(/<!-- bookorbit:source-modified:(\d{10}) -->/.exec(html)?.[1]) * 1000 : NaN;
       const emptyFictionHome =
         fanficfare &&
         /^https:\/\/fiction\.live\/api\/anonkun\/chapters\/[\w-]+\/\d+\/\d+\/?$/.test(sourceUrl ?? '') &&
@@ -195,6 +196,7 @@ export class EpubManifestService {
         title,
         ...(sourceUrl && sourceUrl.length <= 2048 && /^https?:\/\//i.test(sourceUrl) ? { sourceUrl } : {}),
         textHash,
+        ...(Number.isFinite(sourceModifiedAt) && sourceModifiedAt <= Date.now() ? { sourceModifiedAt } : {}),
         ...(comparisonHash && comparisonHash !== textHash ? { comparisonHash } : {}),
         ...(membershipNotice ? { membershipNotice: true } : {}),
         ...(bodyText !== undefined ? { bodyHash: digest(bodyText), bodyLength: scalarLength(bodyText) } : {}),

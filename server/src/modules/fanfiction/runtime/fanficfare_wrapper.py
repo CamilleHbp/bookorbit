@@ -8,6 +8,8 @@ if __name__ == '__main__':
     from worker_parent import bind_to_parent
     bind_to_parent()
 
+from append_epub import append_chapters, source_identity
+from chapter_dates import install_chapter_edit_dates
 from story_spool import StorySpool
 from chapter_store import ChapterDownloadYield, recover_chapters
 from chapter_locks import chapters as indexed_chapters, preserve_chapter_locks
@@ -164,7 +166,7 @@ def recognize_urls(urls):
 def limits(operation):
     resource.setrlimit(resource.RLIMIT_CPU, (600, 600))
     resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
-    if operation not in ('download', 'update', 'refresh', 'retain_chapters'):
+    if operation not in ('download', 'update', 'refresh', 'retain_chapters', 'preserve_edition'):
         resource.setrlimit(resource.RLIMIT_FSIZE, (NEW_EPUB_LIMIT, NEW_EPUB_LIMIT))
         if sys.platform == 'linux':
             resource.setrlimit(resource.RLIMIT_AS, (1024 * 1024 * 1024, 1024 * 1024 * 1024))
@@ -347,6 +349,8 @@ def run(request, save_cookies=None, report_progress=lambda progress: None):
     if operation == 'retain_chapters':
         paths = request['selectedPaths']
         return {'retained': preserve_chapter_locks('input.epub', 'output.epub', selected_paths=paths)}
+    if operation == 'preserve_edition':
+        return {'preserved': append_chapters('input.epub', 'output.epub', replacements=request.get('websiteChapters', []))}
     if operation == 'sites':
         return {'version': actual, 'sites': website_catalog()}
     if operation == 'recognize':
@@ -373,6 +377,22 @@ def run(request, save_cookies=None, report_progress=lambda progress: None):
             return run_story(request, transport, operation, url, ini, save_cookies, report_progress, StorySpool(spool) if spool else None)
     finally:
         transport.close()
+
+
+def read_royal_road_metadata(adapter, get_cover):
+    # Public stories do not require a login POST. Keep the saved cookies on
+    # every request and only submit credentials if the story itself asks.
+    login = adapter.performLogin
+    adapter.performLogin = lambda: None
+    try:
+        try:
+            return adapter.getStoryMetadataOnly(get_cover=get_cover)
+        except Exception as error:
+            if failure_code(error) != 'authentication_required' or not adapter.getConfig('password', ''):
+                raise
+    finally:
+        adapter.performLogin = login
+    return adapter.getStoryMetadataOnly(get_cover=get_cover)
 
 
 def run_story(request, transport, operation, url, ini, save_cookies, report_progress, spool=None):
@@ -415,7 +435,8 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     # FanFicFare caches metadata, so the writer cannot fetch a skipped cover later.
     get_cover = operation in ('download', 'update', 'refresh')
     try:
-        story = adapter.getStoryMetadataOnly(get_cover=get_cover)
+        story = (read_royal_road_metadata(adapter, get_cover) if adapter.getSiteDomain() == 'www.royalroad.com'
+                 else adapter.getStoryMetadataOnly(get_cover=get_cover))
     except Exception as error:
         if (adapter.getSiteDomain() != 'www.fanfiction.net' or
                 failure_code(error) != 'authentication_required' or not adapter.getConfig('username', '')):
@@ -448,11 +469,15 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     separate_story_url = adapter.getSiteDomain() in ('fiction.live', 'www.royalroad.com')
     # Keep the existing internal URL for saved verification and download checkpoints.
     checkpoint_url = story_identity(adapter) if separate_story_url else canonical
+    recheck = {source_identity(link) for link in request.get('recheckChapterUrls', [])}
+    if recheck or operation == 'refresh':
+        install_chapter_edit_dates(adapter, recheck if operation == 'update' else None)
     check = UpdateCheck(request, adapter, {**preview, 'canonicalUrl': checkpoint_url})
     if operation == 'update' and check.unchanged():
         progress.emit({'stage': 'validating', 'completedChapters': chapter_count, 'totalChapters': chapter_count})
         return finish({'preview': preview, 'output': 'input.epub'})
     retained_locks = set()
+    reusable = set()
     if operation in ('update', 'refresh'):
         from fanficfare.epubutils import get_update_data
         # Stock installations can still read EPUBs without the packaged streaming patch.
@@ -483,6 +508,12 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
                 adapter.oldchaptersmap.pop(saved_placeholder, None)
                 if not adapter.oldchaptersmap:
                     adapter.oldchapters = None
+            if request.get('checkStatePath'):
+                reusable = set(adapter.oldchaptersmap)
+                for link in reusable:
+                    if source_identity(link) in recheck:
+                        adapter.oldchaptersmap.pop(link)
+                retained_locks = {key for key in retained_locks if source_identity(key[0]) not in recheck}
         del old
         import gc
         gc.collect()
@@ -509,14 +540,27 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
         os.fsync(output.fileno())
     progress.emit({'stage': 'validating', 'completedChapters': chapter_count, 'totalChapters': chapter_count})
     validate_epub('output.epub', LIBRARY_EPUB_LIMIT if operation in ('update', 'refresh') else NEW_EPUB_LIMIT)
+    saved_edition_preserved = False
     if operation in ('update', 'refresh'):
-        prepare_update('input.epub', 'output.epub')
-        preserve_chapter_locks('input.epub', 'output.epub', retained_locks)
+        if request.get('preserveInstalledEdition') and operation == 'update' and reusable and not recheck:
+            def normalize(chapter_url):
+                return adapter.normalize_chapterurl(chapter_url).replace('http://', 'https://', 1)
+
+            appended = append_chapters('input.epub', 'output.epub', normalize, {normalize(link) for link in reusable})
+            if appended == 'unchanged':
+                check.save('input.epub')
+                return finish({'preview': preview, 'output': 'input.epub'})
+            saved_edition_preserved = appended == 'appended'
+        if not saved_edition_preserved:
+            prepare_update('input.epub', 'output.epub')
+            if not request.get('preserveInstalledEdition'):
+                preserve_chapter_locks('input.epub', 'output.epub', retained_locks)
         preserve_policy('input.epub', 'output.epub', continuation)
         if continuation is not None:
             validate_output('output.epub', continuation_chapters)
     check.save('output.epub')
-    return finish({'preview': matched_preview(adapter.story, story_preview(adapter, adapter.story, url)), 'output': 'output.epub'})
+    return finish({'preview': matched_preview(adapter.story, story_preview(adapter, adapter.story, url)),
+                   'output': 'output.epub', 'savedEditionPreserved': saved_edition_preserved})
 
 
 def execute_request(request, report_progress=lambda progress: None):

@@ -1,0 +1,62 @@
+import tempfile
+import unittest
+from pathlib import Path
+from zipfile import ZipFile
+
+from append_epub import append_chapters
+
+
+class AppendEpubTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.old = Path(folder.name) / 'input.epub'
+        self.new = Path(folder.name) / 'output.epub'
+
+    def write(self, path, text, count):
+        manifest = '<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="css.css" media-type="text/css"/>'
+        spine = ''
+        toc = ''
+        with ZipFile(path, 'w') as archive:
+            archive.writestr('mimetype', 'application/epub+zip')
+            archive.writestr('META-INF/container.xml', '<container><rootfile full-path="package.opf"/></container>')
+            archive.writestr('css.css', f'p {{ color: {text}; }}')
+            for n in range(1, count + 1):
+                name = f'OPS/file{n:04d}.xhtml'
+                manifest += f'<item id="c{n}" href="{name}" media-type="application/xhtml+xml"/>'
+                spine += f'<itemref idref="c{n}"/>'
+                toc += f'<navPoint id="c{n}" playOrder="{n}"><navLabel><text>Chapter {n}</text></navLabel><content src="{name}"/></navPoint>'
+                backlink = '<a href="file0001.xhtml#repair">First</a>' if n > 1 else ''
+                archive.writestr(name, f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {n}</title>'
+                                 f'<meta name="chapterurl" content="https://example.org/{n}"/><meta name="chaptertitle" content="Chapter {n}"/>'
+                                 f'<link rel="stylesheet" href="../css.css"/></head><body><p id="repair">{text}</p>{backlink}</body></html>')
+            archive.writestr('package.opf', f'<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata><meta name="local" content="{text}"/></metadata>'
+                             f'<manifest>{manifest}</manifest><spine toc="toc">{spine}</spine></package>')
+            archive.writestr('toc.ncx', f'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>{toc}</navMap></ncx>')
+
+    def test_append_and_repeat_preserves_existing_markup_resources_and_links(self):
+        self.write(self.old, 'green', 1)
+        self.write(self.new, 'blue', 2)
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.old) as original, ZipFile(self.new) as archive:
+            self.assertEqual(archive.read('OPS/file0001.xhtml'), original.read('OPS/file0001.xhtml'))
+            self.assertEqual(archive.read('css.css'), original.read('css.css'))
+            self.assertIn(b'content="green"', archive.read('package.opf'))
+            self.assertIn(b'bookorbit-updates/file0002.xhtml', archive.read('toc.ncx'))
+            self.assertIn(b'../OPS/file0001.xhtml#repair', archive.read('bookorbit-updates/file0002.xhtml'))
+        self.new.replace(self.old)
+        self.write(self.new, 'red', 3)
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as archive:
+            self.assertIn(b'blue', archive.read('bookorbit-updates/file0002.xhtml'))
+            self.assertIn(b'red', archive.read('bookorbit-updates/file0003.xhtml'))
+
+    def test_older_or_undated_difference_keeps_archive_and_approved_change_is_scoped(self):
+        self.write(self.old, 'green', 2)
+        self.write(self.new, 'blue', 2)
+        self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+        self.assertEqual(append_chapters(self.old, self.new, replacements=['OPS/file0001.xhtml']), 'appended')
+        with ZipFile(self.new) as archive:
+            self.assertIn(b'blue', archive.read('OPS/file0001.xhtml'))
+            self.assertIn(b'green', archive.read('OPS/file0002.xhtml'))
+            self.assertIn(b'green', archive.read('css.css'))
