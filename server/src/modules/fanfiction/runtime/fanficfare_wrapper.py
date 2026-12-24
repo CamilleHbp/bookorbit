@@ -375,6 +375,22 @@ def run(request, save_cookies=None, report_progress=lambda progress: None):
         transport.close()
 
 
+def read_royal_road_metadata(adapter, get_cover):
+    # Public stories do not require a login POST. Keep the saved cookies on
+    # every request and only submit credentials if the story itself asks.
+    login = adapter.performLogin
+    adapter.performLogin = lambda: None
+    try:
+        try:
+            return adapter.getStoryMetadataOnly(get_cover=get_cover)
+        except Exception as error:
+            if failure_code(error) != 'authentication_required' or not adapter.getConfig('password', ''):
+                raise
+    finally:
+        adapter.performLogin = login
+    return adapter.getStoryMetadataOnly(get_cover=get_cover)
+
+
 def run_story(request, transport, operation, url, ini, save_cookies, report_progress, spool=None):
     from fanficfare import adapters, writers
     progress = ProgressReporter(report_progress)
@@ -415,7 +431,8 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     # FanFicFare caches metadata, so the writer cannot fetch a skipped cover later.
     get_cover = operation in ('download', 'update', 'refresh')
     try:
-        story = adapter.getStoryMetadataOnly(get_cover=get_cover)
+        story = (read_royal_road_metadata(adapter, get_cover) if adapter.getSiteDomain() == 'www.royalroad.com'
+                 else adapter.getStoryMetadataOnly(get_cover=get_cover))
     except Exception as error:
         if (adapter.getSiteDomain() != 'www.fanfiction.net' or
                 failure_code(error) != 'authentication_required' or not adapter.getConfig('username', '')):
