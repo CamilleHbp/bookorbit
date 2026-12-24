@@ -153,7 +153,8 @@ export class FanfictionUpdateService {
         await access();
         if (unchangedEdition && preview.canonicalUrl === source.canonicalUrl) return finish(expected, true);
         const matches = await this.sources.sameStory(preview.canonicalUrl, source.canonicalUrl, signal);
-        if (!matches || (source.updatePolicy !== 'safe' && preview.chapterCount < source.chapterCount))
+        const publisherEdition = source.site === 'aspartanswarchronicles.com';
+        if (!matches || (publisherEdition && source.updatePolicy !== 'safe' && preview.chapterCount < source.chapterCount))
           throw new BadRequestException({
             message: 'The downloaded story does not match the saved source or chapter count',
             errorCode: !matches ? 'source_identity_mismatch' : 'source_chapter_reduction',
@@ -185,7 +186,6 @@ export class FanfictionUpdateService {
           await this.sources.recordChapterChanges(job);
           return job.result;
         }
-        const publisherEdition = source.site === 'aspartanswarchronicles.com';
         if (basename(path) === 'output.epub' && !savedEditionPreserved && !publisherEdition) {
           const websiteChapters = conflicts.filter((chapter) => chapter.decision === 'website').map((chapter) => chapter.websiteHref);
           const outcome = (await this.runtime.execute({ operation: 'preserve_edition', websiteChapters }, dirname(path), signal)) as {
@@ -201,6 +201,10 @@ export class FanfictionUpdateService {
               errorCode: 'chapter_lock_conflict',
             });
           }
+        }
+        if (!publisherEdition) {
+          const installedCount = next.chapters.filter((chapter) => !chapter.generated && chapter.sourceUrl).length;
+          if (installedCount > preview.chapterCount) preview = { ...preview, chapterCount: installedCount };
         }
         const safety = storyUpdateSafety(previousManifest, next);
         const removedPlaceholder =
