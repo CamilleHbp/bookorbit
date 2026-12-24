@@ -186,7 +186,7 @@ class ConfigurationTest(unittest.TestCase):
             finally:
                 os.chdir(original)
 
-    def test_source_covers_are_embedded_on_download_update_and_refresh(self):
+    def test_source_cover_downloaded_once_and_retained_on_update_and_refresh(self):
         from io import BytesIO
         from PIL import Image
         from fanficfare.adapters.adapter_test1 import TestSiteAdapter
@@ -220,13 +220,13 @@ class ConfigurationTest(unittest.TestCase):
                         with ZipFile('output.epub') as archive:
                             opf = next(name for name in archive.namelist() if name.endswith('.opf'))
                             self.assertIn(b'name="cover"', archive.read(opf))
-                            cover = next(name for name in archive.namelist() if '/cover.' in name)
+                            cover = next(name for name in archive.namelist() if name.endswith("/cover.webp"))
                             with Image.open(BytesIO(archive.read(cover))) as embedded:
                                 self.assertEqual(embedded.size, (120, 160))
                                 self.assertEqual(embedded.format, 'WEBP')
                             self.assertIn(b'image/webp', archive.read(opf))
                         Path('output.epub').replace('input.epub')
-                self.assertEqual(len(fetched), 3)
+                self.assertEqual(len(fetched), 1)
             finally:
                 os.chdir(original)
 
