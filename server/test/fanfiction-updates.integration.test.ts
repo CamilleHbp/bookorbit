@@ -24,7 +24,7 @@ import { ManagedMetadataService } from '../src/modules/metadata/managed-metadata
 import { RevisionCoordinationService } from '../src/modules/book-revision/revision-coordination.service';
 import 'reflect-metadata';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { randomUUID, createHash } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -100,6 +100,7 @@ describe.skipIf(!configPath)('managed story updates with durable revisions', () 
     tags: ['Source tag'],
   };
   const runtime = {
+    validateUpdate: vi.fn<FanficfareRuntimeService['validateUpdate']>().mockResolvedValue(undefined),
     recognize: vi.fn((urls: string[]) => Promise.resolve(urls.map((canonicalUrl) => ({ recognized: true, canonicalUrl })))),
     update: vi.fn(
       async <T>(
@@ -269,6 +270,7 @@ describe.skipIf(!configPath)('managed story updates with durable revisions', () 
   afterEach(async () => {
     vi.restoreAllMocks();
     runtime.update.mockClear();
+    runtime.validateUpdate.mockReset().mockResolvedValue(undefined);
     authorize.mockClear();
     const artifacts = await db.select().from(schema.bookDockManagedUploads).where(eq(schema.bookDockManagedUploads.userId, user.id)).limit(128);
     for (const artifact of artifacts) await module.get(BookDockManagedUploadService).discard(artifact.id, user.id, artifact.ownerKey ?? undefined);
@@ -825,6 +827,21 @@ describe.skipIf(!configPath)('managed story updates with durable revisions', () 
     expect(await readFile(unexpected, 'utf8')).toBe('preserve unexpected files');
     await rm(unexpected);
   }, 60_000);
+  it('keeps the installed revision and never stages an update rejected by EPUBCheck', async () => {
+    const original = await readFile(target);
+    const catalog = module.get(RevisionCatalogService);
+    const current = await catalog.current(fileId, libraryId);
+    const job = await claim();
+    const signal = new AbortController().signal;
+    const invalid = new BadRequestException({ errorCode: 'invalid_epub' });
+    runtime.validateUpdate.mockRejectedValueOnce(invalid);
+
+    await expect(updates.run(job, document, authorize, signal)).rejects.toBe(invalid);
+    expect(runtime.validateUpdate).toHaveBeenCalledExactlyOnceWith(output, signal);
+    expect(await readFile(target)).toEqual(original);
+    expect((await catalog.current(fileId, libraryId)).id).toBe(current.id);
+    expect(await db.select().from(schema.revisionPublications).where(eq(schema.revisionPublications.ownerKey, job.id))).toHaveLength(0);
+  }, 60_000);
   it('updates the existing file, retains rollback bytes, and resumes a lost job completion without fetching twice', async () => {
     const original = await readFile(target);
     const [manual] = await db
@@ -837,6 +854,7 @@ describe.skipIf(!configPath)('managed story updates with durable revisions', () 
     expect((await jobs.list(libraryId, { sourceId: randomUUID(), activeOnly: 'true', limit: 1 }, user)).items).toEqual([]);
     const result = await run(job);
     expect(result).toMatchObject({ bookFileId: fileId, sourceId: source.id, noChange: false });
+    expect(runtime.validateUpdate).toHaveBeenCalledExactlyOnceWith(output, expect.any(AbortSignal));
     expect(await readFile(target)).toEqual(await readFile(output));
     expect((await db.select().from(schema.bookMetadata).where(eq(schema.bookMetadata.bookId, source.bookId!)))[0].title).toBe(preview.title);
     const history = await db.select().from(schema.bookFileRevisions).where(eq(schema.bookFileRevisions.bookFileId, fileId));
