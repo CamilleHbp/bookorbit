@@ -86,7 +86,14 @@ def prepare_update(previous, output):
         staged = Path(directory) / 'checked.epub'
         with ZipFile(output) as src, ZipFile(staged, 'w', compression=ZIP_DEFLATED) as dst:
             path, doc = package(src)
-            art = saved_cover(previous) if cover(doc) is None else None
+            previous_art = saved_cover(previous)
+            incoming = cover(doc)
+            art = previous_art if incoming is None else None
+            replace_path = None
+            if previous_art and incoming is not None:
+                if incoming.getAttribute('media-type') != previous_art[0]:
+                    raise EpubPolicyError('Website cover format conflicts with saved artwork')
+                replace_path = posixpath.normpath(posixpath.join(posixpath.dirname(path), unquote(incoming.getAttribute('href'))))
             dst.writestr('mimetype', b'application/epub+zip', compress_type=0)
             if art:
                 name = posixpath.join(posixpath.dirname(path), attach_cover(doc, art[0]))
@@ -97,11 +104,15 @@ def prepare_update(previous, output):
                 if entry.filename == 'mimetype':
                     continue
                 data = src.read(entry)
-                if entry.filename == path and art:
+                if entry.filename == replace_path:
+                    data = previous_art[1]
+                elif entry.filename == path and art:
                     data = doc.toxml(encoding='utf-8')
                 elif doc.documentElement.getAttribute('version').startswith('2') and re.fullmatch(r'OEBPS/file\d+\.xhtml', entry.filename):
                     if b'bookorbit:chapter-lock' not in data:
                         data = normalize_chapter(data)
                 dst.writestr(entry.filename, data)
         validate_epub(staged, LIBRARY_EPUB_LIMIT)
+        if previous_art and saved_cover(staged) != previous_art:
+            raise EpubPolicyError('Saved artwork changed during update')
         os.replace(staged, output)

@@ -13,7 +13,7 @@ from chapter_store import ChapterDownloadYield, recover_chapters
 from chapter_locks import chapters as indexed_chapters, preserve_chapter_locks
 from chapter_floor import read_policy, apply_policy, preserve_policy, validate_output
 from update_check import UpdateCheck
-from update_epub import prepare_update
+from update_epub import prepare_update, saved_cover
 import publisher_edition
 from tag_matching import install as install_tag_matching, matched_preview
 
@@ -399,6 +399,13 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     if operation in ('download', 'update', 'refresh'):
         if not configuration.has_section('overrides'):
             configuration.add_section('overrides')
+        keep_art = False
+        if operation in ('update', 'refresh'):
+            validate_epub('input.epub', LIBRARY_EPUB_LIMIT)
+            keep_art = saved_cover('input.epub') is not None
+        if keep_art:
+            configuration.set('overrides', 'use_old_cover', 'true')
+            configuration.set('overrides', 'never_make_cover', 'true')
         for option in ('always_reload_first_chapter', 'continue_on_chapter_error'):
             configuration.set('overrides', option, 'false')
         configuration.set('overrides', 'update_check_recent_chapters', '0')
@@ -448,7 +455,6 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     retained_locks = set()
     if operation in ('update', 'refresh'):
         from fanficfare.epubutils import get_update_data
-        validate_epub('input.epub', LIBRARY_EPUB_LIMIT)
         # Stock installations can still read EPUBs without the packaged streaming patch.
         options = {'spool': spool} if hasattr(story, 'iterChapters') and spool else {}
         old = get_update_data('input.epub', **options)
@@ -459,6 +465,8 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
             if (not previous.get('recognized') or not current.get('recognized') or previous['site'] != current['site'] or
                     previous.get('identityUrl', previous['canonicalUrl']) != current.get('identityUrl', current['canonicalUrl'])):
                 return finish({'reviewRequired': 'identity_mismatch', 'preview': preview})
+        if operation == 'refresh' and keep_art:
+            adapter.oldcover = old[4]
         saved_placeholder = empty_saved_home_url(adapter, old[7])
         if empty_home and empty_home == saved_placeholder:
             previous_count -= 1
