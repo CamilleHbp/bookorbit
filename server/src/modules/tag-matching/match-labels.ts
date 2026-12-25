@@ -19,9 +19,15 @@ export function needsFandomReview(labels: IncomingLabel[], suppressed: IncomingL
 
 /** Resolve only approved aliases. Raw labels never become canonical entities here. */
 export function matchLabels(source: string, labels: IncomingLabel[], rules: LabelRule[]): LabelResolution {
+  const shared = new Map<string, LabelRule>();
   const general = new Map<string, LabelRule>();
   const specific = new Map<string, LabelRule>();
   for (const rule of rules) {
+    if (rule.field === 'tags' || rule.field === 'genres') {
+      const key = labelKey(rule.value);
+      if (rule.source === null || !shared.has(key)) shared.set(key, rule);
+      continue;
+    }
     const key = JSON.stringify([rule.field, labelKey(rule.value)]);
     if (rule.source === null) general.set(key, rule);
     else if (rule.source === source) specific.set(key, rule);
@@ -39,7 +45,7 @@ export function matchLabels(source: string, labels: IncomingLabel[], rules: Labe
     const value = labelKey(label.value);
     if (!value) continue;
     const key = JSON.stringify([label.field, value]);
-    const rule = specific.get(key) ?? general.get(key);
+    const rule = label.field === 'genres' || label.field === 'tags' ? shared.get(value) : (specific.get(key) ?? general.get(key));
     if (
       label.field === 'characters' ||
       (label.field === 'relationships' && !broadRelationships.has(value)) ||

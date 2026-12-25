@@ -174,7 +174,7 @@ describe.skipIf(!configPath)('persistent tag matching', () => {
       db.transaction((tx) => matching.importLegacyRules(tx, { ...user, isSuperuser: false, permissions: [] }, 'site.test', legacy)),
     ).rejects.toThrow('permission');
   });
-  it('keeps fanfiction genres manual across sync, retries, and reapplication previews', async () => {
+  it('matches fanfiction genres across sync, retries, and reapplication previews', async () => {
     await save('tags', 'remote', [
       { field: 'tags', id: tagId },
       { field: 'genres', id: genreId },
@@ -188,18 +188,18 @@ describe.skipIf(!configPath)('persistent tag matching', () => {
       { field: 'genres', value: 'unknown genre' },
     ];
     const input = { source: 'file', sourceKey: 'fanfiction:test', labels };
-    expect(await matching.preview(libraryId, input)).toMatchObject({ tags: [tagName], genres: [], pending: [] });
+    expect(await matching.preview(libraryId, input)).toMatchObject({ tags: [tagName], genres: [genreName], pending: [labels[2]] });
     for (let retry = 0; retry < 2; retry++) await db.transaction((tx) => matching.sync(tx, bookId, input, { overrideFields: ['genres'] }));
     expect((await genres()).map((row) => row.genreId)).toEqual([genreId]);
     expect((await tags()).map((row) => row.tagId)).toEqual([tagId]);
     const own = await management.own(user);
     expect(
       await db.transaction((tx) => matching.resolve(tx, own!.id, 'file', [{ field: 'genres', value: 'source genre' }], 'fanfiction:test')),
-    ).toMatchObject({ targets: [], pending: [] });
+    ).toMatchObject({ targets: [{ field: 'tags', id: tagId }], pending: [] });
     const jobs = module.get(TagMatchingJobsService);
     const preview = await jobs.create(user, ['genres']);
     await jobs.advance(user, preview.id);
-    expect((await jobs.items(user, preview.id, 1, 25)).items[0].change).toMatchObject({ addedGenres: [], removedGenres: [], unresolved: 0 });
+    expect((await jobs.items(user, preview.id, 1, 25)).items[0].change).toMatchObject({ addedGenres: [], removedGenres: [], unresolved: 1 });
   });
   it('requires a concrete preview and applies only the approved change', async () => {
     await sync([{ field: 'tags', value: 'remote' }]);

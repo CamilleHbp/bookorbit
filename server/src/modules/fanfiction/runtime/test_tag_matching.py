@@ -41,8 +41,8 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(result['pendingLabelCount'], 0)
 
     def test_ignore_and_deleted_override(self):
-        labels = [{'field': 'tags', 'value': 'old'}]
-        override = {'source': 'ao3', 'field': 'tags', 'value': 'old', 'targets': []}
+        labels = [{'field': 'warnings', 'value': 'old'}]
+        override = {'source': 'ao3', 'field': 'warnings', 'value': 'old', 'targets': []}
         self.assertEqual(resolve('ao3', labels, self.rules + [override])['pendingLabelCount'], 0)
         self.assertEqual(resolve('ao3', labels, self.rules + [{**override, 'unresolved': True}])['pendingLabelCount'], 1)
 
@@ -67,7 +67,7 @@ class MatchingTests(unittest.TestCase):
         self.assertEqual(result['categories']['characters'], [])
         self.assertEqual(resolve('ao3', labels, [rule, {**rule, 'source': 'ao3', 'targets': []}])['tags'], [])
 
-    def test_writer_omits_genre_destinations_and_keeps_approved_tags(self):
+    def test_writer_includes_genre_destinations_and_keeps_approved_tags(self):
         class Story:
             def getSubjectTags(self): return ['source genre']
             def getList(self, name): return []
@@ -77,10 +77,10 @@ class MatchingTests(unittest.TestCase):
             {'source': None, 'field': 'tags', 'value': 'source genre', 'targets': [
                 {'field': 'tags', 'name': 'approved.tag'}, {'field': 'genres', 'name': 'Approved genre'}]},
         ]})
-        self.assertEqual(story.getSubjectTags(), ['approved.tag'])
+        self.assertEqual(story.getSubjectTags(), ['approved.tag','Approved genre'])
         preview = matched_preview(story, {})
         self.assertEqual(preview['tags'], ['approved.tag'])
-        self.assertEqual(preview['genres'], [])
+        self.assertEqual(preview['genres'], ['Approved genre'])
 
     def test_writer_and_preview_share_final_subjects_after_metadata_changes(self):
         class Story:

@@ -66,7 +66,7 @@ export class FanfictionImportService {
             description: incoming.description,
             authors: incoming.authors,
             tags: incoming.tags,
-            genres: [],
+            genres: incoming.genres ?? [],
           },
           approved: false,
         },

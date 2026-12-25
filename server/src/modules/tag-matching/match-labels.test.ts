@@ -21,20 +21,21 @@ describe('approved label matching', () => {
       matchLabels('ao3', labels, [{ source: null, field: 'fandoms', value: 'Original Work', targets: [{ field: 'tags', id: 7 }] }]).targets,
     ).toEqual([{ field: 'tags', id: 7 }]);
   });
-  it('normalizes whitespace and case and prefers source-specific aliases', () => {
-    expect(matchLabels('ao3', [{ field: 'tags', value: ' OLD  label ' }], rules).targets).toEqual([{ field: 'tags', id: 2 }]);
+  it('normalizes whitespace and case and shares approved aliases across sources', () => {
+    expect(matchLabels('ao3', [{ field: 'tags', value: ' OLD  label ' }], rules).targets).toEqual([{ field: 'tags', id: 1 }]);
+    expect(matchLabels('file', [{ field: 'genres', value: 'Old label' }], rules.slice(1)).targets).toEqual([{ field: 'tags', id: 2 }]);
     expect(matchLabels('file', [{ field: 'tags', value: 'Old label' }], rules).targets).toEqual([{ field: 'tags', id: 1 }]);
   });
-  it('holds unknown labels without fuzzy matching or crossing fields', () => {
+  it('holds unknown labels without fuzzy matching', () => {
     const labels = [
       { field: 'tags' as const, value: 'Old labels' },
-      { field: 'genres' as const, value: 'Old label' },
+      { field: 'genres' as const, value: 'Old labels' },
     ];
     expect(matchLabels('ao3', labels, rules)).toEqual({ targets: [], pending: labels, suppressed: [], ignored: [] });
   });
-  it('lets an explicit ignore override a general mapping', () => {
+  it('shares an explicit ignore across sources', () => {
     expect(
-      matchLabels('ao3', [{ field: 'tags', value: 'Old label' }], [...rules, { source: 'ao3', field: 'tags', value: 'Old label', targets: [] }]),
+      matchLabels('ao3', [{ field: 'tags', value: 'Old label' }], [{ source: 'file', field: 'genres', value: 'Old label', targets: [] }]),
     ).toEqual({ targets: [], pending: [], suppressed: [], ignored: [{ field: 'tags', value: 'Old label' }] });
   });
   it('suppresses names across fields and retains only this work’s fandoms', () => {
