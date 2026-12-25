@@ -11,6 +11,7 @@ export type TaxonomyIndexSort = (typeof TAXONOMY_INDEX_SORTS)[number];
 
 /** One row of the index, counted over the books the viewer can see in the chosen libraries. */
 export type TaxonomySummary = {
+  description?: string;
   id: number;
   name: string;
   bookCount: number;
@@ -54,6 +55,7 @@ export type TaxonomyDetail = {
 };
 
 export type TaxonomyName = {
+  description?: string;
   id: number;
   name: string;
   bookCount: number;
