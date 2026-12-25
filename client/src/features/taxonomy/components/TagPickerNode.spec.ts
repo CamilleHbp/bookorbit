@@ -24,3 +24,12 @@ it('expands without selecting and emits full paths independently at every depth'
   expect(wrapper.text()).toContain('1 selected below')
   expect(wrapper.get('button').attributes('aria-expanded')).toBe('false')
 })
+
+it('places the disclosure after the parent label and leaves no icon column on a leaf', () => {
+  const mountItem = (id: number) => mount(TagPickerNode, { props: { item: { id, name: 'fantasy', bookCount: 4 }, selected: [] } })
+  const parent = mountItem(-1)
+  expect(parent.get('label + button').attributes('aria-expanded')).toBe('false')
+  const leaf = mountItem(1)
+  expect(leaf.find('button').exists()).toBe(false)
+  expect(leaf.get('li > div').element.firstElementChild?.tagName).toBe('LABEL')
+})
