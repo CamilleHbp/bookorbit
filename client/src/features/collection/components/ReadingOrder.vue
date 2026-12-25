@@ -41,7 +41,7 @@ function startChanged() {
   <Teleport to="body">
     <dialog
       ref="panel"
-      class="fixed inset-0 m-auto max-h-[88dvh] w-[min(94vw,46rem)] rounded-xl border bg-background text-foreground shadow-xl backdrop:bg-foreground/30"
+      class="fixed inset-0 m-auto max-h-[88dvh] w-[min(94vw,46rem)] rounded-xl border bg-background text-foreground shadow-xl backdrop:bg-scrim"
       aria-labelledby="order-heading"
     >
       <header class="sticky top-0 z-10 flex items-center justify-between border-b bg-background px-5 py-4">
