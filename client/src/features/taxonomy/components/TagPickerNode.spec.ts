@@ -4,7 +4,7 @@ import type { TaxonomyPage } from '@bookorbit/types'
 import { fetchTaxonomyPage, saveTagDescription } from '../api/taxonomy'
 import TagPickerNode from './TagPickerNode.vue'
 
-vi.mock('../api/taxonomy', () => ({ saveTagDescription: vi.fn(), fetchTaxonomyPage: vi.fn<typeof fetchTaxonomyPage>() }))
+vi.mock('../api/taxonomy', () => ({ saveTagDescription: vi.fn<typeof saveTagDescription>(), fetchTaxonomyPage: vi.fn<typeof fetchTaxonomyPage>() }))
 
 it('expands without selecting and emits full paths independently at every depth', async () => {
   const request = vi.mocked(fetchTaxonomyPage)
