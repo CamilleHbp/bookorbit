@@ -41,7 +41,7 @@ function startChanged() {
   <Teleport to="body">
     <dialog
       ref="panel"
-      class="fixed inset-0 m-auto max-h-[88dvh] w-[min(94vw,46rem)] rounded-xl border bg-background text-foreground shadow-xl backdrop:bg-foreground/30"
+      class="fixed inset-0 m-auto max-h-[88dvh] w-[min(94vw,46rem)] rounded-xl border bg-background text-foreground shadow-xl backdrop:bg-scrim"
       aria-labelledby="order-heading"
     >
       <header class="sticky top-0 z-10 flex items-center justify-between border-b bg-background px-5 py-4">
@@ -98,7 +98,7 @@ function startChanged() {
         </label>
         <label>Position<input v-model.number="editing.position" type="number" step="any" min="0" required /></label>
         <p class="text-muted-foreground">Use a number between two positions to place the story between them.</p>
-        <div class="flex flex-wrap gap-2">
+        <div class="sticky bottom-0 flex flex-wrap gap-2 border-t bg-background py-3">
           <button v-if="!adding" type="button" :disabled="busy" class="mr-auto text-destructive" @click="remove">Remove step</button
           ><button type="button" :class="outlineButton" @click="cancel">Cancel</button
           ><button class="rounded-md bg-primary px-4 py-2 text-primary-foreground" :disabled="busy || !edition">Save step</button>
