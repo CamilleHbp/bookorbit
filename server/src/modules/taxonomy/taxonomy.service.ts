@@ -54,9 +54,13 @@ export class TaxonomyService {
     }
 
     const groupTags = dto.tagGrouping === 'root';
+    if (dto.tagParent && (kind !== 'tag' || !groupTags || dto.q)) {
+      throw new BadRequestException('A tag parent requires grouped tag browsing without a search.');
+    }
     const [result, genreTotal, tagTotal] = await Promise.all([
       this.repo.findPage({
         kind,
+        tagParent: dto.tagParent,
         groupTags: groupTags && kind === 'tag' && !dto.q,
         visibility,
         userId: user.id,
@@ -72,7 +76,7 @@ export class TaxonomyService {
 
     const covers = await this.repo.findCoverBookIds(
       kind,
-      result.items.map((item) => Math.abs(item.id)),
+      result.items.filter((item) => item.id > 0 && !dto.tagParent).map((item) => item.id),
       visibility,
     );
 
@@ -80,7 +84,7 @@ export class TaxonomyService {
 
     return {
       items: result.items.map((item) => {
-        const coverBookIds = covers.get(Math.abs(item.id)) ?? [];
+        const coverBookIds = covers.get(item.id) ?? [];
         return { ...item, coverBookIds, coverVersionByBookId: pickCoverVersions(coverBookIds, versions) };
       }),
       total: result.total,

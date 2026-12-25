@@ -50,7 +50,8 @@ function handleOpen() {
     @activate="handleOpen"
     @keydown.space.prevent="handleOpen"
   >
-    <div class="flex h-full min-w-0 items-center" aria-hidden="true">
+    <div v-if="item.id < 0" aria-hidden="true" />
+    <div v-else class="flex h-full min-w-0 items-center" aria-hidden="true">
       <div
         v-for="(bookId, i) in covers"
         :key="bookId ?? 'none'"

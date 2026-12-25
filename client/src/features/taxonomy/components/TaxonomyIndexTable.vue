@@ -6,6 +6,7 @@ import type { TaxonomyIndexSort, TaxonomyKind, TaxonomySummary } from '@bookorbi
 import { formatNumber } from '@/i18n/formatters'
 import type { SortDirection } from '../api/taxonomy'
 import { taxonomyLocation, type LetterGroup } from '../lib/taxonomy-text'
+import TagBranch from './TagBranch.vue'
 import TaxonomyIndexRow from './TaxonomyIndexRow.vue'
 
 /** The dense index: one row per name, sortable from its head, filed under letters when sorted by name. */
@@ -82,14 +83,12 @@ function handleOpen(id: number) {
         <span class="font-medium text-muted-foreground tabular-nums">{{ formatNumber(group.items.length) }}</span>
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </div>
-      <TaxonomyIndexRow
-        v-for="item in group.items"
-        :key="item.id"
-        :item="item"
-        :to="taxonomyLocation(kind, item, libraryId)"
-        :query="query"
-        @open="handleOpen"
-      />
+      <template v-for="item in group.items" :key="item.name">
+        <TagBranch v-if="kind === 'tag' && item.id < 0" :item="item" :library-id="libraryId" :sort="sort" :order="order" row>
+          <TaxonomyIndexRow :item="item" :to="taxonomyLocation(kind, item, libraryId)" @open="handleOpen" />
+        </TagBranch>
+        <TaxonomyIndexRow v-else :item="item" :to="taxonomyLocation(kind, item, libraryId)" :query="query" @open="handleOpen" />
+      </template>
     </template>
   </div>
 </template>

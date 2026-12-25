@@ -36,6 +36,21 @@ function makeService() {
 
 describe('TaxonomyService', () => {
   describe('findPage', () => {
+    it('restricts a branch to its selected library and rejects incompatible requests', async () => {
+      const { service, repo } = makeService();
+      const dto = { tagGrouping: 'root' as const, tagParent: 'web-serial.sf', libraryId: 2 };
+      await service.findPage('tag', reqUser(), dto);
+      expect(repo.findPage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          groupTags: true,
+          tagParent: dto.tagParent,
+          visibility: expect.objectContaining({ libraryIds: [2], contentFilters: EMPTY_CONTENT_FILTER_RULES }),
+        }),
+      );
+      await expect(service.findPage('genre', reqUser(), dto)).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.findPage('tag', reqUser(), { ...dto, q: 'a' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
     it('groups visible tags before pagination and reveals individual search hits', async () => {
       const { service, repo } = makeService();
       await service.findPage('tag', reqUser(), { tagGrouping: 'root' });
