@@ -20,6 +20,7 @@ import { BookQueryBuilder } from '../book/book-query-builder.service';
 import { BookCoverStore, pickCoverVersions } from '../book-cover-store/book-cover-store.service';
 import { LibraryService } from '../library/library.service';
 import type { ListTaxonomyDto } from './dto/list-taxonomy.dto';
+import { TagGlossary } from './tag-glossary';
 import { TaxonomyRepository, type TaxonomyEntry, type TaxonomyVisibility } from './taxonomy.repository';
 
 const SIMILAR_NAME_LIMIT = 40;
@@ -39,6 +40,7 @@ export class TaxonomyService {
     private readonly bookService: BookService,
     private readonly queryBuilder: BookQueryBuilder,
     private readonly coverStore: BookCoverStore,
+    private readonly glossary: TagGlossary,
   ) {}
 
   async findPage(kind: TaxonomyKind, user: RequestUser, dto: ListTaxonomyDto): Promise<TaxonomyPage> {
@@ -85,7 +87,8 @@ export class TaxonomyService {
     return {
       items: result.items.map((item) => {
         const coverBookIds = covers.get(item.id) ?? [];
-        return { ...item, coverBookIds, coverVersionByBookId: pickCoverVersions(coverBookIds, versions) };
+        const description = kind === 'tag' ? this.glossary.get(item.name) : undefined;
+        return { ...item, ...(description ? { description } : {}), coverBookIds, coverVersionByBookId: pickCoverVersions(coverBookIds, versions) };
       }),
       total: result.total,
       page,

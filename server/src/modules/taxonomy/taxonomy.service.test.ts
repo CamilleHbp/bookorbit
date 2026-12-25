@@ -31,7 +31,14 @@ function makeService() {
   };
   const queryBuilder = { buildWhere: vi.fn().mockReturnValue(sql`visible`) };
   const coverStore = { versionsFor: vi.fn().mockResolvedValue(new Map()) };
-  const service = new TaxonomyService(repo as never, libraryService as never, bookService as never, queryBuilder as never, coverStore as never);
+  const service = new TaxonomyService(
+    repo as never,
+    libraryService as never,
+    bookService as never,
+    queryBuilder as never,
+    coverStore as never,
+    { get: (name: string) => (name === 'fiction.game' ? 'Game mechanics drive the plot.' : undefined) } as never,
+  );
   return { service, repo, libraryService, bookService, queryBuilder, coverStore };
 }
 
@@ -44,6 +51,21 @@ describe('TaxonomyService', () => {
   });
 
   describe('findPage', () => {
+    it('attaches glossary descriptions only to visible matching tags', async () => {
+      const { service, repo } = makeService();
+      repo.findPage.mockResolvedValue({
+        items: [
+          { id: -2, name: 'fiction.game' },
+          { id: 3, name: 'other.game' },
+        ],
+        total: 2,
+      });
+      const page = await service.findPage('tag', reqUser(), { tagGrouping: 'root', tagParent: 'fiction' });
+      expect(page.items[0].description).toBe('Game mechanics drive the plot.');
+      expect(page.items[1].description).toBeUndefined();
+      expect((await service.findPage('genre', reqUser(), {})).items[0].description).toBeUndefined();
+    });
+
     it('restricts a branch to its selected library and rejects incompatible requests', async () => {
       const { service, repo } = makeService();
       const dto = { tagGrouping: 'root' as const, tagParent: 'web-serial.sf', libraryId: 2 };

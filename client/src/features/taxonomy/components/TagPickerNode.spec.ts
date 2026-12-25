@@ -32,6 +32,15 @@ it('expands without selecting and emits full paths independently at every depth'
   expect(wrapper.get('button').attributes('aria-expanded')).toBe('false')
 })
 
+it('gives the checkbox the description for its full path without a competing native title', () => {
+  const wrapper = mount(TagPickerNode, {
+    props: { item: { id: 3, name: 'fiction.game', bookCount: 1, description: 'Game mechanics drive the plot.' }, selected: [], depth: 1 },
+  })
+  const target = wrapper.get('input').attributes('aria-describedby')
+  expect(wrapper.get('label').attributes('title')).toBeUndefined()
+  expect(wrapper.get(`[id="${target}"]`).text()).toBe('Game mechanics drive the plot.')
+})
+
 it('places the disclosure after the parent label and leaves no icon column on a leaf', () => {
   const mountItem = (id: number) => mount(TagPickerNode, { props: { item: { id, name: 'fantasy', bookCount: 4 }, selected: [] } })
   const parent = mountItem(-1)
