@@ -16,6 +16,30 @@ function makeRepo() {
 }
 
 describe('TaxonomyRepository', () => {
+  it('groups the next level before pagination with a literal prefix and visible books only', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const repo = new TaxonomyRepository(drizzle({ client: { query } as never, schema }) as never);
+    await repo.findPage({
+      kind: 'tag',
+      groupTags: true,
+      tagParent: 'web_%.sf',
+      userId: 7,
+      visibility: { libraryIds: [4] },
+      page: 0,
+      size: 50,
+      sort: 'name',
+      order: 'asc',
+    });
+    const [config, args] = query.mock.calls[0];
+    expect(config.text).toContain('group by array_to_string');
+    expect(config.text).toContain('[1:3]');
+    expect(config.text).toContain('starts_with("tags"."name",');
+    expect(config.text).toContain('"books"."library_id" in');
+    expect(config.text).toContain('count(distinct "books"."id")');
+    expect(args).toContain('web_%.sf.');
+    expect(args).toContain(4);
+  });
+
   it('builds a membership clause against the junction of the requested kind', () => {
     const { repo } = makeRepo();
 

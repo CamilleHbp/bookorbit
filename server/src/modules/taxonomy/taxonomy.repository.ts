@@ -15,6 +15,13 @@ type Db = NodePgDatabase<typeof schema>;
 
 const tagRoot = sql<string>`coalesce(nullif(split_part(${tags.name}, '.', 1), ''), ${tags.name})`;
 
+function tagLevel(parent?: string): SQL<string> {
+  if (!parent) return tagRoot;
+  // A literal depth keeps SELECT, GROUP BY and ORDER BY identical in PostgreSQL.
+  const depth = sql.raw(String(parent.split('.').length + 1));
+  return sql<string>`array_to_string((string_to_array(${tags.name}, '.'))[1:${depth}], '.')`;
+}
+
 const KIND_TABLES = {
   genre: { entity: genres, junction: bookGenres, entityId: bookGenres.genreId, bookId: bookGenres.bookId },
   tag: { entity: tags, junction: bookTags, entityId: bookTags.tagId, bookId: bookTags.bookId },
@@ -61,6 +68,7 @@ export class TaxonomyRepository {
     userId: number;
     q?: string;
     groupTags?: boolean;
+    tagParent?: string;
     page: number;
     size: number;
     sort: TaxonomyIndexSort;
@@ -69,10 +77,12 @@ export class TaxonomyRepository {
     const t = KIND_TABLES[params.kind];
     const conditions = this.visibilityClauses(params.visibility);
     const grouped = params.kind === 'tag' && params.groupTags;
-    const name = grouped ? tagRoot : t.entity.name;
-    // Negative keys identify virtual groups. The absolute ID supplies a visible member for cover previews.
-    const id = grouped
-      ? sql<number>`case when bool_or(${tags.name} <> ${tagRoot}) then -min(${tags.id}) else min(${tags.id}) end`.mapWith(Number)
+    const level = grouped ? tagLevel(params.tagParent) : undefined;
+    if (level && params.tagParent) conditions.push(sql`starts_with(${tags.name}, ${params.tagParent + '.'})`);
+    const name = level ?? t.entity.name;
+    // Negative keys identify virtual groups. A visible member gives each sibling a unique key.
+    const id = level
+      ? sql<number>`case when bool_or(${tags.name} <> ${level}) then -min(${tags.id}) else min(${tags.id}) end`.mapWith(Number)
       : t.entity.id;
     if (params.q) conditions.push(accentInsensitiveIlike(t.entity.name, buildSearchPattern(params.q)));
 
@@ -100,13 +110,13 @@ export class TaxonomyRepository {
       .innerJoin(books, eq(books.id, t.bookId))
       .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, params.userId)))
       .where(and(...conditions))
-      .groupBy(...(grouped ? [tagRoot] : [t.entity.id, t.entity.name]))
-      .orderBy(...this.sortExpression(t, !!grouped, params.sort, params.order, { bookCount, readCount, libraryCount, lastAddedAt }))
+      .groupBy(...(level ? [level] : [t.entity.id, t.entity.name]))
+      .orderBy(...this.sortExpression(t, level, params.sort, params.order, { bookCount, readCount, libraryCount, lastAddedAt }))
       .limit(params.size)
       .offset(params.page * params.size);
 
     if (rows.length === 0) {
-      const totalPastEnd = params.page > 0 ? await this.countVisible(params.kind, params.visibility, params.q, grouped) : 0;
+      const totalPastEnd = params.page > 0 ? await this.countVisible(params.kind, params.visibility, params.q, grouped, params.tagParent) : 0;
       return { items: [], total: totalPastEnd };
     }
 
@@ -124,13 +134,14 @@ export class TaxonomyRepository {
     };
   }
 
-  async countVisible(kind: TaxonomyKind, visibility: TaxonomyVisibility, q?: string, groupTags = false): Promise<number> {
+  async countVisible(kind: TaxonomyKind, visibility: TaxonomyVisibility, q?: string, groupTags = false, tagParent?: string): Promise<number> {
     if (visibility.libraryIds.length === 0) return 0;
     const t = KIND_TABLES[kind];
     const conditions = this.visibilityClauses(visibility);
     const grouped = kind === 'tag' && groupTags;
+    if (grouped && tagParent) conditions.push(sql`starts_with(${tags.name}, ${tagParent + '.'})`);
     const query = this.db
-      .select({ total: sql<number>`count(distinct ${grouped ? tagRoot : t.entityId})::int` })
+      .select({ total: sql<number>`count(distinct ${grouped ? tagLevel(tagParent) : t.entityId})::int` })
       .from(t.junction)
       .innerJoin(books, eq(books.id, t.bookId))
       .$dynamic();
@@ -269,15 +280,15 @@ export class TaxonomyRepository {
 
   private sortExpression(
     t: KindTables,
-    grouped: boolean,
+    level: SQL<string> | undefined,
     sort: TaxonomyIndexSort,
     order: 'asc' | 'desc',
     exprs: { bookCount: SQL<number>; readCount: SQL<number>; libraryCount: SQL<number>; lastAddedAt: SQL<Date | null> },
   ): SQL[] {
     const dir = order === 'asc' ? asc : desc;
-    const key = grouped ? sql<string>`lower(public.bookorbit_unaccent(${tagRoot}))` : this.nameKey(t);
+    const key = level ? sql<string>`lower(public.bookorbit_unaccent(${level}))` : this.nameKey(t);
     const byName = asc(key);
-    const tie = grouped ? tagRoot : t.entity.id;
+    const tie = level ?? t.entity.id;
     switch (sort) {
       case 'bookCount':
         return [dir(exprs.bookCount), byName, asc(tie)];

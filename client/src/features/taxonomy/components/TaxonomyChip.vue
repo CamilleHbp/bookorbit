@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { TaxonomyKind, TaxonomyName } from '@bookorbit/types'
 import { formatNumber } from '@/i18n/formatters'
 import { taxonomyLocation } from '../lib/taxonomy-text'
+import TagBranch from './TagBranch.vue'
 import TaxonomyHighlight from './TaxonomyHighlight.vue'
 
 /** A genre or tag name with its book count, linking to its page. */
@@ -26,7 +27,8 @@ const label = computed(() => t('taxonomy.index.rowLabel', { name: props.item.nam
 </script>
 
 <template>
-  <RouterLink :to="to" class="taxonomy-chip" :data-size="size" :aria-label="label">
+  <TagBranch v-if="kind === 'tag' && item.id < 0" :item="item" :library-id="libraryId" cloud />
+  <RouterLink v-else :to="to" class="taxonomy-chip" :data-size="size" :aria-label="label">
     <span class="truncate"><TaxonomyHighlight :name="item.name" :query="query" /></span>
     <span class="taxonomy-chip-count" aria-hidden="true">{{ formatNumber(item.bookCount) }}</span>
   </RouterLink>

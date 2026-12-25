@@ -13,6 +13,11 @@ export class ListTaxonomyDto {
   @IsOptional()
   @IsString()
   @MaxLength(200)
+  tagParent?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   q?: string;
 
