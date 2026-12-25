@@ -18824,7 +18824,6 @@
       "collapseBranch": "Hide tags under {name}",
       "moreTags": "Load more tags",
       "tagIndex": "Tag index",
-      "selectedBelow": "{count} selected below",
       "showNestedTags": "Show nested tags",
       "nestedTagsHint": "Show all tags as separate entries. Turn this off to expand individual groups in Tags.",
       "tagsTitle": "Tags",

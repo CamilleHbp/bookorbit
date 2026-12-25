@@ -17,7 +17,7 @@ const { t } = useI18n()
 const id = useId()
 const { expanded, children, pending, more, failed, toggle, load } = useTagBranch(props)
 const checked = computed(() => props.selected.includes(props.item.name))
-const below = computed(() => props.selected.filter((name) => name.startsWith(props.item.name + '.')).length)
+const partial = computed(() => !checked.value && props.selected.some((name) => name.startsWith(props.item.name + '.')))
 const label = computed(() => (props.depth ? props.item.name.split('.').at(-1) || props.item.name : props.item.name))
 const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBranch' : 'taxonomy.index.expandBranch', { name: props.item.name }))
 function select(name: string) {
@@ -41,15 +41,11 @@ function handleChange() {
           class="size-4 shrink-0 accent-primary"
           :aria-label="item.name"
           :checked="checked"
+          :indeterminate="partial"
           :disabled="selected.length >= 50 && !checked"
           @change="handleChange"
         />
-        <span class="min-w-0 flex-1 wrap-anywhere">
-          {{ label }}
-          <span v-if="item.id < 0 && below && !expanded" class="block text-xs text-primary">{{
-            t('taxonomy.index.selectedBelow', { count: below })
-          }}</span>
-        </span>
+        <span class="min-w-0 flex-1 wrap-anywhere">{{ label }}</span>
       </label>
       <button
         v-if="item.id < 0"
