@@ -7,6 +7,8 @@ import { KoreaderDeliveryExecutionService } from './koreader-delivery-execution.
 import { KoreaderDeliveryAccessService } from './koreader-delivery-access.service';
 import { KoreaderDeliveryController, KoreaderPluginDeliveryController } from './koreader-delivery.controller';
 import { KoreaderCopiesController, KoreaderPluginCopiesController } from './koreader-copy.controller';
+import { CollectionModule } from '../collection/collection.module';
+import { KoreaderOrderController } from './koreader-order.controller';
 import { Module } from '@nestjs/common';
 import { BookRevisionModule } from '../book-revision/book-revision.module';
 import { KoreaderReadingController } from './koreader-reading.controller';
@@ -52,6 +54,7 @@ import { KoreaderSyncEstimateCleanupService } from './koreader-sync-estimate-cle
 
 @Module({
   imports: [
+    CollectionModule,
     CommonModule,
     UserModule,
     UserBookNoteModule,
@@ -71,6 +74,7 @@ import { KoreaderSyncEstimateCleanupService } from './koreader-sync-estimate-cle
     RecommendationModule,
   ],
   controllers: [
+    KoreaderOrderController,
     KoreaderDeliverySettingsController,
     KoreaderDeliveryController,
     KoreaderPluginDeliveryController,

@@ -914,6 +914,7 @@ function CatalogLists:listRun(action, region, hold)
         return self:loadBooks(self:paramsForEntry("series", e), e.title, true)
     elseif kind == "open-shelf" then
         local s = action.shelf
+        if s.section == "collections" and tonumber(s.id) then return require("bookorbit_order").offer(self, s) end
         return self:loadBooks(self:paramsForEntry(s.section, s), s.title, true)
     elseif kind == "select-start" then
         context.list_sheet = nil

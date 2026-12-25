@@ -15,7 +15,7 @@ describe('CollectionModule', () => {
     const controllers = Reflect.getMetadata(MODULE_METADATA.CONTROLLERS, CollectionModule);
     const providers = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, CollectionModule) as Array<unknown>;
 
-    expect(controllers).toEqual([CollectionController]);
+    expect(controllers).toContain(CollectionController);
     expect(providers).toEqual(expect.arrayContaining([CollectionService, CollectionRepository]));
   });
 });

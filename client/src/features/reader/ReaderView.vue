@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StepPrompt from '@/features/collection/components/StepPrompt.vue'
+import { useReadingStep } from '@/features/collection/composables/useReadingStep'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useLocalStorage } from '@vueuse/core'
@@ -71,6 +73,7 @@ const PdfV4ReaderView = defineAsyncComponent({
 const { t } = useI18n()
 const { user } = useAuth()
 const route = useRoute()
+const reading = useReadingStep()
 const router = useRouter()
 const { coverUrl } = useCoverVersions()
 const bookId = Number(route.params.bookId)
@@ -89,7 +92,7 @@ const isPeekMode = computed(() => {
   const mode = route.query.mode
   return (Array.isArray(mode) ? mode[0] : mode) === 'peek'
 })
-const trackingEnabled = computed(() => !isPeekMode.value)
+const trackingEnabled = computed(() => !reading.active && !isPeekMode.value)
 const isTtsAvailable = normalizedFileFormat === 'epub'
 
 const containerRef = ref<HTMLElement | null>(null)
@@ -800,6 +803,7 @@ async function handlePlayFromCurrentPage() {
 }
 
 function onRelocateHandler(detail: RelocateDetail) {
+  if (!initialNavigationPending.value && !detail.restoring) reading.moved(detail.cfi ?? '', detail.tocItem?.href ?? '', (detail.fraction ?? 0) >= 1)
   progress.onRelocate(detail, relocationSource)
   if (!detail.restoration) onActivity()
   bookmarks.setCfi(detail?.cfi ?? null)
@@ -1011,6 +1015,7 @@ onMounted(async () => {
   await customFonts.fetchAllFonts()
   await refreshFontFaces()
 
+  await reading.load()
   await progress.load()
 
   await bookSettings.load()
@@ -1405,6 +1410,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <StepPrompt v-if="reading.active && !isSpecializedReader" :session="reading" />
   <PdfV4ReaderView v-if="isPdfFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" />
   <CbzReaderView v-else-if="isComicFormat" :bookId="bookId" :fileId="fileId" :peek-mode="isPeekMode" :source="pageImageSource" />
   <AudiobookPlayerView v-else-if="isAudioFormat" :book-id="bookId" :file-id="fileId" :peek-mode="isPeekMode" />

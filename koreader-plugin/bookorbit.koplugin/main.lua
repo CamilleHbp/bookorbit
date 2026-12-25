@@ -55,7 +55,7 @@ local BookOrbitUpdater = require("bookorbit_updater")
 local BookOrbitWifiSession = require("bookorbit_wifi_session")
 
 local waitForConnection = require("bookorbit_sync_connection")
-local PLUGIN_VERSION = "2.7.0"
+local PLUGIN_VERSION = "2.8.0"
 
 local SYNC_STRATEGY = {
     PROMPT = 1,
@@ -1245,6 +1245,7 @@ function BookOrbit:onReaderReady()
 end
 
 function BookOrbit:onReaderReadyAfterRestoration(reloading)
+    require("bookorbit_order").ready(self.ui)
     require("bookorbit_delivery").reportRestoration(self)
     if self.settings.auto_sync and self:isLoggedIn() then
         self:requestProgressPull(false, false, "reading_restored")

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StepPrompt from '@/features/collection/components/StepPrompt.vue'
+import { useReadingStep } from '@/features/collection/composables/useReadingStep'
 import { computed, onBeforeUnmount, onMounted, onUnmounted, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -26,8 +28,9 @@ const { t } = useI18n()
 
 const props = defineProps<{ bookId: number; fileId: number; peekMode?: boolean }>()
 const route = useRoute()
+const reading = useReadingStep()
 const router = useRouter()
-const trackingEnabled = computed(() => !props.peekMode)
+const trackingEnabled = computed(() => !reading.active && !props.peekMode)
 
 const bookSettings = useReaderSettings(props.fileId, 'pdf')
 const effectiveSettings = computed(() => bookSettings.effective.value as PdfReaderSettings)
@@ -118,6 +121,7 @@ async function saveNow() {
 }
 
 function handlePageChange(pageNumber: number, totalPages: number, restored = false) {
+  if (!restored) reading.moved(String(pageNumber), String(pageNumber), pageNumber === totalPages)
   // Landing on the opening page is not a move: writing it back would replace another client's
   // percentage-only position with a snapped page, so it is only remembered for an explicit save.
   if (restored) {
@@ -169,9 +173,10 @@ async function loadReader() {
   documentError.value = null
   readerReady.value = false
   try {
-    const [, , response] = await Promise.all([
+    const [, , , response] = await Promise.all([
       bookSettings.load(),
       progress.load(),
+      reading.load(),
       api(`/api/v1/books/files/${props.fileId}/serve`, { signal: abortController.signal }),
     ])
     if (!response.ok) throw new Error(t('reader.pdf.requestFailed', { status: response.status }))
@@ -216,6 +221,7 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <StepPrompt v-if="reading.active" :session="reading" />
   <div class="fixed inset-0 overflow-hidden bg-background text-foreground">
     <div v-if="documentError" class="absolute inset-0 flex items-center justify-center p-6">
       <div class="max-w-sm text-center">

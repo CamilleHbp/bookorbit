@@ -138,3 +138,33 @@ export * from "./story-guide-payload";
 export * from "./story-guide";
 export * from "./story-guide-fixes";
 export * from "./setup-overview";
+
+export interface ReadingStep {
+  firstTitle?: string;
+  lastTitle?: string;
+  stopTitle?: string;
+  id: string;
+  position: number;
+  fileId: number;
+  label: string;
+  instructions: string;
+  start: string;
+  end: string;
+  until: string;
+  version: string;
+}
+export interface ReadingEntry extends ReadingStep {
+  bookId: number;
+  title: string;
+  format: string;
+  missing: boolean;
+  resume: string;
+  done: boolean;
+}
+export interface ReadingEdition {
+  fileId: number;
+  format: string;
+  version: string;
+  pages: number;
+  chapters: { label: string; href: string }[];
+}

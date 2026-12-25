@@ -220,8 +220,8 @@ export class BookConsolidationRepository {
       .where(eq(schema.bookSeriesMemberships.bookId, targetBookId))
       .returning({ seriesId: schema.bookSeriesMemberships.seriesId });
     const inserted = await tx.execute<{ series_id: number }>(sql`
-      insert into book_series_memberships (book_id, series_id, series_index, series_unit, series_volume_index, display_order, created_at, updated_at)
-      select ${targetBookId}::int, series_id, series_index, series_unit, series_volume_index, display_order, created_at, now()
+      insert into book_series_memberships (book_id, series_id, series_index, series_unit, series_volume_index, covered_volumes, display_order, created_at, updated_at)
+      select ${targetBookId}::int, series_id, series_index, series_unit, series_volume_index, covered_volumes, display_order, created_at, now()
       from book_series_memberships where book_id = ${sourceBookId}
       returning series_id
     `);
@@ -515,6 +515,19 @@ export class BookConsolidationRepository {
     `);
 
     // Every collection holding the source, whoever owns it.
+    // Give implicit entries stable file and step identities before their book IDs converge.
+    await tx.execute(sql`
+      update collection_books c set steps = jsonb_build_array(jsonb_build_object(
+        'id','book-'||c.book_id,'position',c.position,'fileId',b.primary_file_id,
+        'label','','instructions','','start','','end','','until','','version',''))
+      from books b where b.id=c.book_id and c.steps='[]'::jsonb
+      and (c.book_id=${s} or (c.book_id=${k} and exists (
+        select 1 from collection_books other where other.collection_id=c.collection_id and other.book_id=${s})))
+    `);
+    await tx.execute(sql`
+      update collection_books t set steps=t.steps||src.steps from collection_books src
+      where t.book_id=${k} and src.book_id=${s} and t.collection_id=src.collection_id
+    `);
     await tx.execute(sql`
       update collection_books c set book_id = ${k}
       where c.book_id = ${s} and not exists (select 1 from collection_books t where t.book_id = ${k} and t.collection_id = c.collection_id)

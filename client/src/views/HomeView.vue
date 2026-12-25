@@ -74,7 +74,6 @@ import { useViewSort } from '@/features/book/composables/useViewSort'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { COVER_ASPECT_RATIO_KEY, DEFAULT_COVER_ASPECT_RATIO } from '@/features/book/lib/cover-aspect-ratio'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
-import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useBookViewContext } from '@/features/book/composables/useBookViewContext'
 import { useBookTableShell } from '@/features/book/composables/useBookTableShell'
@@ -378,7 +377,6 @@ const showFormatFacets = computed(() => chipFormatFacets.value.length > 1 || sel
 const selectedFormatsLabel = computed(() => (selectedFormats.value.length > 0 ? selectedFormats.value.map(formatFilterValueLabel).join(', ') : null))
 const isNarrowed = computed(() => filterRuleCount.value > 0 || debouncedQuery.value.trim().length > 0)
 
-const { hasLibraryPermission } = useLibraryPermissions()
 const canOpenFanfiction = computed(() => hasLibraryPermission('manage_libraries', libraryId.value, 'owner'))
 const canManageLibraries = computed(() => hasPermission('manage_libraries'))
 const canUpload = computed(
