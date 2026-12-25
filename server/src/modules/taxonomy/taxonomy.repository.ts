@@ -134,6 +134,20 @@ export class TaxonomyRepository {
     };
   }
 
+  async countTags(visibility: TaxonomyVisibility): Promise<{ tags: number; tagGroups: number }> {
+    if (!visibility.libraryIds.length) return { tags: 0, tagGroups: 0 };
+    const [counts] = await this.db
+      .select({
+        tags: sql<number>`count(distinct ${bookTags.tagId})::int`,
+        tagGroups: sql<number>`count(distinct ${tagRoot})::int`,
+      })
+      .from(bookTags)
+      .innerJoin(tags, eq(tags.id, bookTags.tagId))
+      .innerJoin(books, eq(books.id, bookTags.bookId))
+      .where(and(...this.visibilityClauses(visibility)));
+    return counts;
+  }
+
   async countVisible(kind: TaxonomyKind, visibility: TaxonomyVisibility, q?: string, groupTags = false, tagParent?: string): Promise<number> {
     if (visibility.libraryIds.length === 0) return 0;
     const t = KIND_TABLES[kind];

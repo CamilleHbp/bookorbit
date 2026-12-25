@@ -9,7 +9,7 @@ function makeService() {
   const authorsService = { countAll: vi.fn().mockResolvedValue(1234) };
   const seriesService = { countByKind: vi.fn().mockResolvedValue({ books: 300, periodicals: 12 }) };
   const annotationHubService = { countActive: vi.fn().mockResolvedValue(18000) };
-  const taxonomyService = { countVisible: vi.fn().mockResolvedValue(87) };
+  const taxonomyService = { browseCounts: vi.fn().mockResolvedValue({ genres: 87, tags: 243, tagGroups: 123 }) };
   const bookChanges = new BookChangesService();
   const service = new BrowseCountsService(
     authorsService as never,
@@ -34,10 +34,12 @@ describe('BrowseCountsService', () => {
       magazines: 12,
       annotations: 18000,
       genres: 87,
+      tags: 243,
+      tagGroups: 123,
     });
     expect(seriesService.countByKind).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }));
     expect(annotationHubService.countActive).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }));
-    expect(taxonomyService.countVisible).toHaveBeenCalledWith('genre', expect.objectContaining({ id: 7 }));
+    expect(taxonomyService.browseCounts).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }));
   });
 
   it('serves repeat requests from the cache instead of re-querying', async () => {

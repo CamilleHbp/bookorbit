@@ -25,6 +25,7 @@ import { useAuth } from '@/features/auth/composables/useAuth'
 import { useLibraryPermissions } from '@/features/library/composables/useLibraryPermissions'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useBookDockSummary } from '@/features/book-dock/composables/useBookDockSummary'
+import { useNestedTags } from '@/features/taxonomy/composables/useNestedTags'
 import { useBrowseCounts } from '@/composables/useBrowseCounts'
 import { useBookRequestVisibility } from '@/features/book-requests/composables/useBookRequestVisibility'
 import { useAppInfo } from '@/features/settings/composables/useAppInfo'
@@ -309,6 +310,8 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     zone: 'browse',
     to: { name: 'tag-browser' },
     isActive: (route) => TAG_ROUTE_NAMES.has(route.name as string),
+    badge: ({ browseCounts }) =>
+      countBadge(useNestedTags().showNestedTags.value ? browseCounts?.tags : (browseCounts?.tagGroups ?? browseCounts?.tags)),
   },
   {
     id: 'discover',

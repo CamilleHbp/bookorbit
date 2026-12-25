@@ -94,8 +94,10 @@ export class TaxonomyService {
     };
   }
 
-  async countVisible(kind: TaxonomyKind, user: RequestUser): Promise<number> {
-    return this.repo.countVisible(kind, await this.visibility(user));
+  async browseCounts(user: RequestUser) {
+    const visibility = await this.visibility(user);
+    const [genres, tagCounts] = await Promise.all([this.repo.countVisible('genre', visibility), this.repo.countTags(visibility)]);
+    return { genres, ...tagCounts };
   }
 
   async findDetail(kind: TaxonomyKind, id: number, user: RequestUser): Promise<TaxonomyDetail> {
