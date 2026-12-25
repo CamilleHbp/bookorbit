@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReadingOrder from '@/features/collection/components/ReadingOrder.vue'
 import { computed, onActivated, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -218,6 +219,7 @@ defineOptions({ name: 'CollectionView' })
         </template>
 
         <template #actions>
+          <ReadingOrder v-if="collection" :key="collectionId" :id="collectionId" :owner="isCollectionOwner" />
           <button
             v-if="isCollectionOwner && collection"
             type="button"

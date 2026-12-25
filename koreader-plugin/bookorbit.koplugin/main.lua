@@ -1198,6 +1198,7 @@ function BookOrbit:onDispatcherRegisterActions()
 end
 
 function BookOrbit:onReaderReady()
+    require("bookorbit_order").ready(self.ui)
     -- Read before anything is deferred: KOReader clears the flag once ReaderReady returns.
     local reloading = self.ui.reloading == true
     -- Primed here so the close and suspend handlers, which are on a hard

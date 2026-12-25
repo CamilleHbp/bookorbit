@@ -1,3 +1,6 @@
+import { ReadingOrderController } from './reading-order.controller';
+import { ReadingOrderService } from './reading-order.service';
+import { EpubModule } from '../reader/epub/epub.module';
 import { Module, type OnModuleInit } from '@nestjs/common';
 
 import { BookListingRegistry } from '../book/book-listing.registry';
@@ -9,10 +12,10 @@ import { CollectionRepository } from './collection.repository';
 import { CollectionService } from './collection.service';
 
 @Module({
-  imports: [BookModule, LibraryModule, AchievementModule],
-  controllers: [CollectionController],
-  providers: [CollectionService, CollectionRepository],
-  exports: [CollectionService],
+  imports: [EpubModule, BookModule, LibraryModule, AchievementModule],
+  controllers: [CollectionController, ReadingOrderController],
+  providers: [ReadingOrderService, CollectionService, CollectionRepository],
+  exports: [CollectionService, ReadingOrderService],
 })
 export class CollectionModule implements OnModuleInit {
   constructor(

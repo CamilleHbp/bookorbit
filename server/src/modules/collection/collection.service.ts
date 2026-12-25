@@ -83,7 +83,7 @@ export class CollectionService {
     return collection;
   }
 
-  private async getWritableCollectionOrThrow(id: number, user: RequestUser): Promise<CollectionRow> {
+  async getWritableCollectionOrThrow(id: number, user: RequestUser): Promise<CollectionRow> {
     const collection = await this.getCollectionOrThrow(id);
     this.assertWriteAccess(collection, user);
     return collection;
@@ -93,7 +93,7 @@ export class CollectionService {
     return { ...collection, coverAspectRatio: normalizeCoverAspectRatio(collection.coverAspectRatio), isOwner: collection.userId === user.id };
   }
 
-  private async buildViewerBookWhere(user: RequestUser): Promise<SQL | undefined> {
+  async buildViewerBookWhere(user: RequestUser): Promise<SQL | undefined> {
     const libraryIds = await this.libraryService.findAccessibleLibraryIds(user);
     const timeZone = resolveTimeZone((user.settings as { timezone?: unknown } | undefined)?.timezone, 'UTC');
     return this.queryBuilder.buildWhere(undefined, {

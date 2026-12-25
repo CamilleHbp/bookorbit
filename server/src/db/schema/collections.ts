@@ -1,4 +1,4 @@
-import { bigserial, index, boolean, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
+import { jsonb, bigserial, index, boolean, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar } from 'drizzle-orm/pg-core';
 
 import { books } from './books';
 import { users } from './auth';
@@ -43,6 +43,7 @@ export const collectionBooks = pgTable(
     // `added_at` defaults to now(), which is the transaction timestamp, so every book added in
     // one request shares it. This sequence is what actually keeps membership in insertion order.
     position: bigserial('position', { mode: 'number' }),
+    steps: jsonb('steps').$type<import('@bookorbit/types').ReadingStep[]>().default([]).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.collectionId, table.bookId] }),
@@ -53,3 +54,19 @@ export const collectionBooks = pgTable(
 
 export type Collection = typeof collections.$inferSelect;
 export type NewCollection = typeof collections.$inferInsert;
+
+export const readingStepProgress = pgTable(
+  'reading_step_progress',
+  {
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    collectionId: integer('collection_id')
+      .notNull()
+      .references(() => collections.id, { onDelete: 'cascade' }),
+    stepId: text('step_id').notNull(),
+    resume: text('resume').notNull(),
+    done: boolean('done').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.collectionId, t.stepId] }), index('step_collection_idx').on(t.collectionId, t.stepId)],
+);
