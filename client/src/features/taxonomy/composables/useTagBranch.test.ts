@@ -38,3 +38,11 @@ it('loads one branch at a time, retries and ignores stale pages after a library 
   await pending
   expect(branch.children.value).toEqual([])
 })
+
+it('loads subgenres from the genre endpoint within the chosen library', async () => {
+  vi.mocked(fetchTaxonomyPage).mockResolvedValueOnce({ items: [], total: 0 } as TaxonomyPage)
+  const branch = useTagBranch({ kind: 'genre', item: { id: -2, name: 'Science Fiction', bookCount: 4 }, libraryId: 3 })
+  branch.toggle()
+  await flushPromises()
+  expect(fetchTaxonomyPage).toHaveBeenLastCalledWith('genre', expect.objectContaining({ tagParent: 'Science Fiction', libraryId: 3 }))
+})

@@ -66,5 +66,5 @@ export type TaxonomyViewMode = 'list' | 'cloud'
 export function taxonomyLocation(kind: 'genre' | 'tag', item: { id: number; name: string }, libraryId?: number | null) {
   const query = libraryId ? { libraryId: String(libraryId) } : undefined
   if (kind === 'tag' && item.id < 0) return { name: 'tag-browser', query: { ...query, tag: item.name } }
-  return { name: taxonomyRouteNames(kind).detail, params: { id: item.id }, query }
+  return { name: taxonomyRouteNames(kind).detail, params: { id: Math.abs(item.id) }, query }
 }

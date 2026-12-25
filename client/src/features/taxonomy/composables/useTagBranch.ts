@@ -2,7 +2,13 @@ import { ref, watch } from 'vue'
 import type { TaxonomyIndexSort, TaxonomyName } from '@bookorbit/types'
 import { fetchTaxonomyPage, type SortDirection } from '../api/taxonomy'
 
-export function useTagBranch(props: { item: TaxonomyName; libraryId?: number | null; sort?: TaxonomyIndexSort; order?: SortDirection }) {
+export function useTagBranch(props: {
+  kind?: 'genre' | 'tag'
+  item: TaxonomyName
+  libraryId?: number | null
+  sort?: TaxonomyIndexSort
+  order?: SortDirection
+}) {
   const expanded = ref(false)
   const children = ref<TaxonomyName[]>([])
   const pending = ref(false)
@@ -17,7 +23,7 @@ export function useTagBranch(props: { item: TaxonomyName; libraryId?: number | n
     pending.value = true
     failed.value = false
     try {
-      const result = await fetchTaxonomyPage('tag', {
+      const result = await fetchTaxonomyPage(props.kind ?? 'tag', {
         tagGrouping: 'root',
         tagParent: props.item.name,
         libraryId: props.libraryId,
