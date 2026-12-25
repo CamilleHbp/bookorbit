@@ -15,6 +15,7 @@ import {
   Newspaper,
   PackageOpen,
   Shapes,
+  Tags,
   Trophy,
   Users,
   Wrench,
@@ -137,8 +138,7 @@ function routeNameStartsWith(route: RouteLocationNormalizedLoaded, prefix: strin
   return typeof route.name === 'string' && route.name.startsWith(prefix)
 }
 
-/** Tags share the Genres row: the index switches between the two. */
-const GENRE_ROUTE_NAMES = new Set(['genres', 'genre-detail', 'tags', 'tag-detail', 'tag-browser'])
+const TAG_ROUTE_NAMES = new Set(['tags', 'tag-detail', 'tag-browser'])
 
 /** Building story guides shows jobs only while the server builds them; every other Jobs permission always does. */
 function canSeeJobs(context: NavContext): boolean {
@@ -299,8 +299,16 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     icon: Shapes,
     zone: 'browse',
     to: { name: 'genres' },
-    isActive: (route) => GENRE_ROUTE_NAMES.has(route.name as string),
+    isActive: (route) => route.name === 'genres' || route.name === 'genre-detail',
     badge: browseBadge('genres'),
+  },
+  {
+    id: 'tags',
+    labelKey: 'taxonomy.index.tagsTitle',
+    icon: Tags,
+    zone: 'browse',
+    to: { name: 'tag-browser' },
+    isActive: (route) => TAG_ROUTE_NAMES.has(route.name as string),
   },
   {
     id: 'discover',

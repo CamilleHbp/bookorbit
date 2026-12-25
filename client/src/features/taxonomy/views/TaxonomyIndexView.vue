@@ -19,7 +19,6 @@ import { storage } from '@/services/storage'
 import type { SortDirection } from '../api/taxonomy'
 import TaxonomyCloud from '../components/TaxonomyCloud.vue'
 import TaxonomyIndexTable from '../components/TaxonomyIndexTable.vue'
-import TaxonomyKindSwitch from '../components/TaxonomyKindSwitch.vue'
 import TaxonomyViewToggle from '../components/TaxonomyViewToggle.vue'
 import { useTaxonomyList } from '../composables/useTaxonomyList'
 import { groupByLetter, taxonomyLocation, taxonomyRouteNames, type TaxonomyViewMode } from '../lib/taxonomy-text'
@@ -121,13 +120,6 @@ function refreshTop() {
 function openItem(id: number) {
   const item = items.value.find((row) => row.id === id)
   if (item) void router.push(taxonomyLocation(props.kind, item, libraryId.value))
-}
-
-function selectKind(kind: TaxonomyKind) {
-  void router.push({
-    name: taxonomyRouteNames(kind).index,
-    query: libraryId.value ? { libraryId: String(libraryId.value) } : undefined,
-  })
 }
 
 function setSortField(field: TaxonomyIndexSort) {
@@ -297,8 +289,6 @@ defineOptions({ name: 'TaxonomyIndexView' })
             </button>
           </template>
         </BrowseSortControl>
-        <span :class="barDivider" aria-hidden="true" />
-        <TaxonomyKindSwitch :kind="kind" :totals="totals" @select="selectKind" />
         <BrowseLibraryPicker
           v-if="libraryOptions.length > 1"
           hide-on-phone

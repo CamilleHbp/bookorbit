@@ -60,17 +60,22 @@ describe('tag book browser', () => {
     expect(latestBookQuery().filter).toBeUndefined()
     wrapper.unmount()
   })
-  it('keeps book selection when browsing another prefix and encodes literal separators', async () => {
-    const { state, wrapper } = await setup('?tag=tone.Cozy')
-    state.setGroup('%_', '')
+  it('keeps selections when switching between grouped and flat tags in a library', async () => {
+    const { state, wrapper } = await setup('?tag=tone.Cozy&libraryId=4')
+    const lastUrl = () =>
+      new URL(String(request.mock.calls.filter(([url]) => String(url).startsWith('/api/v1/tags?')).at(-1)?.[0]), 'https://example.test')
+    expect(lastUrl().searchParams.get('tagGrouping')).toBe('root')
+    expect(lastUrl().searchParams.get('libraryId')).toBe('4')
+    state.showNestedTags.value = true
     await flushPromises()
-    expect(request).toHaveBeenCalledWith('/api/v1/tags/browse?tagSeparator=%25_&tagPrefix=&page=1&pageSize=30')
+    expect(lastUrl().searchParams.has('tagGrouping')).toBe(false)
     expect(state.selected.value).toEqual(['tone.Cozy'])
+    state.showNestedTags.value = false
     wrapper.unmount()
   })
   it('reports catalog failures instead of showing an empty successful result', async () => {
     request.mockImplementation(
-      async (url) => new Response(JSON.stringify({ items: [], total: 0 }), { status: String(url).startsWith('/api/v1/tags/browse?') ? 403 : 200 }),
+      async (url) => new Response(JSON.stringify({ items: [], total: 0 }), { status: String(url).startsWith('/api/v1/tags?') ? 403 : 200 }),
     )
     const { state, wrapper } = await setup()
     expect(state.tagsError.value).toBe(true)
