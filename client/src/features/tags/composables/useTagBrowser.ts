@@ -110,7 +110,11 @@ export function useTagBrowser() {
     q: debouncedQuery.value || undefined,
     sort: [{ field: sortKey.value, dir: sortKey.value === 'title' ? 'asc' : 'desc' }] as SortSpec[],
   }))
-  const books = useBookWindow({ endpoint: ref('/api/v1/books/query'), query })
+  const endpoint = computed(() => {
+    const id = Number(route.query.libraryId)
+    return Number.isSafeInteger(id) && id > 0 ? `/api/v1/libraries/${id}/books` : '/api/v1/books/query'
+  })
+  const books = useBookWindow({ endpoint, query })
   function loadMore() {
     return books.ensureRange(books.contiguousPrefix.value.length, books.contiguousPrefix.value.length + 99)
   }

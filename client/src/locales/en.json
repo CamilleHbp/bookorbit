@@ -13579,7 +13579,7 @@
       "dashboard": "Dashboard",
       "authors": "Authors",
       "series": "Series",
-      "genres": "Genres",
+      "genres": "Genres & Tags",
       "discover": "Discover",
       "tools": "Tools",
       "libraries": "Libraries",
@@ -18897,6 +18897,8 @@
   "taxonomy": {
     "index": {
       "genresTitle": "Genres",
+      "showNestedTags": "Show nested tags",
+      "nestedTagsHint": "List each tag separately in Genres & Tags. When off, web-serial.fantasy appears under web-serial.",
       "tagsTitle": "Tags",
       "genreCount": "{count, plural, one {# genre} other {# genres}}",
       "tagCount": "{count, plural, one {# tag} other {# tags}}",
@@ -20423,7 +20425,7 @@
     "author": "Author",
     "book": "Book",
     "seriesItem": "Series",
-    "genres": "Genres",
+    "genres": "Genres & Tags",
     "tags": "Tags",
     "genre": "Genre",
     "tag": "Tag",

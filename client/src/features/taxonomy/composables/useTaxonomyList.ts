@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import type { TaxonomyIndexSort, TaxonomyKind, TaxonomyName, TaxonomySummary } from '@bookorbit/types'
+import { useNestedTags } from './useNestedTags'
 import { fetchTaxonomyPage, type SortDirection } from '../api/taxonomy'
 
 const PAGE_SIZE = 50
@@ -11,6 +12,8 @@ export const TAXONOMY_TOP_COUNT = 18
  * Genres | Tags switch can say what the other side holds without loading it.
  */
 export function useTaxonomyList(kind: TaxonomyKind) {
+  const { showNestedTags } = useNestedTags()
+  const grouping = computed(() => (showNestedTags.value ? {} : { tagGrouping: 'root' as const }))
   const items = ref<TaxonomySummary[]>([])
   const total = ref(0)
   const totals = ref<Record<TaxonomyKind, number>>({ genre: 0, tag: 0 })
@@ -45,6 +48,7 @@ export function useTaxonomyList(kind: TaxonomyKind) {
 
     try {
       const data = await fetchTaxonomyPage(kind, {
+        ...grouping.value,
         q: q.value.trim() || undefined,
         page: requestPage,
         size: PAGE_SIZE,
@@ -71,6 +75,7 @@ export function useTaxonomyList(kind: TaxonomyKind) {
     const token = ++topToken
     try {
       const data = await fetchTaxonomyPage(kind, {
+        ...grouping.value,
         page: 0,
         size: TAXONOMY_TOP_COUNT,
         sort: 'bookCount',

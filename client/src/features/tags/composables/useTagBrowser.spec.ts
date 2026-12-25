@@ -31,6 +31,13 @@ describe('tag book browser', () => {
     request.mockReset()
     request.mockImplementation(async () => new Response(JSON.stringify({ items: [], total: 0, page: 1, pageSize: 30 })))
   })
+  it('keeps grouped tag results in the selected library', async () => {
+    const { wrapper } = await setup('?tag=web-serial&libraryId=4')
+    const call = request.mock.calls.find(([url]) => url === '/api/v1/libraries/4/books')
+    expect(JSON.parse(String(call?.[1]?.body)).filter.rules[0].value).toEqual(['web-serial'])
+    wrapper.unmount()
+  })
+
   it('restores bookmarked tags with all matching by default and bounded book pages', async () => {
     const { state, wrapper } = await setup('?tag=fandom.Earthsea&tag=tone.Cozy')
     expect(state.selected.value).toEqual(['fandom.Earthsea', 'tone.Cozy'])

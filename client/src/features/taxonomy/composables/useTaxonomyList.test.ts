@@ -37,7 +37,15 @@ describe('useTaxonomyList', () => {
 
     await list.load(true)
 
-    expect(mocks.fetchTaxonomyPage).toHaveBeenCalledWith('genre', { q: 'fan', page: 0, size: 50, sort: 'name', order: 'asc', libraryId: 7 })
+    expect(mocks.fetchTaxonomyPage).toHaveBeenCalledWith('genre', {
+      tagGrouping: 'root',
+      q: 'fan',
+      page: 0,
+      size: 50,
+      sort: 'name',
+      order: 'asc',
+      libraryId: 7,
+    })
     expect(list.items.value.map((item) => item.id)).toEqual([1, 2])
     expect(list.total.value).toBe(2)
     expect(list.totals.value).toEqual({ genre: 2, tag: 3 })
@@ -96,6 +104,7 @@ describe('useTaxonomyList', () => {
     await list.loadTop()
 
     expect(mocks.fetchTaxonomyPage).toHaveBeenCalledWith('genre', {
+      tagGrouping: 'root',
       page: 0,
       size: TAXONOMY_TOP_COUNT,
       sort: 'bookCount',

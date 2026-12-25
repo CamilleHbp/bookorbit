@@ -7,6 +7,10 @@ export const TAXONOMY_PAGE_MAX_SIZE = 200;
 
 export class ListTaxonomyDto {
   @IsOptional()
+  @IsIn(['root'])
+  tagGrouping?: 'root';
+
+  @IsOptional()
   @IsString()
   @MaxLength(200)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))

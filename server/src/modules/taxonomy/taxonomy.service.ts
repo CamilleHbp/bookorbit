@@ -53,9 +53,11 @@ export class TaxonomyService {
       return { items: [], total: 0, page, size, totals: { genre: 0, tag: 0 } };
     }
 
+    const groupTags = dto.tagGrouping === 'root';
     const [result, genreTotal, tagTotal] = await Promise.all([
       this.repo.findPage({
         kind,
+        groupTags: groupTags && kind === 'tag' && !dto.q,
         visibility,
         userId: user.id,
         q: dto.q || undefined,
@@ -65,12 +67,12 @@ export class TaxonomyService {
         order: dto.order ?? 'asc',
       }),
       this.repo.countVisible('genre', visibility),
-      this.repo.countVisible('tag', visibility),
+      this.repo.countVisible('tag', visibility, undefined, groupTags),
     ]);
 
     const covers = await this.repo.findCoverBookIds(
       kind,
-      result.items.map((item) => item.id),
+      result.items.map((item) => Math.abs(item.id)),
       visibility,
     );
 
@@ -78,7 +80,7 @@ export class TaxonomyService {
 
     return {
       items: result.items.map((item) => {
-        const coverBookIds = covers.get(item.id) ?? [];
+        const coverBookIds = covers.get(Math.abs(item.id)) ?? [];
         return { ...item, coverBookIds, coverVersionByBookId: pickCoverVersions(coverBookIds, versions) };
       }),
       total: result.total,
