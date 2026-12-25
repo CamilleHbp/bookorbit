@@ -77,7 +77,8 @@ describe('TaxonomyService', () => {
           visibility: expect.objectContaining({ libraryIds: [2], contentFilters: EMPTY_CONTENT_FILTER_RULES }),
         }),
       );
-      await expect(service.findPage('genre', reqUser(), dto)).rejects.toBeInstanceOf(BadRequestException);
+      await service.findPage('genre', reqUser(), dto);
+      expect(repo.findPage).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'genre', groupTags: true, tagParent: dto.tagParent }));
       await expect(service.findPage('tag', reqUser(), { ...dto, q: 'a' })).rejects.toBeInstanceOf(BadRequestException);
     });
 

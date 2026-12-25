@@ -84,7 +84,7 @@ function handleOpen(id: number) {
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </div>
       <template v-for="item in group.items" :key="item.name">
-        <TagBranch v-if="kind === 'tag' && item.id < 0" :item="item" :library-id="libraryId" :sort="sort" :order="order" row>
+        <TagBranch v-if="item.id < 0" :kind="kind" :item="item" :library-id="libraryId" :sort="sort" :order="order" row>
           <TaxonomyIndexRow :item="item" :to="taxonomyLocation(kind, item, libraryId)" @open="handleOpen" />
         </TagBranch>
         <TaxonomyIndexRow v-else :item="item" :to="taxonomyLocation(kind, item, libraryId)" :query="query" @open="handleOpen" />
