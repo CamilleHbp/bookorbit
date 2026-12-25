@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { leafLabels } from '@/features/taxonomy/lib/leaf-labels'
 import type { BookCard, BookFileRef } from '@bookorbit/types'
 import { getBookMediaProfile, getPrimaryBookFile, READER_OPENABLE_FORMATS } from '@bookorbit/types'
 import BookCoverArtwork from './BookCoverArtwork.vue'
@@ -156,7 +157,7 @@ const metaLine = computed(() => {
   return parts.length > 0 ? parts.join(' · ') : null
 })
 
-const visibleTags = computed(() => props.book.genres.slice(0, 2))
+const visibleTags = computed(() => leafLabels(props.book.genres, 'genre').slice(0, 2))
 
 const localRating = ref<number | null>(props.book.ratingExact ?? props.book.rating)
 const isRatingLocked = computed(() => props.book.lockedFields.includes('rating'))

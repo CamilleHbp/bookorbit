@@ -30,6 +30,8 @@ export function useTagBrowser() {
     void router.push({ query: { ...route.query, match: value === 'any' ? 'any' : undefined } })
   }
   const tagSearch = ref('')
+  const tagSort = ref<'bookCount' | 'name'>('bookCount')
+  const tagOrder = computed(() => (tagSort.value === 'name' ? 'asc' : 'desc'))
   const { showNestedTags } = useNestedTags()
   const libraryId = computed(() => {
     const id = Number(route.query.libraryId)
@@ -53,8 +55,8 @@ export function useTagBrowser() {
       const result = await fetchTaxonomyPage('tag', {
         tagGrouping: showNestedTags.value || appliedSearch.value ? undefined : 'root',
         q: appliedSearch.value || undefined,
-        sort: 'name',
-        order: 'asc',
+        sort: tagSort.value,
+        order: tagOrder.value,
         libraryId: libraryId.value,
         page: page.value - 1,
         size: 30,
@@ -77,7 +79,7 @@ export function useTagBrowser() {
     page.value = Math.min(totalPages.value, page.value + 1)
   }
   watch(page, loadTags, { immediate: true })
-  watch([libraryId, showNestedTags, appliedSearch], () => {
+  watch([libraryId, showNestedTags, appliedSearch, tagSort], () => {
     if (page.value === 1) void loadTags()
     else page.value = 1
   })
@@ -125,6 +127,8 @@ export function useTagBrowser() {
     clearTags,
     setMatch,
     tagSearch,
+    tagSort,
+    tagOrder,
     tags,
     tagTotal,
     tagsLoading,

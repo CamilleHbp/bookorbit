@@ -21,7 +21,23 @@ const { t } = useI18n()
 const router = useRouter()
 const { hasPermission } = usePermissions()
 const browser = useTagBrowser()
-const { selected, match, tagSearch, tags, tagTotal, tagsLoading, tagsError, libraryId, page, totalPages, searchQuery, sortKey, books } = browser
+const {
+  selected,
+  match,
+  tagSearch,
+  tagSort,
+  tagOrder,
+  tags,
+  tagTotal,
+  tagsLoading,
+  tagsError,
+  libraryId,
+  page,
+  totalPages,
+  searchQuery,
+  sortKey,
+  books,
+} = browser
 const { slots, total, loading, initialized, error, contiguousPrefix, ensureRange, reset } = books
 const { portraitCoverSize, gridGap } = useDisplaySettings()
 usePageTitle(computed(() => t('tagBrowser.title')))
@@ -121,7 +137,17 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
               :placeholder="t('tagBrowser.searchTags')"
               class="h-10 w-full rounded-md border border-input bg-background pe-3 ps-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           /></label>
-          <span class="ps-1 text-xs text-muted-foreground" aria-live="polite">{{ t('taxonomy.index.tagCount', { count: tagTotal }) }}</span>
+          <div class="flex flex-wrap items-center justify-between gap-1">
+            <span class="ps-1 text-xs text-muted-foreground" aria-live="polite">{{ t('taxonomy.index.tagCount', { count: tagTotal }) }}</span>
+            <select
+              v-model="tagSort"
+              :aria-label="t('taxonomy.index.sortBy')"
+              class="h-10 max-w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="bookCount">{{ t('taxonomy.index.mostBooks') }}</option>
+              <option value="name">{{ t('taxonomy.index.sort.name') }}</option>
+            </select>
+          </div>
           <div class="min-h-0 flex-1 overflow-y-auto" :aria-busy="tagsLoading">
             <p v-if="tagsLoading" role="status" class="py-3 text-sm text-muted-foreground">{{ t('common.loading') }}</p>
             <div v-else-if="tagsError" role="alert" class="space-y-2 py-3 text-sm">
@@ -134,6 +160,8 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
                 v-for="tag in tags"
                 :key="tag.name"
                 :item="tag"
+                :sort="tagSort"
+                :order="tagOrder"
                 :selected="selected"
                 :library-id="libraryId"
                 @select="browser.toggleTag"

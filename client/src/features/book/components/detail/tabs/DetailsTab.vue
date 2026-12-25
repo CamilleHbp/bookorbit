@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { leafLabels } from '@/features/taxonomy/lib/leaf-labels'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatDate as formatLocaleDate, formatNumber } from '@/i18n/formatters'
@@ -248,8 +249,10 @@ const genreHiddenCount = ref(0)
 const visibleGenreCount = ref(0)
 const safeDescription = useSafeHtml(() => props.book.description)
 const filledCustomMetadata = computed(() => (props.book.customMetadata ?? []).filter((field) => field.value !== null && field.value !== ''))
-const displayedGenres = computed(() => props.book.genres.slice(0, visibleGenreCount.value))
-const hiddenGenres = computed(() => props.book.genres.slice(visibleGenreCount.value))
+const genreLabels = computed(() => leafLabels(props.book.genres, 'genre'))
+const tagLabels = computed(() => leafLabels(props.book.tags, 'tag'))
+const displayedGenres = computed(() => genreLabels.value.slice(0, visibleGenreCount.value))
+const hiddenGenres = computed(() => genreLabels.value.slice(visibleGenreCount.value))
 const genreIds = computed(() => new Map((props.book.genreRefs ?? []).map((ref) => [ref.name, ref.id])))
 const tagIds = computed(() => new Map((props.book.tagRefs ?? []).map((ref) => [ref.name, ref.id])))
 const hiddenGenresOpen = ref(false)
@@ -260,7 +263,7 @@ function closeHiddenGenres() {
 }
 
 function resetGenreFoldState() {
-  visibleGenreCount.value = props.book.genres.length
+  visibleGenreCount.value = genreLabels.value.length
   genreHiddenCount.value = 0
 }
 
@@ -2077,7 +2080,7 @@ watch(
             class="pointer-events-none invisible absolute left-0 top-0 -z-10 flex w-full items-center gap-1.5 overflow-hidden whitespace-nowrap"
           >
             <BookTaxonomyPill
-              v-for="(genre, index) in book.genres"
+              v-for="(genre, index) in genreLabels"
               :key="`measure-${genre}-${index}`"
               data-genre-pill="true"
               kind="genre"
@@ -2089,13 +2092,13 @@ watch(
               data-genre-more-measure="true"
               class="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-0.5 text-[11px] font-medium"
             >
-              +{{ book.genres.length }}
+              +{{ genreLabels.length }}
             </button>
           </div>
         </div>
 
         <div v-if="book.tags.length" class="flex flex-wrap gap-1.5">
-          <BookTaxonomyPill v-for="tag in book.tags" :key="tag" kind="tag" :name="tag" :id="tagIds.get(tag)" />
+          <BookTaxonomyPill v-for="tag in tagLabels" :key="tag" kind="tag" :name="tag" :id="tagIds.get(tag)" />
         </div>
       </div>
 
