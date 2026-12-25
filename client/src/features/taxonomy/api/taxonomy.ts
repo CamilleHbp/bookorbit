@@ -12,6 +12,7 @@ export type SortDirection = 'asc' | 'desc'
 
 export type ListTaxonomyParams = {
   tagGrouping?: 'root'
+  tagParent?: string
   q?: string
   page: number
   size: number

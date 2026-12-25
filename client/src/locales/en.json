@@ -18820,8 +18820,11 @@
   "taxonomy": {
     "index": {
       "genresTitle": "Genres",
+      "expandBranch": "Show tags under {name}",
+      "collapseBranch": "Hide tags under {name}",
+      "moreTags": "Load more tags",
       "showNestedTags": "Show nested tags",
-      "nestedTagsHint": "List each tag separately in Genres & Tags. When off, web-serial.fantasy appears under web-serial.",
+      "nestedTagsHint": "Show all tags as separate entries. Turn this off to expand individual groups in Genres & Tags.",
       "tagsTitle": "Tags",
       "genreCount": "{count, plural, one {# genre} other {# genres}}",
       "tagCount": "{count, plural, one {# tag} other {# tags}}",
