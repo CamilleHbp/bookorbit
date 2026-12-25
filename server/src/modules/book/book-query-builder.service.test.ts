@@ -37,7 +37,7 @@ vi.mock('../../common/utils/accent-insensitive-search.utils', async (importOrigi
 }));
 
 import { BadRequestException } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 
 import {
@@ -1281,6 +1281,13 @@ describe('genreRuleToSql', () => {
 });
 
 describe('tagRuleToSql', () => {
+  it.each(['includesAny', 'includesAll', 'excludesAll'])('%s matches exact names and literal dot-delimited descendants', (operator) => {
+    const { builder } = makeBuilder();
+    builder.buildWhere(wrapRule({ type: 'rule', field: 'tag', operator, value: ['web_serial.100%'] }) as never, USER_CTX);
+    expect(sql).toHaveBeenCalledWith(['starts_with(', ', ', ')'], expect.anything(), 'web_serial.100%.');
+    expect(eq).toHaveBeenCalledWith(expect.anything(), 'web_serial.100%');
+  });
+
   it('includesAny produces an EXISTS subquery', () => {
     const { builder } = makeBuilder();
     const where = builder.buildWhere(
