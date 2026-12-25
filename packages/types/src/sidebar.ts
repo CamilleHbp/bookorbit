@@ -55,4 +55,7 @@ export interface BrowseCounts {
   annotations: number;
   /** Genres with books the viewer can see. Absent from servers that predate genre pages. */
   genres?: number;
+  /** Distinct visible tag names and the top-level entries shown when grouped. */
+  tags?: number;
+  tagGroups?: number;
 }

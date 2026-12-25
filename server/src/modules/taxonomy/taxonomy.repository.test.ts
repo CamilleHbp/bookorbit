@@ -57,6 +57,7 @@ describe('TaxonomyRepository', () => {
     const { repo, db } = makeRepo();
     const select = vi.spyOn(db, 'select');
 
+    await expect(repo.countTags({ libraryIds: [] })).resolves.toEqual({ tags: 0, tagGroups: 0 });
     await expect(repo.countVisible('genre', { libraryIds: [] })).resolves.toBe(0);
     await expect(repo.findLibraryCounts('genre', 1, { libraryIds: [] })).resolves.toEqual([]);
     await expect(repo.countWorks('genre', 1, { libraryIds: [] })).resolves.toBe(0);

@@ -14,6 +14,7 @@ const BOOK_QUERY = { pagination: { page: 0, size: 50 }, sort: [{ field: 'title',
 function makeService() {
   const repo = {
     findPage: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+    countTags: vi.fn().mockResolvedValue({ tags: 50, tagGroups: 12 }),
     countVisible: vi.fn().mockResolvedValue(0),
     findCoverBookIds: vi.fn().mockResolvedValue(new Map()),
     findEntry: vi.fn().mockResolvedValue({ id: 5, name: 'Fantasy' }),
@@ -35,6 +36,13 @@ function makeService() {
 }
 
 describe('TaxonomyService', () => {
+  it('counts tags and genres with the same library and content restrictions', async () => {
+    const { service, repo } = makeService();
+    await expect(service.browseCounts(reqUser())).resolves.toEqual({ genres: 0, tags: 50, tagGroups: 12 });
+    expect(repo.countTags).toHaveBeenCalledWith({ libraryIds: [1, 2], contentFilters: EMPTY_CONTENT_FILTER_RULES });
+    expect(repo.countVisible).toHaveBeenCalledWith('genre', repo.countTags.mock.calls[0][0]);
+  });
+
   describe('findPage', () => {
     it('restricts a branch to its selected library and rejects incompatible requests', async () => {
       const { service, repo } = makeService();

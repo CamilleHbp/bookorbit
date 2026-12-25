@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Permission, type BrowseCounts, type JobsSummary } from '@bookorbit/types'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
+import { useNestedTags } from '@/features/taxonomy/composables/useNestedTags'
 import { SIDEBAR_NAV_REGISTRY, isNavEntryAllowed, resolveNavEntry, useSidebarNav } from '../useSidebarNav'
 
 const mocks = vi.hoisted(() => ({ permissions: new Set<string>(), jobsSummary: { value: null as JobsSummary | null } }))
@@ -325,12 +326,22 @@ describe('sidebar nav registry', () => {
     expect(resolveNavEntry(entry(id), context, makeRoute('dashboard'), id).badge).toEqual({ value: expected })
   })
 
+  it('shows the grouped or flat tag count beside Tags', () => {
+    const { showNestedTags } = useNestedTags()
+    const context = makeContext({ browseCounts: { authors: 1, series: 2, annotations: 3, tags: 243, tagGroups: 123 } })
+    const badge = () => resolveNavEntry(entry('tags'), context, makeRoute('tag-browser'), 'Tags').badge
+    expect(badge()).toEqual({ value: 123 })
+    showNestedTags.value = true
+    expect(badge()).toEqual({ value: 243 })
+    showNestedTags.value = false
+  })
+
   it('leaves the browse rows unbadged before the counts load and while they are zero', () => {
-    const zeroed = makeContext({ browseCounts: { authors: 0, series: 0, genres: 0, annotations: 0 } })
+    const zeroed = makeContext({ browseCounts: { authors: 0, series: 0, genres: 0, tags: 0, tagGroups: 0, annotations: 0 } })
     const olderServer = makeContext({ browseCounts: { authors: 4, series: 2, annotations: 1 } })
 
     expect(resolveNavEntry(entry('genres'), olderServer, makeRoute('dashboard'), 'genres').badge).toBeNull()
-    for (const id of ['authors', 'series', 'genres', 'annotations']) {
+    for (const id of ['authors', 'series', 'genres', 'tags', 'annotations']) {
       expect(resolveNavEntry(entry(id), makeContext(), makeRoute('dashboard'), id).badge).toBeNull()
       expect(resolveNavEntry(entry(id), zeroed, makeRoute('dashboard'), id).badge).toBeNull()
     }
