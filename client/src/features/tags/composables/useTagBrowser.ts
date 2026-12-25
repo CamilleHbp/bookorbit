@@ -19,7 +19,12 @@ export function useTagBrowser() {
   })
   const match = computed(() => (route.query.match === 'any' ? 'any' : 'all'))
   function toggleTag(name: string) {
-    const next = selected.value.includes(name) ? selected.value.filter((tag) => tag !== name) : [...selected.value, name].slice(0, 50)
+    // One parent filter covers the entire branch, including descendants that haven't loaded.
+    const next = selected.value.filter((tag) => tag !== name && !tag.startsWith(name + '.'))
+    if (!selected.value.includes(name)) {
+      if (next.length >= 50) return
+      next.push(name)
+    }
     void router.push({ query: { ...route.query, tag: next.length ? next : undefined } })
   }
   function clearTags() {

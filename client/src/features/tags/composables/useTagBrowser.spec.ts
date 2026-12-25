@@ -71,6 +71,17 @@ describe('tag book browser', () => {
     expect(state.selected.value).toEqual(['tone.Cozy'])
     wrapper.unmount()
   })
+  it('selects a partial branch then clears it without changing unrelated filters', async () => {
+    const { state, wrapper } = await setup('?tag=fantasy.dark&tag=fantasy.epic.high&tag=fantasyland.dark')
+    state.toggleTag('fantasy')
+    await flushPromises()
+    expect(state.selected.value).toEqual(['fantasyland.dark', 'fantasy'])
+    expect(latestBookQuery().filter.rules[0].value).toEqual(['fantasyland.dark', 'fantasy'])
+    state.toggleTag('fantasy')
+    await flushPromises()
+    expect(state.selected.value).toEqual(['fantasyland.dark'])
+    wrapper.unmount()
+  })
   it('changes matching mode and removes a selection without losing the other tag', async () => {
     const { state, wrapper, router } = await setup('?tag=genre.Fantasy&tag=tone.Cozy')
     await router.push({ query: { ...router.currentRoute.value.query, match: 'any' } })
