@@ -2,6 +2,7 @@ import { api } from '@/lib/api'
 import {
   taxonomyRouteSegment,
   type TaxonomyDetail,
+  type TagDescriptionUpdate,
   type TaxonomyIndexSort,
   type TaxonomyKind,
   type TaxonomyPage,
@@ -52,4 +53,13 @@ export function fetchTaxonomyDetail(kind: TaxonomyKind, id: number): Promise<Tax
 
 export function fetchSimilarTaxonomy(kind: TaxonomyKind, id: number): Promise<TaxonomySimilarResponse> {
   return read(`/api/v1/${taxonomyRouteSegment(kind)}/${id}/similar`, `Failed to fetch similar ${kind}s`)
+}
+
+export async function saveTagDescription(update: TagDescriptionUpdate): Promise<void> {
+  const response = await api('/api/v1/tags/description', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  })
+  if (!response.ok) throw new TaxonomyRequestError('Failed to save description', response.status)
 }

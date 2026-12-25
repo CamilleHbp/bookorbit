@@ -68,3 +68,9 @@ export type TaxonomySimilarResponse = {
 export function taxonomyRouteSegment(kind: TaxonomyKind): "genres" | "tags" {
   return kind === "genre" ? "genres" : "tags";
 }
+
+export type TagDescriptionUpdate = {
+  name: string;
+  description: string;
+  previous: string;
+};

@@ -22,3 +22,22 @@ it('loads only nonempty definitions by full tag path and allows a missing file',
     await rm(appDataPath, { recursive: true, force: true });
   }
 });
+
+it('persists concurrent edits across restarts, rejects stale saves and clears only the chosen path', async () => {
+  const appDataPath = await mkdtemp(join(tmpdir(), 'tag-edit-'));
+  try {
+    const glossary = new TagGlossary({ appDataPath } as never);
+    await glossary.onModuleInit();
+    const update = { name: 'fantasy.game', description: ' Game ', previous: '' };
+    await Promise.all([glossary.update(update), glossary.update({ ...update, name: 'fantasy', description: 'Parent' })]);
+    await expect(glossary.update(update)).rejects.toThrow('Description changed');
+    const reloaded = new TagGlossary({ appDataPath } as never);
+    await reloaded.onModuleInit();
+    expect(reloaded.get(update.name)).toBe('Game');
+    await reloaded.update({ ...update, previous: 'Game', description: '' });
+    expect(reloaded.get(update.name)).toBeUndefined();
+    expect(reloaded.get('fantasy')).toBe('Parent');
+  } finally {
+    await rm(appDataPath, { recursive: true, force: true });
+  }
+});

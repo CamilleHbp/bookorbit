@@ -6,6 +6,7 @@ import type {
   BooksPage,
   JumpBucketsQuery,
   JumpBucketsResponse,
+  TagDescriptionUpdate,
   TaxonomyDetail,
   TaxonomyKind,
   TaxonomyPage,
@@ -42,6 +43,11 @@ export class TaxonomyService {
     private readonly coverStore: BookCoverStore,
     private readonly glossary: TagGlossary,
   ) {}
+
+  async updateDescription(user: RequestUser, update: TagDescriptionUpdate) {
+    if (!(await this.repo.hasVisibleTag(update.name, await this.visibility(user)))) throw new NotFoundException('Tag not found');
+    return this.glossary.update(update);
+  }
 
   async findPage(kind: TaxonomyKind, user: RequestUser, dto: ListTaxonomyDto): Promise<TaxonomyPage> {
     const page = dto.page ?? 0;
