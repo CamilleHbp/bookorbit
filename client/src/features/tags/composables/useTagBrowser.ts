@@ -1,7 +1,8 @@
 import { computed, onActivated, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { BrowseEntityItem, GroupRule, SortSpec } from '@bookorbit/types'
-import { browseTags } from '../api/tags'
+import type { TaxonomyName, GroupRule, SortSpec } from '@bookorbit/types'
+import { fetchTaxonomyPage } from '@/features/taxonomy/api/taxonomy'
+import { useNestedTags } from '@/features/taxonomy/composables/useNestedTags'
 import { useBookWindow } from '@/features/book/composables/useBookWindow'
 import { useViewSearch } from '@/features/book/composables/useViewSearch'
 
@@ -29,10 +30,14 @@ export function useTagBrowser() {
     void router.push({ query: { ...route.query, match: value === 'any' ? 'any' : undefined } })
   }
   const tagSearch = ref('')
-  const prefix = ref<string>()
-  const separator = ref<string>()
+  const { showNestedTags } = useNestedTags()
+  const libraryId = computed(() => {
+    const id = Number(route.query.libraryId)
+    return Number.isSafeInteger(id) && id > 0 ? id : null
+  })
+  const appliedSearch = ref('')
   const page = ref(1)
-  const tags = ref<BrowseEntityItem[]>([])
+  const tags = ref<TaxonomyName[]>([])
   const tagTotal = ref(0)
   const tagsLoading = ref(false)
   const tagsError = ref(false)
@@ -44,12 +49,14 @@ export function useTagBrowser() {
     tagsLoading.value = true
     tagsError.value = false
     try {
-      const result = await browseTags({
-        search: tagSearch.value || undefined,
-        tagSeparator: separator.value,
-        tagPrefix: prefix.value,
-        page: page.value,
-        pageSize: 30,
+      const result = await fetchTaxonomyPage('tag', {
+        tagGrouping: showNestedTags.value || appliedSearch.value ? undefined : 'root',
+        q: appliedSearch.value || undefined,
+        sort: 'name',
+        order: 'asc',
+        libraryId: libraryId.value,
+        page: page.value - 1,
+        size: 30,
       })
       if (request !== generation) return
       tags.value = result.items
@@ -61,27 +68,21 @@ export function useTagBrowser() {
       if (request === generation) tagsLoading.value = false
     }
   }
-  function setGroup(nextSeparator?: string, nextPrefix?: string) {
-    separator.value = nextSeparator
-    prefix.value = nextPrefix
-    page.value = 1
-  }
-  function clearGroup() {
-    prefix.value = undefined
-    page.value = 1
-  }
   function previousPage() {
     page.value = Math.max(1, page.value - 1)
   }
   function nextPage() {
     page.value = Math.min(totalPages.value, page.value + 1)
   }
-  watch([separator, prefix, page], loadTags, { immediate: true })
+  watch(page, loadTags, { immediate: true })
+  watch([libraryId, showNestedTags, appliedSearch], () => {
+    if (page.value === 1) void loadTags()
+    else page.value = 1
+  })
   watch(tagSearch, () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
-      if (page.value === 1) void loadTags()
-      else page.value = 1
+      appliedSearch.value = tagSearch.value.trim()
     }, 250)
   })
   let activated = false
@@ -110,10 +111,7 @@ export function useTagBrowser() {
     q: debouncedQuery.value || undefined,
     sort: [{ field: sortKey.value, dir: sortKey.value === 'title' ? 'asc' : 'desc' }] as SortSpec[],
   }))
-  const endpoint = computed(() => {
-    const id = Number(route.query.libraryId)
-    return Number.isSafeInteger(id) && id > 0 ? `/api/v1/libraries/${id}/books` : '/api/v1/books/query'
-  })
+  const endpoint = computed(() => (libraryId.value ? `/api/v1/libraries/${libraryId.value}/books` : '/api/v1/books/query'))
   const books = useBookWindow({ endpoint, query })
   function loadMore() {
     return books.ensureRange(books.contiguousPrefix.value.length, books.contiguousPrefix.value.length + 99)
@@ -129,13 +127,11 @@ export function useTagBrowser() {
     tagTotal,
     tagsLoading,
     tagsError,
-    prefix,
-    separator,
+    libraryId,
+    showNestedTags,
     page,
     totalPages,
     loadTags,
-    setGroup,
-    clearGroup,
     previousPage,
     nextPage,
     searchQuery,

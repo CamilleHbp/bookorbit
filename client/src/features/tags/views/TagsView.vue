@@ -5,7 +5,8 @@ import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, List, Search, Tags, X } from '@lucide/vue'
 import type { BookCard } from '@bookorbit/types'
 import { useTagBrowser } from '../composables/useTagBrowser'
-import TagGroupPanel from '@/features/tools/entity-manager/components/TagGroupPanel.vue'
+import TagPickerNode from '@/features/taxonomy/components/TagPickerNode.vue'
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import VirtualBookGrid from '@/features/book/components/VirtualBookGrid.vue'
 import BookListRow from '@/features/book/components/BookListRow.vue'
 import BookQuickView from '@/features/book/components/BookQuickView.vue'
@@ -21,7 +22,22 @@ const { t } = useI18n()
 const router = useRouter()
 const { hasPermission } = usePermissions()
 const browser = useTagBrowser()
-const { selected, match, tagSearch, tags, tagTotal, tagsLoading, tagsError, prefix, page, totalPages, searchQuery, sortKey, books } = browser
+const {
+  selected,
+  match,
+  tagSearch,
+  tags,
+  tagTotal,
+  tagsLoading,
+  tagsError,
+  libraryId,
+  showNestedTags,
+  page,
+  totalPages,
+  searchQuery,
+  sortKey,
+  books,
+} = browser
 const { slots, total, loading, initialized, error, contiguousPrefix, ensureRange, reset } = books
 const { portraitCoverSize, gridGap } = useDisplaySettings()
 usePageTitle(computed(() => t('tagBrowser.title')))
@@ -30,7 +46,6 @@ const view = ref<'grid' | 'list'>('grid')
 const pickerExpanded = ref(false)
 const resultHeading = ref<HTMLElement | null>(null)
 const hasMore = computed(() => contiguousPrefix.value.length < total.value)
-const activeGroup = computed(() => (prefix.value === undefined ? '' : prefix.value || t('tools.tagManager.ungrouped')))
 function togglePicker() {
   pickerExpanded.value = !pickerExpanded.value
 }
@@ -78,8 +93,13 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
 
 <template>
   <div class="flex h-full min-h-0 flex-col gap-4 p-4 sm:p-6">
-    <header class="flex items-center justify-between gap-3">
-      <h1 class="flex items-center gap-2 text-xl font-semibold"><Tags :size="22" aria-hidden="true" />{{ t('tagBrowser.title') }}</h1>
+    <header class="flex flex-wrap items-center gap-2">
+      <h1 class="me-auto flex items-center gap-2 text-xl font-semibold"><Tags :size="22" aria-hidden="true" />{{ t('tagBrowser.title') }}</h1>
+      <RouterLink
+        :to="{ name: 'tags', query: libraryId ? { libraryId: String(libraryId) } : undefined }"
+        class="inline-flex min-h-10 items-center rounded-md px-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+        >{{ t('taxonomy.index.tagIndex') }}</RouterLink
+      >
       <button
         v-if="hasPermission('library_edit_metadata')"
         type="button"
@@ -91,7 +111,7 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
     </header>
     <div class="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:gap-6">
       <aside
-        class="flex min-h-0 shrink-0 flex-col lg:w-72 lg:border-e lg:border-border lg:pe-5"
+        class="flex min-h-0 shrink-0 flex-col lg:w-80 lg:border-e lg:border-border lg:pe-5"
         :class="pickerExpanded ? 'flex-1 lg:flex-none' : ''"
         :aria-label="t('tagBrowser.choose')"
       >
@@ -108,25 +128,21 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
           ><ChevronDown :size="16" aria-hidden="true" />
         </button>
         <div id="tag-picker" class="min-h-0 flex-col gap-3 pt-2 lg:flex lg:flex-1 lg:pt-0" :class="pickerExpanded ? 'flex flex-1' : 'hidden'">
-          <TagGroupPanel :revision="0" :prefix="prefix" reader compact @filter="browser.setGroup" />
-          <div v-if="activeGroup" class="flex items-center justify-between gap-2 text-xs">
-            <span class="break-all">{{ t('tools.tagManager.activeGroup', { group: activeGroup }) }}</span><button
-              class="shrink-0 text-primary underline"
-              type="button"
-              @click="browser.clearGroup"
-            >
-              {{ t('tools.tagManager.allTags') }}
-            </button>
-          </div>
           <label class="relative block"
             ><Search :size="16" class="pointer-events-none absolute start-3 top-3 text-muted-foreground" aria-hidden="true" /><input
               v-model="tagSearch"
+              maxlength="200"
               type="search"
               :aria-label="t('tagBrowser.searchTags')"
               :placeholder="t('tagBrowser.searchTags')"
               class="h-10 w-full rounded-md border border-input bg-background pe-3 ps-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           /></label>
-          <p class="text-xs text-muted-foreground" aria-live="polite">{{ t('tools.tagManager.resultCount', { count: tagTotal }) }}</p>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs text-muted-foreground" aria-live="polite">{{ t('taxonomy.index.tagCount', { count: tagTotal }) }}</span>
+            <label for="picker-nested" class="flex min-h-9 cursor-pointer items-center gap-2 text-sm"
+              >{{ t('taxonomy.index.showNestedTags') }}<ToggleSwitch id="picker-nested" v-model="showNestedTags"
+            /></label>
+          </div>
           <div class="min-h-0 flex-1 overflow-y-auto" :aria-busy="tagsLoading">
             <p v-if="tagsLoading" role="status" class="py-3 text-sm text-muted-foreground">{{ t('common.loading') }}</p>
             <div v-else-if="tagsError" role="alert" class="space-y-2 py-3 text-sm">
@@ -134,25 +150,16 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
               <button type="button" class="text-primary underline" @click="browser.loadTags">{{ t('common.retry') }}</button>
             </div>
             <p v-else-if="!tags.length" class="py-3 text-sm text-muted-foreground">{{ t('tagBrowser.noTags') }}</p>
-            <div v-else class="space-y-1">
-              <label
+            <ul v-else class="space-y-0.5">
+              <TagPickerNode
                 v-for="tag in tags"
-                :key="tag.id"
-                class="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 py-2 text-sm hover:bg-accent"
-                :class="selected.includes(tag.name) ? 'bg-accent text-accent-foreground' : ''"
-              >
-                <input
-                  type="checkbox"
-                  class="size-4 shrink-0 accent-primary"
-                  :checked="selected.includes(tag.name)"
-                  :disabled="selected.length >= 50 && !selected.includes(tag.name)"
-                  @change="browser.toggleTag(tag.name)"
-                />
-                <span class="min-w-0 flex-1 break-words">{{ tag.name }}</span><span class="text-xs tabular-nums text-muted-foreground">{{
-                  tag.bookCount
-                }}</span>
-              </label>
-            </div>
+                :key="tag.name"
+                :item="tag"
+                :selected="selected"
+                :library-id="libraryId"
+                @select="browser.toggleTag"
+              />
+            </ul>
           </div>
           <p v-if="selected.length >= 50" class="text-xs text-muted-foreground">{{ t('tagBrowser.limit') }}</p>
           <nav v-if="totalPages > 1" class="flex items-center justify-between gap-2" :aria-label="t('tagBrowser.choose')">

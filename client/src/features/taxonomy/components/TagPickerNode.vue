@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { computed, useId } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ChevronRight } from '@lucide/vue'
+import type { TaxonomyName } from '@bookorbit/types'
+import { formatNumber } from '@/i18n/formatters'
+import { useTagBranch } from '../composables/useTagBranch'
+
+const props = defineProps<{
+  item: TaxonomyName
+  selected: string[]
+  libraryId?: number | null
+  depth?: number
+}>()
+const emit = defineEmits<{ select: [name: string] }>()
+const { t } = useI18n()
+const id = useId()
+const { expanded, children, pending, more, failed, toggle, load } = useTagBranch(props)
+const checked = computed(() => props.selected.includes(props.item.name))
+const below = computed(() => props.selected.filter((name) => name.startsWith(props.item.name + '.')).length)
+const label = computed(() => (props.depth ? props.item.name.split('.').at(-1) || props.item.name : props.item.name))
+const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBranch' : 'taxonomy.index.expandBranch', { name: props.item.name }))
+function select(name: string) {
+  emit('select', name)
+}
+function handleChange() {
+  select(props.item.name)
+}
+</script>
+
+<template>
+  <li>
+    <div
+      class="flex min-h-10 items-center rounded-md hover:bg-accent focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring"
+      :class="checked ? 'bg-accent text-accent-foreground' : ''"
+    >
+      <button
+        v-if="item.id < 0"
+        type="button"
+        class="grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        :aria-label="toggleLabel"
+        :aria-expanded="expanded"
+        :aria-controls="id"
+        @click="toggle"
+      >
+        <ChevronRight :size="16" :class="expanded ? 'rotate-90' : 'rtl:rotate-180'" aria-hidden="true" />
+      </button>
+      <span v-else class="w-10 shrink-0" />
+      <label class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 pe-2 text-sm" :title="item.name">
+        <input
+          type="checkbox"
+          class="size-4 shrink-0 accent-primary"
+          :aria-label="item.name"
+          :checked="checked"
+          :disabled="selected.length >= 50 && !checked"
+          @change="handleChange"
+        />
+        <span class="min-w-0 flex-1 wrap-anywhere">
+          {{ label }}
+          <span v-if="item.id < 0 && below && !expanded" class="block text-xs text-primary">{{
+            t('taxonomy.index.selectedBelow', { count: below })
+          }}</span>
+        </span>
+        <span class="text-xs text-muted-foreground tabular-nums">{{ formatNumber(item.bookCount) }}</span>
+      </label>
+    </div>
+    <ul v-if="item.id < 0" v-show="expanded" :id="id" class="border-s border-border" :class="(depth ?? 0) < 5 ? 'ms-5' : ''" :aria-busy="pending">
+      <TagPickerNode
+        v-for="child in children"
+        :key="child.name"
+        :item="child"
+        :depth="(depth ?? 0) + 1"
+        :selected="selected"
+        :library-id="libraryId"
+        @select="select"
+      />
+      <li v-if="pending" role="status" class="px-4 py-2 text-sm text-muted-foreground">{{ t('common.loading') }}</li>
+      <li v-else-if="failed || more">
+        <button type="button" class="min-h-10 px-4 text-sm text-primary hover:underline" @click="load">
+          {{ failed ? t('common.retry') : t('taxonomy.index.moreTags') }}
+        </button>
+      </li>
+    </ul>
+  </li>
+</template>
