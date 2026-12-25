@@ -24,10 +24,13 @@ def generated_update_label(source, label):
 
 
 def resolve(source, labels, rules):
-    general, specific = {}, {}
+    general, specific, shared = {}, {}, {}
     for rule in rules:
         index = (rule['field'], key(rule['value']))
-        if rule['source'] is None:
+        if rule['field'] in ('tags', 'genres'):
+            if rule['source'] is None or index[1] not in shared:
+                shared[index[1]] = rule
+        elif rule['source'] is None:
             general[index] = rule
         elif rule['source'] == source:
             specific[index] = rule
@@ -36,9 +39,9 @@ def resolve(source, labels, rules):
     targets, pending, categories = {}, set(), {'fandoms': [], 'characters': [], 'relationships': [], 'warnings': [], 'rating': ''}
     for item in labels:
         field, value = item['field'], key(item['value'])
-        if not value or field == 'genres':
+        if not value:
             continue
-        rule = specific.get((field, value), general.get((field, value)))
+        rule = shared.get(value) if field in ('tags', 'genres') else specific.get((field, value), general.get((field, value)))
         if field == 'characters' or (field == 'relationships' and value not in BROAD) or (field in ('tags', 'genres') and value in blocked):
             if rule is not None and not rule.get('unresolved'):
                 for target in rule['targets']:
@@ -53,8 +56,6 @@ def resolve(source, labels, rules):
             pending.add((field, value))
             continue
         for target in rule['targets']:
-            if target['field'] == 'genres':
-                continue
             targets[(target['field'], target['name'])] = target
             if field in ('fandoms', 'relationships', 'warnings') and target['name'] not in categories[field]:
                 categories[field].append(target['name'])

@@ -1,7 +1,7 @@
 import { Permission } from '@bookorbit/types';
 import type { RequestUser } from '../../common/types/request-user';
 import { ConflictException, BadRequestException, Inject, Injectable, Logger, NotFoundException, ForbiddenException } from '@nestjs/common';
-import { and, eq, inArray, notExists, sql } from 'drizzle-orm';
+import { and, or, eq, inArray, notExists, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { IncomingLabel, LabelRule, LabelTarget, FanfictionPreview, FanfictionTagRule } from '@bookorbit/types';
 import { DB } from '../../db';
@@ -124,7 +124,7 @@ export class TagMatchingService {
         .insert(s.tagMatchingRules)
         .values({
           rulebookId: own.id,
-          source,
+          source: '',
           field: 'tags',
           value: rule.remoteTag,
           key: labelKey(rule.remoteTag),
@@ -181,13 +181,10 @@ export class TagMatchingService {
     rulebookId: number,
     source: string,
     labels: IncomingLabel[],
-    sourceKey = '',
+    sourceKey = 'preview',
     assigned?: { tags: Array<{ id: number; name: string }>; genres: Array<{ id: number; name: string }> },
   ) {
-    const manualGenres = sourceKey.startsWith('fanfiction:');
-    const genreLabels = manualGenres ? labels.filter((label) => label.field === 'genres') : [];
-    if (manualGenres) labels = labels.filter((label) => label.field !== 'genres');
-    validateLabels({ sourceKey: 'preview', source, labels });
+    validateLabels({ sourceKey, source, labels });
     const keys = [...new Set(labels.map((l) => labelKey(l.value)))];
     const rules = keys.length
       ? await tx
@@ -196,7 +193,7 @@ export class TagMatchingService {
           .where(
             and(
               eq(s.tagMatchingRules.rulebookId, rulebookId),
-              inArray(s.tagMatchingRules.source, ['', source]),
+              or(inArray(s.tagMatchingRules.source, ['', source]), inArray(s.tagMatchingRules.field, ['tags', 'genres'])),
               inArray(s.tagMatchingRules.key, keys),
             ),
           )
@@ -232,7 +229,9 @@ export class TagMatchingService {
     }
     // Missing targets stay unresolved. Source-specific deleted targets also shadow general aliases.
     const blocked = new Set(
-      rules.filter((r) => r.source === source && r.action === 'match' && !byRule.has(r.id)).map((r) => JSON.stringify([r.field, r.key])),
+      rules
+        .filter((r) => !['tags', 'genres'].includes(r.field) && r.source === source && r.action === 'match' && !byRule.has(r.id))
+        .map((r) => JSON.stringify([r.field, r.key])),
     );
     const active: LabelRule[] = rules
       .filter((r) => (r.action === 'ignore' || byRule.has(r.id)) && (r.source !== '' || !blocked.has(JSON.stringify([r.field, r.key]))))
@@ -240,7 +239,7 @@ export class TagMatchingService {
         source: r.source || null,
         field: r.field,
         value: r.value,
-        targets: r.action === 'ignore' ? [] : byRule.get(r.id)!.filter((target) => !manualGenres || target.field !== 'genres'),
+        targets: r.action === 'ignore' ? [] : byRule.get(r.id)!,
         fandomTargets:
           r.action === 'ignore'
             ? []
@@ -260,22 +259,15 @@ export class TagMatchingService {
           existing.set(key, targets);
         }
       }
-      const manualGenreLabels: IncomingLabel[] = [];
+
       for (const label of resolved.pending) {
-        const targets = (existing.get(labelKey(label.value)) ?? []).filter((target) => !manualGenres || target.field !== 'genres');
+        const targets = existing.get(labelKey(label.value)) ?? [];
         if (targets.length) active.push({ source, field: label.field, value: label.value, targets });
-        else if (manualGenres && existing.has(labelKey(label.value))) manualGenreLabels.push(label);
       }
       resolved = matchLabels(source, labels, active);
-      if (manualGenreLabels.length) {
-        const manualKeys = new Set(manualGenreLabels.map((label) => JSON.stringify([label.field, labelKey(label.value)])));
-        resolved.pending = resolved.pending.filter((label) => !manualKeys.has(JSON.stringify([label.field, labelKey(label.value)])));
-        resolved.ignored.push(...manualGenreLabels);
-      }
     }
     return {
       ...resolved,
-      ignored: [...resolved.ignored, ...genreLabels],
       names,
       rules: active,
       hasFandom:
@@ -447,7 +439,6 @@ export class TagMatchingService {
       const exclusions = await tx.select().from(s.tagMatchingExclusions).where(eq(s.tagMatchingExclusions.bookId, bookId));
       const selected = resolved.targets.filter((t) => !exclusions.some((e) => (t.field === 'tags' ? e.tagId === t.id : e.genreId === t.id)));
       for (const field of ['tags', 'genres'] as const) {
-        if (field === 'genres' && input.sourceKey.startsWith('fanfiction:')) continue;
         if (metadata.lockedFields.includes(field) && !options.overrideFields?.includes(field)) continue;
         await this.syncAssignments(
           tx,

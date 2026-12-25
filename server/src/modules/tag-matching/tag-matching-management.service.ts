@@ -135,7 +135,7 @@ export class TagMatchingManagementService {
     const scope = await this.bookScope(user);
     const o = s.tagMatchingObservations;
     // Compute unresolved status against current rules, so saving a match immediately clears its queue entry.
-    const unresolved = sql`not exists (select 1 from tag_matching_rules r where r.rulebook_id=${own.id} and r.field=${o.field} and r.key=${o.key} and (r.source='' or r.source=${o.source}) and (r.action='ignore' or exists(select 1 from tag_matching_targets t where t.rule_id=r.id)) and not exists(select 1 from tag_matching_rules specific where r.source='' and specific.rulebook_id=r.rulebook_id and specific.field=r.field and specific.key=r.key and specific.source=${o.source}))`;
+    const unresolved = sql`not exists (select 1 from tag_matching_rules r where r.rulebook_id=${own.id} and r.key=${o.key} and ((r.field in ('tags','genres') and ${o.field} in ('tags','genres')) or (r.field=${o.field} and (r.source='' or r.source=${o.source}))) and (r.action='ignore' or exists(select 1 from tag_matching_targets t where t.rule_id=r.id)) and not exists(select 1 from tag_matching_rules specific where r.field not in ('tags','genres') and r.source='' and specific.rulebook_id=r.rulebook_id and specific.field=r.field and specific.key=r.key and specific.source=${o.source}))`;
     const where = and(
       eq(o.rulebookId, own.id),
       sql`${o.status} <> 'suppressed'`,
@@ -144,9 +144,6 @@ export class TagMatchingManagementService {
         sql`, `,
       )}))`,
       unresolved,
-      // Story genres are managed manually, and labels already assigned to this book
-      // need no decision. Evaluate this live so removals can reopen a real review.
-      sql`not (${o.field}='genres' and ${o.sourceKey} like 'fanfiction:%')`,
       sql`not exists (select 1 from book_tags assigned join tags canonical on canonical.id=assigned.tag_id
         where assigned.book_id=${o.bookId} and lower(btrim(regexp_replace(normalize(canonical.name, NFC), '\\s+', ' ', 'g')))=${o.key})`,
       sql`not exists (select 1 from book_genres assigned join genres canonical on canonical.id=assigned.genre_id
@@ -203,7 +200,7 @@ export class TagMatchingManagementService {
             join tag_matching_targets target on target.rule_id=r.id
             join tags fandom on fandom.id=target.tag_id and fandom.name like 'fandom.%'
             where evidence.book_id=${snapshots.bookId} and evidence.source_key=${snapshots.sourceKey}
-              and not exists (select 1 from tag_matching_rules specific where r.source='' and specific.rulebook_id=r.rulebook_id
+              and not exists (select 1 from tag_matching_rules specific where r.field not in ('tags','genres') and r.source='' and specific.rulebook_id=r.rulebook_id
                 and specific.field=r.field and specific.key=r.key and specific.source=evidence.source))`,
           sql`not exists (select 1 from book_tags assigned join tags fandom on fandom.id=assigned.tag_id
             where assigned.book_id=${snapshots.bookId} and fandom.name like 'fandom.%')`,
@@ -256,6 +253,7 @@ export class TagMatchingManagementService {
   }
 
   async save(user: RequestUser, dto: SaveMatchingRuleDto) {
+    if (dto.field === 'tags' || dto.field === 'genres') dto = { ...dto, source: '', field: 'tags' };
     if (dto.action === 'ignore' && (dto.targets.length || dto.newTargets?.length))
       throw new BadRequestException('Ignored labels cannot have targets');
     if (dto.action === 'match' && !dto.targets.length && !dto.newTargets?.length) throw new BadRequestException('Choose a tag or genre');
@@ -404,7 +402,7 @@ export class TagMatchingManagementService {
         await tx
           .insert(s.tagMatchingTargets)
           .values(unique.map((t) => ({ ruleId: rule.id, ...(t.field === 'tags' ? { tagId: t.id } : { genreId: t.id }) })));
-      // EPUB subjects arrive as genres. Remember each approved destination without replacing an explicit file rule.
+      // Remember approved names without replacing explicit aliases.
       const createdIdentities = new Map<string, string>();
       for (const target of canonical.values()) {
         const key = labelKey(target.name);
@@ -414,8 +412,8 @@ export class TagMatchingManagementService {
             .insert(s.tagMatchingRules)
             .values({
               rulebookId: own.id,
-              source: 'file',
-              field: 'genres',
+              source: '',
+              field: 'tags',
               value: target.name,
               key,
               action: 'match',
