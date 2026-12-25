@@ -40,7 +40,7 @@ it('loads one branch at a time, retries and ignores stale pages after a library 
 })
 
 it('loads subgenres from the genre endpoint within the chosen library', async () => {
-  vi.mocked(fetchTaxonomyPage).mockResolvedValueOnce({ items: [], total: 0 } as TaxonomyPage)
+  vi.mocked(fetchTaxonomyPage).mockResolvedValueOnce({ items: [], total: 0, page: 0, size: 20, totals: { genre: 1, tag: 0 } })
   const branch = useTagBranch({ kind: 'genre', item: { id: -2, name: 'Science Fiction', bookCount: 4 }, libraryId: 3 })
   branch.toggle()
   await flushPromises()
