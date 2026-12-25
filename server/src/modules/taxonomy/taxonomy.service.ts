@@ -71,7 +71,7 @@ export class TaxonomyService {
         order: dto.order ?? 'asc',
       }),
       this.repo.countVisible('genre', visibility),
-      this.repo.countVisible('tag', visibility, undefined, groupTags),
+      this.repo.countVisible('tag', visibility),
     ]);
 
     const covers = await this.repo.findCoverBookIds(

@@ -29,8 +29,16 @@ function latestBookQuery() {
 describe('tag book browser', () => {
   beforeEach(() => {
     request.mockReset()
-    request.mockImplementation(async () => new Response(JSON.stringify({ items: [], total: 0, page: 1, pageSize: 30 })))
+    request.mockImplementation(async () => new Response(JSON.stringify({ items: [], totals: { genre: 0, tag: 0 }, total: 0, page: 1, pageSize: 30 })))
   })
+  it('displays the total number of tags but paginates only the groups', async () => {
+    request.mockImplementation(async () => new Response(JSON.stringify({ items: [], total: 31, totals: { genre: 0, tag: 243 } })))
+    const { state, wrapper } = await setup()
+    expect(state.tagTotal.value).toBe(243)
+    expect(state.totalPages.value).toBe(2)
+    wrapper.unmount()
+  })
+
   it('keeps grouped tag results in the selected library', async () => {
     const { wrapper } = await setup('?tag=web-serial&libraryId=4')
     const call = request.mock.calls.find(([url]) => url === '/api/v1/libraries/4/books')
@@ -75,11 +83,14 @@ describe('tag book browser', () => {
   })
   it('reports catalog failures instead of showing an empty successful result', async () => {
     request.mockImplementation(
-      async (url) => new Response(JSON.stringify({ items: [], total: 0 }), { status: String(url).startsWith('/api/v1/tags?') ? 403 : 200 }),
+      async (url) =>
+        new Response(JSON.stringify({ items: [], totals: { genre: 0, tag: 0 }, total: 0 }), {
+          status: String(url).startsWith('/api/v1/tags?') ? 403 : 200,
+        }),
     )
     const { state, wrapper } = await setup()
     expect(state.tagsError.value).toBe(true)
-    request.mockResolvedValue(new Response(JSON.stringify({ items: [], total: 0 })))
+    request.mockResolvedValue(new Response(JSON.stringify({ items: [], totals: { genre: 0, tag: 0 }, total: 0 })))
     await state.loadTags()
     expect(state.tagsError.value).toBe(false)
     wrapper.unmount()

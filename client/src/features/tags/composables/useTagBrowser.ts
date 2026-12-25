@@ -39,9 +39,10 @@ export function useTagBrowser() {
   const page = ref(1)
   const tags = ref<TaxonomyName[]>([])
   const tagTotal = ref(0)
+  const rowTotal = ref(0)
   const tagsLoading = ref(false)
   const tagsError = ref(false)
-  const totalPages = computed(() => Math.max(1, Math.ceil(tagTotal.value / 30)))
+  const totalPages = computed(() => Math.max(1, Math.ceil(rowTotal.value / 30)))
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   async function loadTags() {
@@ -60,7 +61,8 @@ export function useTagBrowser() {
       })
       if (request !== generation) return
       tags.value = result.items
-      tagTotal.value = result.total
+      rowTotal.value = result.total
+      tagTotal.value = appliedSearch.value ? result.total : result.totals.tag
       if (page.value > totalPages.value) page.value = totalPages.value
     } catch {
       if (request === generation) tagsError.value = true

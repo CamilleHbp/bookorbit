@@ -61,7 +61,12 @@ describe('TaxonomyService', () => {
 
     it('groups visible tags before pagination and reveals individual search hits', async () => {
       const { service, repo } = makeService();
-      await service.findPage('tag', reqUser(), { tagGrouping: 'root' });
+      repo.findPage.mockResolvedValue({ items: [], total: 31 });
+      repo.countVisible.mockResolvedValue(243);
+      const page = await service.findPage('tag', reqUser(), { tagGrouping: 'root' });
+      expect(page.total).toBe(31);
+      expect(page.totals.tag).toBe(243);
+      expect(repo.countVisible).toHaveBeenCalledWith('tag', expect.anything());
       expect(repo.findPage).toHaveBeenCalledWith(expect.objectContaining({ groupTags: true }));
       await service.findPage('tag', reqUser(), { tagGrouping: 'root', q: 'fantasy' });
       expect(repo.findPage).toHaveBeenLastCalledWith(expect.objectContaining({ groupTags: false }));
