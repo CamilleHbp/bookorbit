@@ -5,7 +5,7 @@ import type { TaxonomyPage } from '@bookorbit/types'
 import { fetchTaxonomyPage } from '../api/taxonomy'
 import { useTagBranch } from './useTagBranch'
 
-vi.mock('../api/taxonomy', () => ({ fetchTaxonomyPage: vi.fn() }))
+vi.mock('../api/taxonomy', () => ({ fetchTaxonomyPage: vi.fn<typeof fetchTaxonomyPage>() }))
 
 it('loads one branch at a time, retries and ignores stale pages after a library change', async () => {
   const request = vi.mocked(fetchTaxonomyPage)
