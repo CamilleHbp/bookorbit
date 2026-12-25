@@ -226,13 +226,14 @@
              # logger.debug("chapter:%s %s %s"%(len(chap['html']), chap['title'],chap['url']))
              if chap['html']:
                  chap_data = chap['html']
-@@ -747,3 +747,3 @@
+@@ -762,3 +762,3 @@
                  # logger.debug(f"{=}")
 -                json_str = removeEntities(json.dumps(chap)).replace('"','&quot;')
 +                json_str = removeEntities(json.dumps(chap)).replace('<','&lt;').replace('"','&quot;')
                  json_metatag = f'''
-@@ -756,3 +756,3 @@
+@@ -771,4 +771,4 @@
                      if isinstance(v,str):
 -                        chap[k]=removeEntities(v).replace('"','&quot;')
 +                        chap[k]=removeEntities(v).replace('<','&lt;').replace('"','&quot;')
  
+                 fullhtml = CHAPTER_START.substitute(chap) + \
