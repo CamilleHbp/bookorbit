@@ -19,6 +19,7 @@ import { useCollections } from '@/features/collection/composables/useCollections
 import { useLibraries } from '@/features/library/composables/useLibraries'
 import { fieldLabel, filterValueLabel } from '@/features/book/lib/filter-labels'
 import { normalizeSearch } from './field-listbox'
+import { tagFilterOptions } from './tag-filter-options'
 
 /**
  * A field's values as a checklist. Short, known lists (read status, format, library, collection)
@@ -128,7 +129,8 @@ async function search(q: string) {
     const res = await api(`${url}?q=${encodeURIComponent(q)}`)
     if (requestId !== latestRequest || !res.ok) return
     const data = (await res.json()) as { name: string }[]
-    results.value = data.map((item) => item.name)
+    const names = data.map((item) => item.name)
+    results.value = props.field === 'tag' ? tagFilterOptions(names, q) : names
   } catch {
     if (requestId === latestRequest) results.value = []
   }

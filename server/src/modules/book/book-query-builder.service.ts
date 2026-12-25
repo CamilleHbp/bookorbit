@@ -1374,6 +1374,7 @@ export class BookQueryBuilder {
   }
 
   private tagRuleToSql(operator: string, values?: string[]): SQL {
+    const matchesTag = (name: string) => or(eq(tags.name, name), sql`starts_with(${tags.name}, ${name + '.'})`)!;
     const existsTag = (whereClause?: SQL) => {
       const predicates: SQL[] = [eq(bookTags.bookId, books.id)];
       if (whereClause) predicates.push(whereClause);
@@ -1388,13 +1389,13 @@ export class BookQueryBuilder {
     switch (operator) {
       case 'includesAny':
         if (!values?.length) return sql`1 = 0`;
-        return existsTag(or(...values.map((v) => eq(tags.name, v)))!);
+        return existsTag(or(...values.map(matchesTag))!);
       case 'includesAll':
         if (!values?.length) return sql`1 = 0`;
-        return and(...values.map((v) => existsTag(eq(tags.name, v))))!;
+        return and(...values.map((v) => existsTag(matchesTag(v))))!;
       case 'excludesAll':
         if (!values?.length) return sql`1 = 1`;
-        return not(existsTag(or(...values.map((v) => eq(tags.name, v)))!));
+        return not(existsTag(or(...values.map(matchesTag))!));
       case 'isEmpty':
         return not(existsTag());
       case 'isNotEmpty':
