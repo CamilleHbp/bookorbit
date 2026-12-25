@@ -27,7 +27,7 @@ const label = computed(() => t('taxonomy.index.rowLabel', { name: props.item.nam
 </script>
 
 <template>
-  <TagBranch v-if="kind === 'tag' && item.id < 0" :item="item" :library-id="libraryId" cloud />
+  <TagBranch v-if="item.id < 0" :kind="kind" :item="item" :library-id="libraryId" cloud />
   <RouterLink v-else :to="to" class="taxonomy-chip" :data-size="size" :aria-label="label">
     <span class="truncate"><TaxonomyHighlight :name="item.name" :query="query" /></span>
     <span class="taxonomy-chip-count" aria-hidden="true">{{ formatNumber(item.bookCount) }}</span>

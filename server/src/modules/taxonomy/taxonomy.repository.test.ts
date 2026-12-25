@@ -16,6 +16,25 @@ function makeRepo() {
 }
 
 describe('TaxonomyRepository', () => {
+  it('counts unique books under the real parent genre before pagination', async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const repo = new TaxonomyRepository(drizzle({ client: { query } as never, schema }) as never);
+    await repo.findPage({
+      kind: 'genre',
+      groupTags: true,
+      userId: 7,
+      visibility: { libraryIds: [4] },
+      page: 0,
+      size: 10,
+      sort: 'name',
+      order: 'asc',
+    });
+    const [config] = query.mock.calls[0];
+    expect(config.text).toContain('count(distinct "books"."id")');
+    expect(config.text).toContain('group by coalesce("parent_genre"."name", "genres"."name")');
+    expect(config.text).toContain('left join "genres" "parent_genre"');
+  });
+
   it('groups the next level before pagination with a literal prefix and visible books only', async () => {
     const query = vi.fn().mockResolvedValue({ rows: [] });
     const repo = new TaxonomyRepository(drizzle({ client: { query } as never, schema }) as never);
@@ -46,9 +65,8 @@ describe('TaxonomyRepository', () => {
     const genre = render(repo.membershipClause('genre', 5));
     const tag = render(repo.membershipClause('tag', 5));
 
-    expect(genre.sql).toContain(
-      'exists ((select 1 from "book_genres" where ("book_genres"."book_id" = "books"."id" and "book_genres"."genre_id" = $1)))',
-    );
+    expect(genre.sql).toContain('child.id=root.id');
+    expect(genre.sql).toContain("starts_with(replace(lower(child.name), ' ', '-'), replace(lower(root.name), ' ', '-') || '.')");
     expect(genre.params).toEqual([5]);
     expect(tag.sql).toContain('"book_tags"."tag_id" = $1');
   });

@@ -9,6 +9,7 @@ import { useTagBranch } from '../composables/useTagBranch'
 import { taxonomyLocation } from '../lib/taxonomy-text'
 
 const props = defineProps<{
+  kind?: 'genre' | 'tag'
   item: TaxonomyName
   libraryId?: number | null
   sort?: TaxonomyIndexSort
@@ -20,8 +21,23 @@ const props = defineProps<{
 const { t } = useI18n()
 const id = useId()
 const { expanded, children, pending, more, failed, toggle, load } = useTagBranch(props)
-const label = computed(() => (props.depth ? props.item.name.split('.').at(-1) || props.item.name : props.item.name))
-const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBranch' : 'taxonomy.index.expandBranch', { name: props.item.name }))
+const label = computed(() => {
+  if (!props.depth) return props.item.name
+  const leaf = props.item.name.split('.').at(-1) || props.item.name
+  return props.kind === 'genre' ? leaf.replaceAll('-', ' ').replace(/^./u, (first) => first.toLocaleUpperCase()) : leaf
+})
+const toggleLabel = computed(() =>
+  t(
+    props.kind === 'genre'
+      ? expanded.value
+        ? 'taxonomy.index.collapseGenre'
+        : 'taxonomy.index.expandGenre'
+      : expanded.value
+        ? 'taxonomy.index.collapseBranch'
+        : 'taxonomy.index.expandBranch',
+    { name: props.item.name },
+  ),
+)
 </script>
 
 <template>
@@ -43,7 +59,7 @@ const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBr
       <div v-if="row" class="min-w-0 flex-1"><slot /></div>
       <RouterLink
         v-else
-        :to="taxonomyLocation('tag', item, libraryId)"
+        :to="taxonomyLocation(kind ?? 'tag', item, libraryId)"
         :title="item.name"
         :aria-label="t('taxonomy.index.rowLabel', { name: item.name, count: item.bookCount })"
         class="flex min-h-10 min-w-0 flex-1 items-center justify-between gap-3 rounded-md ps-2 pe-3 text-sm font-medium hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
@@ -63,6 +79,7 @@ const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBr
       <TagBranch
         v-for="child in children"
         :key="child.name"
+        :kind="kind"
         :item="child"
         :depth="(depth ?? 0) + 1"
         :library-id="libraryId"
@@ -71,7 +88,7 @@ const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBr
       />
       <div v-if="pending" role="status" class="px-4 py-2 text-sm text-muted-foreground">{{ t('common.loading') }}</div>
       <button v-else-if="failed || more" type="button" class="min-h-10 px-4 text-sm text-primary hover:underline" @click="load">
-        {{ failed ? t('common.retry') : t('taxonomy.index.moreTags') }}
+        {{ failed ? t('common.retry') : t(kind === 'genre' ? 'taxonomy.index.moreGenres' : 'taxonomy.index.moreTags') }}
       </button>
     </div>
   </div>

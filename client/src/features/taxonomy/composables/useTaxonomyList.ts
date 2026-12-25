@@ -13,7 +13,7 @@ export const TAXONOMY_TOP_COUNT = 18
  */
 export function useTaxonomyList(kind: TaxonomyKind) {
   const { showNestedTags } = useNestedTags()
-  const grouping = computed(() => (showNestedTags.value ? {} : { tagGrouping: 'root' as const }))
+  const grouping = computed(() => (kind === 'tag' && showNestedTags.value ? {} : { tagGrouping: 'root' as const }))
   const items = ref<TaxonomySummary[]>([])
   const total = ref(0)
   const totals = ref<Record<TaxonomyKind, number>>({ genre: 0, tag: 0 })
