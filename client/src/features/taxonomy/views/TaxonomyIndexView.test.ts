@@ -117,13 +117,11 @@ describe('TaxonomyIndexView', () => {
     expect(localStorage.getItem(VIEW_MODE_KEY)).toContain('cloud')
   })
 
-  it('keeps the chosen library when switching between genres and tags', async () => {
-    mocks.route.query = { libraryId: '4' }
+  it('keeps tag controls off the Genres page', async () => {
     const wrapper = mountIndex()
     await flushPromises()
-
-    wrapper.findComponent({ name: 'TaxonomyKindSwitch' }).vm.$emit('select', 'tag')
-
-    expect(mocks.push).toHaveBeenCalledWith({ name: 'tags', query: { libraryId: '4' } })
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
+    expect(wrapper.find('#show-nested-tags').exists()).toBe(false)
+    wrapper.unmount()
   })
 })

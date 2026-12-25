@@ -98,6 +98,7 @@ describe('sidebar nav registry', () => {
       'authors',
       'series',
       'genres',
+      'tags',
       'annotations',
     ])
   })
@@ -258,12 +259,14 @@ describe('sidebar nav registry', () => {
     expect(entry('authors').isActive(makeRoute('author-detail', { id: '4' }))).toBe(true)
   })
 
-  it('keeps Genres lit on the genre and tag indexes and pages, which share one row', () => {
-    for (const name of ['genres', 'genre-detail', 'tags', 'tag-detail']) {
-      expect(entry('genres').isActive(makeRoute(name, { id: '31' }))).toBe(true)
+  it('keeps Genres and the tag browser separate in Browse', () => {
+    expect(entry('tags').to).toEqual({ name: 'tag-browser' })
+    expect(entry('tags').zone).toBe('browse')
+    for (const name of ['genres', 'genre-detail', 'tags', 'tag-detail', 'tag-browser']) {
+      const route = makeRoute(name, { id: '31' })
+      expect(entry('genres').isActive(route)).toBe(name.startsWith('genre'))
+      expect(entry('tags').isActive(route)).toBe(name.startsWith('tag'))
     }
-    expect(entry('genres').isActive(makeRoute('series'))).toBe(false)
-    expect(entry('genres').zone).toBe('browse')
   })
 
   it('exposes the Book Dock badge only when items are queued', () => {
