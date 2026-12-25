@@ -312,6 +312,20 @@ describe('AppInfoService', () => {
       await vi.waitFor(() => expect(warnSpy).toHaveBeenCalledOnce());
     });
 
+    it.each([
+      ['sha-12345678', false],
+      ['sha-87654321', true],
+    ] as const)('checks fork main for %s', async (version, expected) => {
+      const request = vi.spyOn(global, 'fetch').mockResolvedValue(new Response('12345678' + 'a'.repeat(32)));
+      const service = makeService(makeConfig(version));
+      await service.onApplicationBootstrap();
+      await vi.waitFor(async () => expect(await service.getAppInfo()).toMatchObject({ latestVersion: 'sha-12345678', updateAvailable: expected }));
+      expect(request).toHaveBeenCalledWith(
+        'https://api.github.com/repos/CamilleHbp/bookorbit/commits/main',
+        expect.objectContaining({ headers: expect.objectContaining({ Accept: 'application/vnd.github.sha' }) }),
+      );
+    });
+
     it('fetches GitHub API and sets updateAvailable: true when newer version exists', async () => {
       vi.spyOn(global, 'fetch').mockResolvedValue(makeGithubResponse('v1.3.0'));
 

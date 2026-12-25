@@ -8,6 +8,7 @@ export type SidebarVersionUi = {
 }
 
 const GITHUB_RELEASES_BASE = 'https://github.com/bookorbit/bookorbit/releases'
+const FORK_COMMITS = 'https://github.com/CamilleHbp/bookorbit/commit'
 const GITHUB_COMMIT_BASE = 'https://github.com/bookorbit/bookorbit/commit'
 
 function isVersionTag(value: string): boolean {
@@ -33,13 +34,20 @@ export function buildSidebarVersionUi(version: string, updateAvailable: boolean 
   const currentIsTag = isVersionTag(currentRaw)
   const currentSha = extractSha(currentRaw)
   const currentLabelBase = normalizeVersionLabel(currentRaw)
-  const showUpdate = Boolean(updateAvailable && latestRaw && currentLabelBase && currentIsTag)
+  const fork = /^sha-[a-f0-9]{8}$/.test(currentRaw)
+  const forkUpdate = fork && /^sha-[a-f0-9]{8}$/.test(latestRaw)
+  const commitBase = fork ? FORK_COMMITS : GITHUB_COMMIT_BASE
+  const showUpdate = Boolean(updateAvailable && latestRaw && currentLabelBase && (currentIsTag || forkUpdate))
 
   return {
     currentLabel: currentLabelBase,
-    currentHref: currentIsTag ? `${GITHUB_RELEASES_BASE}/tag/${currentRaw}` : currentSha ? `${GITHUB_COMMIT_BASE}/${currentSha}` : null,
+    currentHref: currentIsTag ? `${GITHUB_RELEASES_BASE}/tag/${currentRaw}` : currentSha ? `${commitBase}/${currentSha}` : null,
     showUpdate,
     updateVersionLabel: normalizeVersionLabel(latestRaw),
-    updateHref: isVersionTag(latestRaw) ? `${GITHUB_RELEASES_BASE}/tag/${latestRaw}` : `${GITHUB_RELEASES_BASE}/latest`,
+    updateHref: forkUpdate
+      ? FORK_COMMITS + '/' + latestRaw.slice(4)
+      : isVersionTag(latestRaw)
+        ? `${GITHUB_RELEASES_BASE}/tag/${latestRaw}`
+        : `${GITHUB_RELEASES_BASE}/latest`,
   }
 }

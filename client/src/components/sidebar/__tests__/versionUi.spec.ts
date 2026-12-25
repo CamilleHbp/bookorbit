@@ -107,3 +107,11 @@ describe('buildSidebarVersionUi', () => {
     expect(ui.showUpdate).toBe(false)
   })
 })
+
+it('links installed and available fork revisions to the fork', () => {
+  expect(buildSidebarVersionUi('sha-12345678', true, 'sha-abcdef01')).toMatchObject({
+    currentHref: 'https://github.com/CamilleHbp/bookorbit/commit/12345678',
+    showUpdate: true,
+    updateHref: 'https://github.com/CamilleHbp/bookorbit/commit/abcdef01',
+  })
+})

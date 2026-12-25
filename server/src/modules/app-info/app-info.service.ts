@@ -20,6 +20,8 @@ import {
   UPDATE_CHECK_TIMEOUT_MS,
 } from './app-info.constants';
 
+const FORK_HEAD = 'https://api.github.com/repos/CamilleHbp/bookorbit/commits/main';
+
 @Injectable()
 export class AppInfoService implements OnApplicationBootstrap {
   private readonly logger = new Logger(AppInfoService.name);
@@ -109,7 +111,8 @@ export class AppInfoService implements OnApplicationBootstrap {
   }
 
   private async checkForUpdate(currentVersion: string, enabled: boolean): Promise<void> {
-    if (!enabled || !SEMVER_RE.test(currentVersion) || this.updateCheckInFlight) return;
+    const forkBuild = /^sha-[a-f0-9]{8}$/.test(currentVersion);
+    if (!enabled || (!forkBuild && !SEMVER_RE.test(currentVersion)) || this.updateCheckInFlight) return;
 
     const start = Date.now();
     if (this.lastCheckTime !== null && start - this.lastCheckTime <= UPDATE_CHECK_INTERVAL_MS) return;
@@ -118,8 +121,8 @@ export class AppInfoService implements OnApplicationBootstrap {
     this.updateCheckInFlight = true;
     try {
       this.logger.log(`[app-info.update_check] [start] version=${currentVersion} - checking for updates`);
-      const response = await fetch(GITHUB_RELEASES_API, {
-        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      const response = await fetch(forkBuild ? FORK_HEAD : GITHUB_RELEASES_API, {
+        headers: { Accept: forkBuild ? 'application/vnd.github.sha' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
         signal: AbortSignal.timeout(UPDATE_CHECK_TIMEOUT_MS),
       });
 
@@ -132,8 +135,8 @@ export class AppInfoService implements OnApplicationBootstrap {
         return;
       }
 
-      const data: unknown = JSON.parse(await readBoundedText(response, UPDATE_CHECK_MAX_RESPONSE_BYTES));
-      const tagName = this.extractTagName(data);
+      const body = (await readBoundedText(response, UPDATE_CHECK_MAX_RESPONSE_BYTES)).trim();
+      const tagName = forkBuild ? (/^[a-f0-9]{40}$/.test(body) ? 'sha-' + body.slice(0, 8) : null) : this.extractTagName(JSON.parse(body));
 
       if (!tagName) {
         const durationMs = Date.now() - start;
@@ -144,7 +147,7 @@ export class AppInfoService implements OnApplicationBootstrap {
       }
 
       this.latestVersion = tagName;
-      this.updateAvailable = this.isNewer(tagName, currentVersion);
+      this.updateAvailable = forkBuild ? tagName !== currentVersion : this.isNewer(tagName, currentVersion);
 
       const durationMs = Date.now() - start;
       this.logger.log(
