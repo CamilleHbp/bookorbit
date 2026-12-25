@@ -1,3 +1,5 @@
+import { alias } from 'drizzle-orm/pg-core';
+import { genrePath, subgenreOf } from '../../common/utils/genre-path';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
@@ -12,6 +14,16 @@ import * as schema from '../../db/schema';
 import { bookGenres, bookLinks, bookMetadata, bookTags, books, genres, libraries, tags, userBookStatus } from '../../db/schema';
 
 type Db = NodePgDatabase<typeof schema>;
+
+const parent = alias(genres, 'parent_genre');
+const rootJoin = sql`position('.' in ${genres.name}) > 0 and ${genrePath(parent.name)} = split_part(${genrePath(genres.name)}, '.', 1)`;
+const genreRoot = sql<string>`coalesce(${parent.name}, ${genres.name})`;
+
+function member(kind: TaxonomyKind, id: number) {
+  if (kind === 'tag') return eq(bookTags.tagId, id);
+  return sql`${bookGenres.genreId} in (select child.id from genres child join genres root on root.id=${id}
+ where child.id=root.id or ${subgenreOf(sql`child.name`, sql`root.name`)})`;
+}
 
 const tagRoot = sql<string>`coalesce(nullif(split_part(${tags.name}, '.', 1), ''), ${tags.name})`;
 
@@ -76,14 +88,20 @@ export class TaxonomyRepository {
   }): Promise<{ items: TaxonomySummaryRow[]; total: number }> {
     const t = KIND_TABLES[params.kind];
     const conditions = this.visibilityClauses(params.visibility);
-    const grouped = params.kind === 'tag' && params.groupTags;
-    const level = grouped ? tagLevel(params.tagParent) : undefined;
-    if (level && params.tagParent) conditions.push(sql`starts_with(${tags.name}, ${params.tagParent + '.'})`);
+    const grouped = params.groupTags;
+    const genreGroups = grouped && params.kind === 'genre' && !params.tagParent;
+    const level = genreGroups ? genreRoot : grouped && params.kind === 'tag' ? tagLevel(params.tagParent) : undefined;
+    if (grouped && params.tagParent)
+      conditions.push(
+        params.kind === 'genre' ? subgenreOf(genres.name, params.tagParent) : sql`starts_with(${tags.name}, ${params.tagParent + '.'})`,
+      );
     const name = level ?? t.entity.name;
     // Negative keys identify virtual groups. A visible member gives each sibling a unique key.
-    const id = level
-      ? sql<number>`case when bool_or(${tags.name} <> ${level}) then -min(${tags.id}) else min(${tags.id}) end`.mapWith(Number)
-      : t.entity.id;
+    const id = genreGroups
+      ? sql<number>`coalesce(-min(${parent.id}),min(${genres.id}))`.mapWith(Number)
+      : level
+        ? sql<number>`case when bool_or(${tags.name} <> ${level}) then -min(${tags.id}) else min(${tags.id}) end`.mapWith(Number)
+        : t.entity.id;
     if (params.q) conditions.push(accentInsensitiveIlike(t.entity.name, buildSearchPattern(params.q)));
 
     const bookCount = sql<number>`count(distinct ${books.id})::int`;
@@ -94,7 +112,7 @@ export class TaxonomyRepository {
     // count(*) over () runs after grouping, so it counts names rather than books.
     const total = sql<number>`(count(*) over ())::int`;
 
-    const rows = await this.db
+    const listing = this.db
       .select({
         id,
         name,
@@ -109,6 +127,9 @@ export class TaxonomyRepository {
       .innerJoin(t.entity, eq(t.entity.id, t.entityId))
       .innerJoin(books, eq(books.id, t.bookId))
       .leftJoin(userBookStatus, and(eq(userBookStatus.bookId, books.id), eq(userBookStatus.userId, params.userId)))
+      .$dynamic();
+    if (genreGroups) listing.leftJoin(parent, rootJoin);
+    const rows = await listing
       .where(and(...conditions))
       .groupBy(...(level ? [level] : [t.entity.id, t.entity.name]))
       .orderBy(...this.sortExpression(t, level, params.sort, params.order, { bookCount, readCount, libraryCount, lastAddedAt }))
@@ -152,14 +173,17 @@ export class TaxonomyRepository {
     if (visibility.libraryIds.length === 0) return 0;
     const t = KIND_TABLES[kind];
     const conditions = this.visibilityClauses(visibility);
-    const grouped = kind === 'tag' && groupTags;
-    if (grouped && tagParent) conditions.push(sql`starts_with(${tags.name}, ${tagParent + '.'})`);
+    const grouped = groupTags;
+    const genreGroups = grouped && kind === 'genre' && !tagParent;
+    if (grouped && tagParent)
+      conditions.push(kind === 'genre' ? subgenreOf(genres.name, tagParent) : sql`starts_with(${tags.name}, ${tagParent + '.'})`);
     const query = this.db
-      .select({ total: sql<number>`count(distinct ${grouped ? tagLevel(tagParent) : t.entityId})::int` })
+      .select({ total: sql<number>`count(distinct ${genreGroups ? genreRoot : grouped && kind === 'tag' ? tagLevel(tagParent) : t.entityId})::int` })
       .from(t.junction)
       .innerJoin(books, eq(books.id, t.bookId))
       .$dynamic();
     if (q || grouped) query.innerJoin(t.entity, eq(t.entity.id, t.entityId));
+    if (genreGroups) query.leftJoin(parent, rootJoin);
     if (q) {
       conditions.push(accentInsensitiveIlike(t.entity.name, buildSearchPattern(q)));
     }
@@ -215,7 +239,7 @@ export class TaxonomyRepository {
       .select({ one: sql`1` })
       .from(t.junction)
       .innerJoin(books, eq(books.id, t.bookId))
-      .where(and(eq(t.entityId, id), ...this.visibilityClauses(visibility)))
+      .where(and(member(kind, id), ...this.visibilityClauses(visibility)))
       .limit(1);
     return rows.length > 0;
   }
@@ -230,7 +254,7 @@ export class TaxonomyRepository {
       .innerJoin(books, eq(books.id, t.bookId))
       .innerJoin(libraries, eq(libraries.id, books.libraryId))
       .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
-      .where(and(eq(t.entityId, id), ...this.visibilityClauses(visibility)))
+      .where(and(member(kind, id), ...this.visibilityClauses(visibility)))
       .groupBy(libraries.id, libraries.name)
       .orderBy(desc(bookCount), asc(libraries.name));
   }
@@ -244,7 +268,7 @@ export class TaxonomyRepository {
       .from(t.junction)
       .innerJoin(books, eq(books.id, t.bookId))
       .leftJoin(bookLinks, eq(bookLinks.bookId, books.id))
-      .where(and(eq(t.entityId, id), ...this.visibilityClauses(visibility)));
+      .where(and(member(kind, id), ...this.visibilityClauses(visibility)));
     return row?.total ?? 0;
   }
 
@@ -277,7 +301,7 @@ export class TaxonomyRepository {
     const members = this.db
       .select({ one: sql`1` })
       .from(t.junction)
-      .where(and(eq(t.bookId, books.id), eq(t.entityId, id)));
+      .where(and(eq(t.bookId, books.id), member(kind, id)));
     return sql`exists (${members})`;
   }
 

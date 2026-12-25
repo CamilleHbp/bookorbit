@@ -54,14 +54,14 @@ export class TaxonomyService {
     }
 
     const groupTags = dto.tagGrouping === 'root';
-    if (dto.tagParent && (kind !== 'tag' || !groupTags || dto.q)) {
-      throw new BadRequestException('A tag parent requires grouped tag browsing without a search.');
+    if (dto.tagParent && (!groupTags || dto.q)) {
+      throw new BadRequestException('A parent requires grouped browsing without a search.');
     }
     const [result, genreTotal, tagTotal] = await Promise.all([
       this.repo.findPage({
         kind,
         tagParent: dto.tagParent,
-        groupTags: groupTags && kind === 'tag' && !dto.q,
+        groupTags: groupTags && !dto.q,
         visibility,
         userId: user.id,
         q: dto.q || undefined,

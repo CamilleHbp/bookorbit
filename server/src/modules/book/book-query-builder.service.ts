@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { AnyColumn, SQL, and, arrayContains, arrayOverlaps, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { subgenreOf } from '../../common/utils/genre-path';
 import { alias } from 'drizzle-orm/pg-core';
 
 import {
@@ -920,13 +921,13 @@ export class BookQueryBuilder {
     switch (operator) {
       case 'includesAny':
         if (!values?.length) return sql`1 = 0`;
-        return existsGenre(or(...values.map((v) => eq(genres.name, v)))!);
+        return existsGenre(or(...values.map((v) => or(eq(genres.name, v), subgenreOf(genres.name, v))!))!);
       case 'includesAll':
         if (!values?.length) return sql`1 = 0`;
-        return and(...values.map((v) => existsGenre(eq(genres.name, v))))!;
+        return and(...values.map((v) => existsGenre(or(eq(genres.name, v), subgenreOf(genres.name, v))!)))!;
       case 'excludesAll':
         if (!values?.length) return sql`1 = 1`;
-        return not(existsGenre(or(...values.map((v) => eq(genres.name, v)))!));
+        return not(existsGenre(or(...values.map((v) => or(eq(genres.name, v), subgenreOf(genres.name, v))!))!));
       case 'isEmpty':
         return not(existsGenre());
       case 'isNotEmpty':
