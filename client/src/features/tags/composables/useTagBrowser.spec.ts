@@ -55,6 +55,22 @@ describe('tag book browser', () => {
     })
     wrapper.unmount()
   })
+  it('sorts groups by size and can switch to names without losing selections', async () => {
+    const { state, wrapper } = await setup('?tag=tone.Cozy')
+    const query = () =>
+      request.mock.calls
+        .map(([url]) => url)
+        .filter((url) => url.includes('/tags?'))
+        .at(-1)
+    expect(query()).toContain('sort=bookCount')
+    expect(query()).toContain('order=desc')
+    state.tagSort.value = 'name'
+    await flushPromises()
+    expect(query()).toContain('sort=name')
+    expect(query()).toContain('order=asc')
+    expect(state.selected.value).toEqual(['tone.Cozy'])
+    wrapper.unmount()
+  })
   it('changes matching mode and removes a selection without losing the other tag', async () => {
     const { state, wrapper, router } = await setup('?tag=genre.Fantasy&tag=tone.Cozy')
     await router.push({ query: { ...router.currentRoute.value.query, match: 'any' } })

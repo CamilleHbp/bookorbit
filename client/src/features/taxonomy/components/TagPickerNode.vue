@@ -15,6 +15,8 @@ const props = defineProps<{
   selected: string[]
   libraryId?: number | null
   depth?: number
+  sort?: 'name' | 'bookCount'
+  order?: 'asc' | 'desc'
 }>()
 const emit = defineEmits<{ select: [name: string] }>()
 const { t } = useI18n()
@@ -186,6 +188,8 @@ function handleChange() {
         v-for="child in children"
         :key="child.name"
         :item="child"
+        :sort="sort"
+        :order="order"
         :depth="(depth ?? 0) + 1"
         :selected="selected"
         :library-id="libraryId"
