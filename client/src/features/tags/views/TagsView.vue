@@ -6,7 +6,6 @@ import { ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, List, Search, Tags,
 import type { BookCard } from '@bookorbit/types'
 import { useTagBrowser } from '../composables/useTagBrowser'
 import TagPickerNode from '@/features/taxonomy/components/TagPickerNode.vue'
-import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import VirtualBookGrid from '@/features/book/components/VirtualBookGrid.vue'
 import BookListRow from '@/features/book/components/BookListRow.vue'
 import BookQuickView from '@/features/book/components/BookQuickView.vue'
@@ -22,22 +21,7 @@ const { t } = useI18n()
 const router = useRouter()
 const { hasPermission } = usePermissions()
 const browser = useTagBrowser()
-const {
-  selected,
-  match,
-  tagSearch,
-  tags,
-  tagTotal,
-  tagsLoading,
-  tagsError,
-  libraryId,
-  showNestedTags,
-  page,
-  totalPages,
-  searchQuery,
-  sortKey,
-  books,
-} = browser
+const { selected, match, tagSearch, tags, tagTotal, tagsLoading, tagsError, libraryId, page, totalPages, searchQuery, sortKey, books } = browser
 const { slots, total, loading, initialized, error, contiguousPrefix, ensureRange, reset } = books
 const { portraitCoverSize, gridGap } = useDisplaySettings()
 usePageTitle(computed(() => t('tagBrowser.title')))
@@ -137,12 +121,7 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
               :placeholder="t('tagBrowser.searchTags')"
               class="h-10 w-full rounded-md border border-input bg-background pe-3 ps-9 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           /></label>
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <span class="text-xs text-muted-foreground" aria-live="polite">{{ t('taxonomy.index.tagCount', { count: tagTotal }) }}</span>
-            <label for="picker-nested" class="flex min-h-9 cursor-pointer items-center gap-2 text-sm"
-              >{{ t('taxonomy.index.showNestedTags') }}<ToggleSwitch id="picker-nested" v-model="showNestedTags"
-            /></label>
-          </div>
+          <span class="ps-1 text-xs text-muted-foreground" aria-live="polite">{{ t('taxonomy.index.tagCount', { count: tagTotal }) }}</span>
           <div class="min-h-0 flex-1 overflow-y-auto" :aria-busy="tagsLoading">
             <p v-if="tagsLoading" role="status" class="py-3 text-sm text-muted-foreground">{{ t('common.loading') }}</p>
             <div v-else-if="tagsError" role="alert" class="space-y-2 py-3 text-sm">

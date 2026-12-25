@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronRight } from '@lucide/vue'
+import { SquareMinus, SquarePlus } from '@lucide/vue'
 import type { TaxonomyName } from '@bookorbit/types'
 import { formatNumber } from '@/i18n/formatters'
 import { useTagBranch } from '../composables/useTagBranch'
@@ -34,20 +34,9 @@ function handleChange() {
       class="flex min-h-10 items-center rounded-md hover:bg-accent focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring"
       :class="checked ? 'bg-accent text-accent-foreground' : ''"
     >
-      <button
-        v-if="item.id < 0"
-        type="button"
-        class="grid size-10 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        :aria-label="toggleLabel"
-        :aria-expanded="expanded"
-        :aria-controls="id"
-        @click="toggle"
-      >
-        <ChevronRight :size="16" :class="expanded ? 'rotate-90' : 'rtl:rotate-180'" aria-hidden="true" />
-      </button>
-      <span v-else class="w-10 shrink-0" />
-      <label class="flex min-h-10 min-w-0 flex-1 cursor-pointer items-center gap-2 py-1.5 pe-2 text-sm" :title="item.name">
+      <label class="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 py-1.5 ps-1 text-sm" :title="item.name">
         <input
+          :id="`check-${id}`"
           type="checkbox"
           class="size-4 shrink-0 accent-primary"
           :aria-label="item.name"
@@ -61,8 +50,24 @@ function handleChange() {
             t('taxonomy.index.selectedBelow', { count: below })
           }}</span>
         </span>
-        <span class="text-xs text-muted-foreground tabular-nums">{{ formatNumber(item.bookCount) }}</span>
       </label>
+      <button
+        v-if="item.id < 0"
+        type="button"
+        class="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        :title="toggleLabel"
+        :aria-label="toggleLabel"
+        :aria-expanded="expanded"
+        :aria-controls="id"
+        @click="toggle"
+      >
+        <component :is="expanded ? SquareMinus : SquarePlus" :size="16" aria-hidden="true" />
+      </button>
+      <label
+        :for="`check-${id}`"
+        class="flex min-h-10 shrink-0 grow cursor-pointer items-center justify-end ps-2 pe-2 text-xs text-muted-foreground tabular-nums"
+        >{{ formatNumber(item.bookCount) }}</label
+      >
     </div>
     <ul v-if="item.id < 0" v-show="expanded" :id="id" class="border-s border-border" :class="(depth ?? 0) < 5 ? 'ms-5' : ''" :aria-busy="pending">
       <TagPickerNode
