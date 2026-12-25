@@ -52,6 +52,20 @@ describe('TaxonomyIndexView', () => {
     localStorage.removeItem(VIEW_MODE_KEY)
   })
 
+  it('groups tags by default and remembers the nested view', async () => {
+    const wrapper = mountIndex('tag')
+    await flushPromises()
+    expect(listCalls()[0][1]).toHaveProperty('tagGrouping', 'root')
+    const toggle = wrapper.getComponent({ name: 'ToggleSwitch' })
+    toggle.vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(listCalls().at(-1)?.[1]).not.toHaveProperty('tagGrouping')
+    expect(localStorage.getItem('bookorbit:showNestedTags')).toBe('true')
+    toggle.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    wrapper.unmount()
+  })
+
   it('opens the list biggest first and loads it once', async () => {
     mountIndex()
     await flushPromises()

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupByLetter, highlightSegments, letterOf, taxonomyRouteNames } from './taxonomy-text'
+import { groupByLetter, highlightSegments, letterOf, taxonomyLocation, taxonomyRouteNames } from './taxonomy-text'
 
 describe('letterOf', () => {
   it('files a name under its first letter, ignoring case and accents', () => {
@@ -77,5 +77,16 @@ describe('taxonomyRouteNames', () => {
   it('names the index and page routes for each kind', () => {
     expect(taxonomyRouteNames('genre')).toEqual({ index: 'genres', detail: 'genre-detail' })
     expect(taxonomyRouteNames('tag')).toEqual({ index: 'tags', detail: 'tag-detail' })
+  })
+})
+
+it('opens virtual groups by name and keeps the selected library', () => {
+  expect(taxonomyLocation('tag', { id: -7, name: 'web-serial' }, 4)).toEqual({
+    name: 'tag-browser',
+    query: { tag: 'web-serial', libraryId: '4' },
+  })
+  expect(taxonomyLocation('tag', { id: 7, name: 'web-serial.sf' })).toMatchObject({
+    name: 'tag-detail',
+    params: { id: 7 },
   })
 })

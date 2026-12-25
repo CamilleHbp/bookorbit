@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { Search, Shapes, Tags } from '@lucide/vue'
 import type { TaxonomyIndexSort, TaxonomyKind } from '@bookorbit/types'
 
+import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
+import { useNestedTags } from '../composables/useNestedTags'
 import BrowseHeader from '@/components/browse-header/BrowseHeader.vue'
 import BrowseLibraryPicker from '@/components/browse-header/BrowseLibraryPicker.vue'
 import BrowseSearchField from '@/components/browse-header/BrowseSearchField.vue'
@@ -20,7 +22,7 @@ import TaxonomyIndexTable from '../components/TaxonomyIndexTable.vue'
 import TaxonomyKindSwitch from '../components/TaxonomyKindSwitch.vue'
 import TaxonomyViewToggle from '../components/TaxonomyViewToggle.vue'
 import { useTaxonomyList } from '../composables/useTaxonomyList'
-import { groupByLetter, taxonomyRouteNames, type TaxonomyViewMode } from '../lib/taxonomy-text'
+import { groupByLetter, taxonomyLocation, taxonomyRouteNames, type TaxonomyViewMode } from '../lib/taxonomy-text'
 
 /** `/genres` and `/tags`: every name with books the reader can see, as a table or a cloud. */
 const props = defineProps<{ kind: TaxonomyKind }>()
@@ -55,9 +57,10 @@ let observer: IntersectionObserver | null = null
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 const routeNames = taxonomyRouteNames(props.kind)
+const { showNestedTags } = useNestedTags()
 const isTag = props.kind === 'tag'
 
-const title = computed(() => (isTag ? t('taxonomy.index.tagsTitle') : t('taxonomy.index.genresTitle')))
+const title = computed(() => (isTag ? t('taxonomy.index.tagsTitle') : t('components.sidebar.genres')))
 const kindTotal = computed(() => totals.value[props.kind])
 const countFact = computed(() =>
   isTag ? t('taxonomy.index.tagCount', { count: kindTotal.value }) : t('taxonomy.index.genreCount', { count: kindTotal.value }),
@@ -116,11 +119,8 @@ function refreshTop() {
 }
 
 function openItem(id: number) {
-  void router.push({
-    name: routeNames.detail,
-    params: { id },
-    query: libraryId.value ? { libraryId: String(libraryId.value) } : undefined,
-  })
+  const item = items.value.find((row) => row.id === id)
+  if (item) void router.push(taxonomyLocation(props.kind, item, libraryId.value))
 }
 
 function selectKind(kind: TaxonomyKind) {
@@ -214,7 +214,7 @@ watch([sort, order], () => {
   void reload()
 })
 
-watch(libraryId, () => {
+watch([showNestedTags, libraryId], () => {
   if (hydrating.value) return
   syncRouteQuery()
   refreshTop()
@@ -312,6 +312,13 @@ defineOptions({ name: 'TaxonomyIndexView' })
         <TaxonomyViewToggle :model-value="viewMode" @update:model-value="setViewMode" />
       </template>
     </BrowseHeader>
+
+    <div v-if="isTag" class="flex justify-end pb-2">
+      <label class="inline-flex min-h-10 cursor-pointer items-center gap-2 text-sm font-medium" for="show-nested-tags">
+        {{ t('taxonomy.index.showNestedTags') }}
+        <ToggleSwitch id="show-nested-tags" v-model="showNestedTags" />
+      </label>
+    </div>
 
     <main ref="mainRef" class="taxonomy-index-main min-h-0 flex-1 overflow-x-hidden overflow-y-auto pe-2">
       <div v-if="showSkeleton" class="overflow-hidden rounded-xl border border-border bg-card" aria-hidden="true">

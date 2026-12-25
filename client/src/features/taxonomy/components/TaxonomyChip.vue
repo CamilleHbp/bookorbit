@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { TaxonomyKind, TaxonomyName } from '@bookorbit/types'
 import { formatNumber } from '@/i18n/formatters'
-import { taxonomyRouteNames } from '../lib/taxonomy-text'
+import { taxonomyLocation } from '../lib/taxonomy-text'
 import TaxonomyHighlight from './TaxonomyHighlight.vue'
 
 /** A genre or tag name with its book count, linking to its page. */
@@ -20,11 +20,7 @@ const props = withDefaults(
 
 const { t } = useI18n()
 
-const to = computed(() => ({
-  name: taxonomyRouteNames(props.kind).detail,
-  params: { id: props.item.id },
-  query: props.libraryId ? { libraryId: String(props.libraryId) } : undefined,
-}))
+const to = computed(() => taxonomyLocation(props.kind, props.item, props.libraryId))
 
 const label = computed(() => t('taxonomy.index.rowLabel', { name: props.item.name, count: props.item.bookCount }))
 </script>

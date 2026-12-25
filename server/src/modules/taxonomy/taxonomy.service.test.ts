@@ -36,6 +36,14 @@ function makeService() {
 
 describe('TaxonomyService', () => {
   describe('findPage', () => {
+    it('groups visible tags before pagination and reveals individual search hits', async () => {
+      const { service, repo } = makeService();
+      await service.findPage('tag', reqUser(), { tagGrouping: 'root' });
+      expect(repo.findPage).toHaveBeenCalledWith(expect.objectContaining({ groupTags: true }));
+      await service.findPage('tag', reqUser(), { tagGrouping: 'root', q: 'fantasy' });
+      expect(repo.findPage).toHaveBeenLastCalledWith(expect.objectContaining({ groupTags: false }));
+    });
+
     it('attaches covers and both kind totals to the page', async () => {
       const { service, repo } = makeService();
       repo.findPage.mockResolvedValue({

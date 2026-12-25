@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
+import { useNestedTags } from '@/features/taxonomy/composables/useNestedTags'
 import ToggleSwitch from '@/components/ui/ToggleSwitch.vue'
 import TitleOrderSetting from '@/features/settings/components/TitleOrderSetting.vue'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
@@ -9,6 +10,7 @@ import { useSeriesCollapsePreference } from '@/features/book/composables/useSeri
 import { useBookRequestVisibility } from '@/features/book-requests/composables/useBookRequestVisibility'
 import { useCawpileSetting } from '@/features/book/composables/useCawpileSetting'
 
+const { showNestedTags } = useNestedTags()
 const { t } = useI18n()
 
 const { bookCardPrimaryAction, smartScopeFilterExpanded, openHighlightsInPeek } = useDisplaySettings()
@@ -37,6 +39,13 @@ async function handleCawpileToggle(value: boolean) {
       {{ t('settings.appearance.behavior.title') }}
     </p>
     <div class="settings-card">
+      <div class="settings-row">
+        <div class="min-w-0">
+          <label for="settings-nested-tags" class="settings-label">{{ t('taxonomy.index.showNestedTags') }}</label>
+          <p id="nested-tags-hint" class="settings-hint">{{ t('taxonomy.index.nestedTagsHint') }}</p>
+        </div>
+        <ToggleSwitch id="settings-nested-tags" v-model="showNestedTags" aria-describedby="nested-tags-hint" />
+      </div>
       <div class="settings-row">
         <div class="min-w-0">
           <label for="book-card-primary-action" class="settings-label">
