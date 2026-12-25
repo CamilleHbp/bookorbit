@@ -74,6 +74,18 @@ export interface TaxonomyEntry {
 export class TaxonomyRepository {
   constructor(@Inject(DB) private readonly db: Db) {}
 
+  async hasVisibleTag(name: string, visibility: TaxonomyVisibility): Promise<boolean> {
+    if (!visibility.libraryIds.length) return false;
+    const rows = await this.db
+      .select({ id: tags.id })
+      .from(tags)
+      .innerJoin(bookTags, eq(bookTags.tagId, tags.id))
+      .innerJoin(books, eq(books.id, bookTags.bookId))
+      .where(and(...this.visibilityClauses(visibility), sql`(${tags.name} = ${name} or starts_with(${tags.name}, ${name + '.'}))`))
+      .limit(1);
+    return rows.length > 0;
+  }
+
   async findPage(params: {
     kind: TaxonomyKind;
     visibility: TaxonomyVisibility;

@@ -18897,6 +18897,11 @@
   "taxonomy": {
     "index": {
       "genresTitle": "Genres",
+      "editDescription": "Edit description for {name}",
+      "addDescription": "Add description for {name}",
+      "description": "Tag description",
+      "descriptionConflict": "Someone changed this description. Refresh the page before saving.",
+      "descriptionError": "Could not save the description. Try again.",
       "expandBranch": "Show tags under {name}",
       "collapseBranch": "Hide tags under {name}",
       "expandGenre": "Show subgenres of {name}",

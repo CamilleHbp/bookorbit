@@ -1,10 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import type { TaxonomyPage } from '@bookorbit/types'
-import { fetchTaxonomyPage } from '../api/taxonomy'
+import { fetchTaxonomyPage, saveTagDescription } from '../api/taxonomy'
 import TagPickerNode from './TagPickerNode.vue'
 
-vi.mock('../api/taxonomy', () => ({ fetchTaxonomyPage: vi.fn<typeof fetchTaxonomyPage>() }))
+vi.mock('../api/taxonomy', () => ({ saveTagDescription: vi.fn(), fetchTaxonomyPage: vi.fn<typeof fetchTaxonomyPage>() }))
 
 it('expands without selecting and emits full paths independently at every depth', async () => {
   const request = vi.mocked(fetchTaxonomyPage)
@@ -48,4 +48,30 @@ it('places the disclosure after the parent label and leaves no icon column on a 
   const leaf = mountItem(1)
   expect(leaf.find('button').exists()).toBe(false)
   expect(leaf.get('li > div').element.firstElementChild?.tagName).toBe('LABEL')
+})
+
+vi.mock('@/features/auth/composables/usePermissions', () => ({
+  usePermissions: () => ({ hasPermission: () => canEdit, isDemoRestrictedAccount: { value: false } }),
+}))
+let canEdit = false
+it('adds and clears a description without selecting the tag', async () => {
+  canEdit = true
+  try {
+    const wrapper = mount(TagPickerNode, { props: { item: { id: 3, name: 'fiction.game', bookCount: 5 }, selected: [] } })
+    await wrapper.get('button').trigger('click')
+    await wrapper.get('textarea').setValue(' Rules ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(saveTagDescription).toHaveBeenCalledWith({ name: 'fiction.game', previous: '', description: 'Rules' })
+    expect(wrapper.get('.sr-only').text()).toBe('Rules')
+    await wrapper.get('button').trigger('click')
+    expect(wrapper.get('textarea').element.value).toBe('Rules')
+    await wrapper.get('textarea').setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.sr-only').exists()).toBe(false)
+    expect(wrapper.emitted('select')).toBeUndefined()
+  } finally {
+    canEdit = false
+  }
 })

@@ -1,5 +1,8 @@
-import { Body, Controller, Get, Injectable, Param, ParseIntPipe, Post, Query, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Injectable, Param, ParseIntPipe, Post, Put, Query, UseInterceptors } from '@nestjs/common';
 
+import { Permission } from '@bookorbit/types';
+import { RequirePermission } from '../../common/decorators/require-permission.decorator';
+import { TagDescriptionDto } from './dto/tag-description.dto';
 import type { BookQuery, JumpBucketsQuery, TaxonomyKind } from '@bookorbit/types';
 import { KeyReadSafe } from '../../common/decorators/api-key-policy.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -71,4 +74,10 @@ export class GenresController extends TaxonomyControllerBase {
 @Controller('tags')
 export class TagsController extends TaxonomyControllerBase {
   protected readonly kind = 'tag' as const;
+
+  @Put('description')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  updateDescription(@CurrentUser() user: RequestUser, @Body() dto: TagDescriptionDto) {
+    return this.taxonomyService.updateDescription(user, dto);
+  }
 }
