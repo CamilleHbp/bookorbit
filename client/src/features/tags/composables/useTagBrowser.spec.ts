@@ -59,7 +59,7 @@ describe('tag book browser', () => {
     const { state, wrapper } = await setup('?tag=tone.Cozy')
     const query = () =>
       request.mock.calls
-        .map(([url]) => url)
+        .map(([url]) => String(url))
         .filter((url) => url.includes('/tags?'))
         .at(-1)
     expect(query()).toContain('sort=bookCount')
