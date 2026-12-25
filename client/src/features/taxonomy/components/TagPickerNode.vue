@@ -18,7 +18,8 @@ const emit = defineEmits<{ select: [name: string] }>()
 const { t } = useI18n()
 const id = useId()
 const { expanded, children, pending, more, failed, toggle, load } = useTagBranch(props)
-const checked = computed(() => props.selected.includes(props.item.name))
+const inherited = computed(() => props.selected.some((name) => props.item.name.startsWith(name + '.')))
+const checked = computed(() => inherited.value || props.selected.includes(props.item.name))
 const partial = computed(() => !checked.value && props.selected.some((name) => name.startsWith(props.item.name + '.')))
 const label = computed(() => (props.depth ? props.item.name.split('.').at(-1) || props.item.name : props.item.name))
 const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBranch' : 'taxonomy.index.expandBranch', { name: props.item.name }))
@@ -44,7 +45,7 @@ function handleChange() {
           :aria-label="item.name"
           :checked="checked"
           :indeterminate="partial"
-          :disabled="selected.length >= 50 && !checked"
+          :disabled="inherited || (selected.length >= 50 && !checked && !partial)"
           @change="handleChange"
         />
         <span class="min-w-0 flex-1 wrap-anywhere">{{ label }}</span>
