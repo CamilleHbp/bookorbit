@@ -326,11 +326,11 @@ describe('sidebar nav registry', () => {
     expect(resolveNavEntry(entry(id), context, makeRoute('dashboard'), id).badge).toEqual({ value: expected })
   })
 
-  it('shows the grouped or flat tag count beside Tags', () => {
+  it('shows all visible tags even when the browser groups them', () => {
     const { showNestedTags } = useNestedTags()
     const context = makeContext({ browseCounts: { authors: 1, series: 2, annotations: 3, tags: 243, tagGroups: 123 } })
     const badge = () => resolveNavEntry(entry('tags'), context, makeRoute('tag-browser'), 'Tags').badge
-    expect(badge()).toEqual({ value: 123 })
+    expect(badge()).toEqual({ value: 243 })
     showNestedTags.value = true
     expect(badge()).toEqual({ value: 243 })
     showNestedTags.value = false
