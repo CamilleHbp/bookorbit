@@ -3119,6 +3119,11 @@ export class BookService {
     await this.audiobookEbookProgressSync?.startNarrationAfterReset({ userId, bookId: file.bookId, fileIds: [fileId], resetAt });
   }
 
+  async resetReadingProgress(bookId: number, user: RequestUser): Promise<UserBookStatus> {
+    await this.clearBookProgressForReread(user.id, bookId, user);
+    return this.userBookStatusService.updateManual(user.id, bookId, { status: 'unread' });
+  }
+
   async clearBookProgressForReread(userId: number, bookId: number, user: RequestUser): Promise<void> {
     await this.verifyBookAccess(bookId, user);
     const resetAt = new Date();

@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
 import { useChangePasswordDialog } from '@/composables/useChangePasswordDialog'
+import BookResetProgressDialog from '@/features/book/components/BookResetProgressDialog.vue'
 import ChangePasswordDialog from '@/features/auth/ChangePasswordDialog.vue'
 import WhatsNewDialog from '@/features/whats-new/WhatsNewDialog.vue'
 import { useWhatsNew } from '@/features/whats-new/composables/useWhatsNew'
@@ -77,6 +78,7 @@ watch(
         <component :is="Component" :key="resolveRouteViewKey(activeRoute)" />
       </Transition>
     </router-view>
+    <BookResetProgressDialog />
     <ChangePasswordDialog v-if="isOpen" />
     <WhatsNewDialog v-if="popupOpen" />
     <StoryGuideBuildDialog

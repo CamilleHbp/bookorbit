@@ -24,7 +24,7 @@ import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
 import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from '../BookCreateMenuItems.vue'
 import { useBookCreateActions } from '../../composables/useBookCreateActions'
-import type { BookCard } from '@bookorbit/types'
+import type { UserBookStatus, BookCard } from '@bookorbit/types'
 
 const props = defineProps<{
   book: BookCard
@@ -36,8 +36,8 @@ const emit = defineEmits<{
   'update:book': [updated: BookCard]
 }>()
 
-function handleProgressReset(bookId: number) {
-  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
+function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: 0, readStatus })
 }
 
 const router = useRouter()
