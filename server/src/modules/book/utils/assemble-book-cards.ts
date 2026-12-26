@@ -246,8 +246,7 @@ export function assembleBookCards(
         ...(mediaOverlay ? { mediaOverlay } : {}),
       };
     });
-    const readStatus = statusByBookId.get(row.id) ?? null;
-    const readingProgress = primaryFile ? (progressByFileId.get(primaryFile.id) ?? (readStatus?.status === 'unread' ? 0 : null)) : null;
+    const readingProgress = primaryFile != null ? (progressByFileId.get(primaryFile.id) ?? null) : null;
 
     return {
       id: row.id,
@@ -283,7 +282,7 @@ export function assembleBookCards(
       rating: row.rating ?? null,
       ratingExact: row.ratingExact ?? null,
       readingProgress,
-      readStatus,
+      readStatus: statusByBookId.get(row.id) ?? null,
       addedAt: row.addedAt.toISOString(),
       updatedAt: row.updatedAt?.toISOString() ?? null,
       coverVersion: `legacy:${(row.updatedAt ?? row.addedAt).toISOString()}`,
