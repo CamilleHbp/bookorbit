@@ -113,7 +113,7 @@ it.each(['readingProgress', 'readStatus', 'title'])('keeps the original book aft
   await wrapper.vm.$nextTick()
   const readStatus = { status: 'unread', source: 'manual', startedAt: null, finishedAt: null, updatedAt: '2026-01-01T00:00:00Z' }
   menu.vm.$emit('progressReset', original.id, readStatus)
-  expect(wrapper.emitted('update:book')).toEqual([[{ ...original, readingProgress: 0, readStatus }]])
+  expect(wrapper.emitted('update:book')).toEqual([[{ ...original, readingProgress: null, readStatus }]])
 })
 
 describe('VirtualBookTable collapsed series rows', () => {

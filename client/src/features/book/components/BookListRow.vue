@@ -86,7 +86,7 @@ const emit = defineEmits<{
 const { menuOpen, handleContextMenu } = useBookMenu(() => !!props.selectionMode)
 
 function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
-  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: 0, readStatus })
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null, readStatus })
 }
 
 const { hasPermission } = usePermissions()

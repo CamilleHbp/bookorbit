@@ -661,7 +661,7 @@ function handleRowContextMenu(event: MouseEvent, book: BookCard): void {
 
 function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
   const book = loadedBooks.value.find((row) => row.id === bookId)
-  if (book) emit('update:book', { ...book, readingProgress: 0, readStatus })
+  if (book) emit('update:book', { ...book, readingProgress: null, readStatus })
 }
 
 function handleContextMenuAction(book: BookCard, type: BookActionType): void {
