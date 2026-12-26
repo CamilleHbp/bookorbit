@@ -61,6 +61,7 @@ import { useDisplaySettings, type GridCardLabelField } from '@/composables/useDi
 import { COVER_ASPECT_RATIO_KEY, DEFAULT_COVER_ASPECT_RATIO, coverAspectRatioValue, fittedCoverFrameStyle } from '../lib/cover-aspect-ratio'
 import { useBookDownload } from '@/features/book/composables/useBookDownload'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
+import { useBookMenu } from '../composables/useBookMenu'
 import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from './BookCreateMenuItems.vue'
 import BookCoverArtwork from './BookCoverArtwork.vue'
@@ -111,6 +112,8 @@ const emit = defineEmits<{
   /** The reader set another reading status from the card's menu, and the server has it. */
   'status-change': [status: UserBookStatus]
 }>()
+
+const { menuOpen, handleContextMenu } = useBookMenu(() => !!props.selectionMode)
 
 function handleProgressReset(bookId: number) {
   if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
@@ -267,7 +270,7 @@ const isMissing = computed(() => props.book.status === 'missing')
 const showMobileOverlay = ref(false)
 /** An open dock menu blocks the pointer from the page, so without this the card would lose its hover and slide the menu with it. */
 const dockMenuOpen = ref(false)
-const revealPinned = computed(() => showMobileOverlay.value || dockMenuOpen.value)
+const revealPinned = computed(() => showMobileOverlay.value || dockMenuOpen.value || (menuOpen.value && !showBelowCoverLabelArea.value))
 const showHoverBlur = computed(() => !props.selectionMode && (coverHovered.value || coverFocused.value || revealPinned.value))
 const root = ref<HTMLElement | null>(null)
 const coverSlotRatio = computed(() => coverAspectRatioValue(String(effectiveCoverAspectRatio.value)))
@@ -431,13 +434,6 @@ function handleCardAuxClick(event: MouseEvent) {
   openInNewTabIfRequested(event, detailsLocation.value)
 }
 
-/** The browser's own menu is what offers "Open link in new tab", so it stays on links and is suppressed elsewhere on the card. */
-function handleContextMenu(event: MouseEvent) {
-  const target = event.target
-  if (target instanceof Element && target.closest('a[href]')) return
-  event.preventDefault()
-}
-
 function handleClickOutside(event: MouseEvent) {
   if (!showMobileOverlay.value) return
   if (!root.value?.contains(event.target as Node)) {
@@ -488,6 +484,7 @@ const coverLiftClass = computed(() => {
 
 /** Only opening pins the card: a closing menu still holds focus through its exit animation, so letting go then would drop the card and lift it again when focus returns. */
 function handleDockMenuOpenChange(open: boolean) {
+  menuOpen.value = open
   if (open) dockMenuOpen.value = true
 }
 
@@ -817,6 +814,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
               :title="showHoverTitle ? (book.title ?? '-') : null"
               :author="authorLine"
               :show-menu="!showBelowCoverLabelArea"
+              :menu-open="menuOpen"
               :menu-label="menuLabel"
               @primary="handleDockPrimary"
               @quick-view="openQuickView"
@@ -975,7 +973,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
           @activate="handlePrimaryLabelClick"
         />
         <div v-else class="flex-1" />
-        <DropdownMenu>
+        <DropdownMenu v-model:open="menuOpen">
           <DropdownMenuTrigger as-child>
             <button
               class="shrink-0 p-0.5 rounded-xs text-muted-foreground hover:text-foreground transition-colors"

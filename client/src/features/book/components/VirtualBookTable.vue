@@ -659,6 +659,11 @@ function handleRowContextMenu(event: MouseEvent, book: BookCard): void {
   openContextMenu(event, book)
 }
 
+function handleProgressReset(bookId: number) {
+  const book = loadedBooks.value.find((row) => row.id === bookId)
+  if (book) emit('update:book', { ...book, readingProgress: null })
+}
+
 function handleContextMenuAction(book: BookCard, type: BookActionType): void {
   closeContextMenu()
   emit('action', book, type)
@@ -1043,6 +1048,7 @@ defineExpose({
       :book="contextMenuBook"
       :position="contextMenuPosition"
       @action="handleContextMenuAction"
+      @progress-reset="handleProgressReset"
       @update:book="(updated) => emit('update:book', updated)"
       @close="closeContextMenu"
     />

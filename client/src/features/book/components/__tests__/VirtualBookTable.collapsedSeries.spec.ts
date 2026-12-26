@@ -101,6 +101,20 @@ function bodyRows(wrapper: ReturnType<typeof mountTable>) {
   return wrapper.findAll('tbody tr')
 }
 
+it.each(['readingProgress', 'readStatus', 'title'])('keeps the original book after closing the %s context menu', async (column) => {
+  const wrapper = mountTable()
+  const original = makeBook(2, { readingProgress: 50 })
+  if (column === 'readingProgress') wrapper.vm.toggleColumn(column)
+  await wrapper.setProps({ selectionMode: false, books: [collapsedSeriesBook, original] })
+  await bodyRows(wrapper)[1]!.get(`[data-col-id="${column}"]`).trigger('contextmenu')
+  const menu = wrapper.getComponent({ name: 'BookTableContextMenu' })
+  expect(menu.props('book')).toEqual(original)
+  menu.vm.$emit('close')
+  await wrapper.vm.$nextTick()
+  menu.vm.$emit('progressReset', original.id)
+  expect(wrapper.emitted('update:book')).toEqual([[{ ...original, readingProgress: null }]])
+})
+
 describe('VirtualBookTable collapsed series rows', () => {
   it('omits the row checkbox for a collapsed series while offering it for a book', () => {
     const wrapper = mountTable()
