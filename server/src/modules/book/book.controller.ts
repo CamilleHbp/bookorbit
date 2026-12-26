@@ -830,9 +830,9 @@ export class BookController {
 
   @ResolvesMergedBook({ params: ['id'] })
   @Delete(':id/progress')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   async clearBookProgress(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
-    await this.bookService.clearBookProgressForReread(user.id, id, user);
+    return this.bookService.resetReadingProgress(id, user);
   }
 
   @Get(':id/progress')

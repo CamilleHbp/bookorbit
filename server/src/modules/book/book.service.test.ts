@@ -4267,6 +4267,17 @@ describe('BookService', () => {
     });
   });
 
+  it('resets positions and marks the same reader and book unread', async () => {
+    const { service, bookRepo, userBookStatusService } = makeService();
+    const clearBookProgress = vi.fn().mockResolvedValue(undefined);
+    Object.assign(bookRepo, { clearBookProgress });
+    const user = makeUser({ id: 12 });
+    vi.spyOn(service, 'verifyBookAccess').mockResolvedValue(undefined as never);
+    await expect(service.resetReadingProgress(77, user)).resolves.toMatchObject({ status: 'unread' });
+    expect(clearBookProgress).toHaveBeenCalledWith(12, 77);
+    expect(userBookStatusService.updateManual).toHaveBeenCalledWith(12, 77, { status: 'unread' });
+  });
+
   describe('clearBookProgressForReread', () => {
     it('leaves every read-along narration at its start once the rows are gone', async () => {
       const audiobookEbookProgressSync = { startNarrationAfterReset: vi.fn().mockResolvedValue(undefined) };

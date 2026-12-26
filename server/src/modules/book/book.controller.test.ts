@@ -162,7 +162,7 @@ function makeController() {
     getProgress: vi.fn(),
     getBookProgress: vi.fn(),
     saveProgress: vi.fn(),
-    clearBookProgressForReread: vi.fn(),
+    resetReadingProgress: vi.fn().mockResolvedValue({ status: 'unread' }),
     clearFileProgress: vi.fn(),
     updatePersonalNote: vi.fn(),
     updatePersonalRating: vi.fn(),
@@ -969,8 +969,8 @@ describe('BookController', () => {
   it('resets only the current user’s progress without starting a reread', async () => {
     const { controller, bookService } = makeController();
     const user = makeUser();
-    await controller.clearBookProgress(9, user);
-    expect(bookService.clearBookProgressForReread).toHaveBeenCalledWith(user.id, 9, user);
+    await expect(controller.clearBookProgress(9, user)).resolves.toEqual({ status: 'unread' });
+    expect(bookService.resetReadingProgress).toHaveBeenCalledWith(9, user);
     expect(bookService.setReadStatus).not.toHaveBeenCalled();
   });
 
