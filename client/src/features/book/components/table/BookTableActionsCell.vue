@@ -21,6 +21,7 @@ import { useBookRefreshFeedback } from '@/features/book/composables/useBookRefre
 import { useRefreshingBooks } from '@/features/book/composables/useRefreshingBooks'
 import { detectChangedColumns, mergeBookCardWithDetail } from '@/features/book/lib/book-card-mapper'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
+import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from '../BookCreateMenuItems.vue'
 import { useBookCreateActions } from '../../composables/useBookCreateActions'
 import type { BookCard } from '@bookorbit/types'
@@ -34,6 +35,10 @@ const emit = defineEmits<{
   action: [type: BookActionType]
   'update:book': [updated: BookCard]
 }>()
+
+function handleProgressReset(bookId: number) {
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
+}
 
 const router = useRouter()
 
@@ -112,6 +117,7 @@ async function handleRefresh() {
           <ExternalLink :size="13" class="mr-2" />
           {{ t('book.table.actions.bookDetails') }}
         </DropdownMenuItem>
+        <BookResetProgressMenuItem :book="book" :on-reset="handleProgressReset" />
         <DropdownMenuSeparator v-if="hasMoreActions" />
         <DropdownMenuItem v-if="hasPermission('library_edit_metadata')" @click="handleAddToCollection">
           <FolderPlus :size="13" class="mr-2" />
