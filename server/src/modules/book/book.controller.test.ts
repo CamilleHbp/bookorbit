@@ -162,6 +162,7 @@ function makeController() {
     getProgress: vi.fn(),
     getBookProgress: vi.fn(),
     saveProgress: vi.fn(),
+    clearBookProgressForReread: vi.fn(),
     clearFileProgress: vi.fn(),
     updatePersonalNote: vi.fn(),
     updatePersonalRating: vi.fn(),
@@ -963,6 +964,14 @@ describe('BookController', () => {
     await controller.exportBooksDownload('5,6', 'all', makeUser(), reply);
 
     expect(bookService.getExportFiles).toHaveBeenCalledWith([5, 6], expect.any(Object), 'all');
+  });
+
+  it('resets only the current user’s progress without starting a reread', async () => {
+    const { controller, bookService } = makeController();
+    const user = makeUser();
+    await controller.clearBookProgress(9, user);
+    expect(bookService.clearBookProgressForReread).toHaveBeenCalledWith(user.id, 9, user);
+    expect(bookService.setReadStatus).not.toHaveBeenCalled();
   });
 
   it('delegates book-level progress endpoint to service with current user id', async () => {

@@ -61,6 +61,7 @@ import { useDisplaySettings, type GridCardLabelField } from '@/composables/useDi
 import { COVER_ASPECT_RATIO_KEY, DEFAULT_COVER_ASPECT_RATIO, coverAspectRatioValue, fittedCoverFrameStyle } from '../lib/cover-aspect-ratio'
 import { useBookDownload } from '@/features/book/composables/useBookDownload'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
+import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from './BookCreateMenuItems.vue'
 import BookCoverArtwork from './BookCoverArtwork.vue'
 import BookCoverSurface from './BookCoverSurface.vue'
@@ -110,6 +111,10 @@ const emit = defineEmits<{
   /** The reader set another reading status from the card's menu, and the server has it. */
   'status-change': [status: UserBookStatus]
 }>()
+
+function handleProgressReset(bookId: number) {
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
+}
 
 const authorLine = computed(() => props.book.authors.join(', ') || null)
 const authorQuery = computed(() => props.book.authors[0] ?? null)
@@ -838,6 +843,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                   <BookPeekMenuItem v-if="!isMissing" :book-id="book.id" :files="peekFiles" />
+                  <BookResetProgressMenuItem :book="book" :on-reset="handleProgressReset" />
                   <UpNextMenuItem v-if="!isMissing" :book-id="book.id" :files="openableFiles" />
 
                   <DropdownMenuItem
@@ -998,6 +1004,7 @@ const secondaryLabelLocation = computed(() => (props.selectionMode ? null : reso
               </DropdownMenuSubContent>
             </DropdownMenuSub>
             <BookPeekMenuItem v-if="!isMissing" :book-id="book.id" :files="peekFiles" />
+            <BookResetProgressMenuItem :book="book" :on-reset="handleProgressReset" />
             <UpNextMenuItem v-if="!isMissing" :book-id="book.id" :files="openableFiles" />
 
             <DropdownMenuItem
