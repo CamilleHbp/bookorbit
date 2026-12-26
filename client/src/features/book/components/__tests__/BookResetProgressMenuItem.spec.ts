@@ -5,12 +5,12 @@ import { toast } from 'vue-sonner'
 import { api } from '@/lib/api'
 import BookResetProgressMenuItem from '../BookResetProgressMenuItem.vue'
 
-vi.mock('@/lib/api', () => ({ api: vi.fn() }))
-vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/lib/api', () => ({ api: vi.fn<typeof api>() }))
+vi.mock('vue-sonner', () => ({ toast: { success: vi.fn<(message: string) => void>(), error: vi.fn<(message: string) => void>() } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 function setup(progress: number | null = 45) {
-  const onReset = vi.fn()
+  const onReset = vi.fn<(id: number) => void>()
   const wrapper = mount(BookResetProgressMenuItem, {
     props: { book: { id: 42, title: 'Book', readingProgress: progress } as BookCard, onReset },
     global: { stubs: { DropdownMenuItem: { template: '<button @click="$emit(\'select\')"><slot /></button>' } } },
@@ -40,10 +40,7 @@ describe('Reset reading progress', () => {
     wrapper.unmount()
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/books/42/progress', { method: 'DELETE' })
-    if (ok) expect(onReset).toHaveBeenCalledWith(42)
-    else {
-      expect(onReset).not.toHaveBeenCalled()
-      expect(toast.error).toHaveBeenCalled()
-    }
+    expect(onReset.mock.calls).toEqual(ok ? [[42]] : [])
+    expect(toast.error).toHaveBeenCalledTimes(ok ? 0 : 1)
   })
 })
