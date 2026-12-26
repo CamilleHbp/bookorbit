@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { BookCard, BookFileRef } from '@bookorbit/types'
+import type { UserBookStatus, BookCard, BookFileRef } from '@bookorbit/types'
 import { getBookMediaProfile, getPrimaryBookFile, READER_OPENABLE_FORMATS } from '@bookorbit/types'
 import BookCoverArtwork from './BookCoverArtwork.vue'
 import BookCoverSurface from './BookCoverSurface.vue'
@@ -85,8 +85,8 @@ const emit = defineEmits<{
 
 const { menuOpen, handleContextMenu } = useBookMenu(() => !!props.selectionMode)
 
-function handleProgressReset(bookId: number) {
-  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
+function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: 0, readStatus })
 }
 
 const { hasPermission } = usePermissions()

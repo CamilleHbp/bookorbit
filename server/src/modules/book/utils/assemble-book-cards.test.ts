@@ -178,6 +178,14 @@ describe('assembleBookCards', () => {
     expect(card.readingProgress).toBeNull();
   });
 
+  it('shows zero after reloading a reset book with no saved position', () => {
+    const files = [{ bookId: 1, id: 10, format: 'epub', role: 'primary', sizeBytes: null }];
+    const status = [{ bookId: 1, status: 'unread', source: 'manual', startedAt: null, finishedAt: null, updatedAt: new Date() }];
+    const [card] = assembleBookCards([makeBookRow(1)], [], files, [], [], status);
+    expect(card.readingProgress).toBe(0);
+    expect(card.readStatus?.status).toBe('unread');
+  });
+
   it('returns null readingProgress when progress is not recorded for the file', () => {
     const rows = [makeBookRow(1)];
     const fileRows = [{ bookId: 1, id: 10, format: 'epub', role: 'primary', sizeBytes: null }];

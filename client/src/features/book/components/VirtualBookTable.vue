@@ -34,7 +34,7 @@ import BookTableCollapsedSeriesCell from './table/BookTableCollapsedSeriesCell.v
 import BookTableContextMenu from './table/BookTableContextMenu.vue'
 import BookTableHeader from './table/BookTableHeader.vue'
 import BookTableHeaderContextMenu from './table/BookTableHeaderContextMenu.vue'
-import type { BookCard, Rule, SortSpec, TableLayoutState, TableViewType } from '@bookorbit/types'
+import type { UserBookStatus, BookCard, Rule, SortSpec, TableLayoutState, TableViewType } from '@bookorbit/types'
 import { BOOK_METADATA_LOCK_FIELDS, Permission } from '@bookorbit/types'
 import { isBookPlaceholder, type BookSlot } from '@/features/book/composables/useBookWindow'
 import { useNarratorSearch } from '@/features/book/composables/useNarratorSearch'
@@ -659,9 +659,9 @@ function handleRowContextMenu(event: MouseEvent, book: BookCard): void {
   openContextMenu(event, book)
 }
 
-function handleProgressReset(bookId: number) {
+function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
   const book = loadedBooks.value.find((row) => row.id === bookId)
-  if (book) emit('update:book', { ...book, readingProgress: null })
+  if (book) emit('update:book', { ...book, readingProgress: 0, readStatus })
 }
 
 function handleContextMenuAction(book: BookCard, type: BookActionType): void {

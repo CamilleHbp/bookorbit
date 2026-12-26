@@ -23,7 +23,7 @@ import { detectChangedColumns, mergeBookCardWithDetail } from '@/features/book/l
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
 import BookResetProgressMenuItem from '../BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from '../BookCreateMenuItems.vue'
-import type { BookCard } from '@bookorbit/types'
+import type { UserBookStatus, BookCard } from '@bookorbit/types'
 
 type BookActionType = 'quick-view' | 'add-to-collection' | 'move-to-library' | 'delete'
 
@@ -35,7 +35,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   action: [book: BookCard, type: BookActionType]
   'update:book': [updated: BookCard]
-  progressReset: [bookId: number]
+  progressReset: [bookId: number, readStatus: UserBookStatus]
   close: []
 }>()
 
@@ -84,8 +84,8 @@ function emitAction(type: BookActionType): void {
   emit('action', props.book, type)
 }
 
-function handleProgressReset(bookId: number) {
-  emit('progressReset', bookId)
+function handleProgressReset(bookId: number, readStatus: UserBookStatus) {
+  emit('progressReset', bookId, readStatus)
 }
 
 function handleQuickView(): void {
