@@ -53,6 +53,7 @@ import { bookFormatEntries, formatKeyCode, formatKeyName, type BookFormatEntry }
 import { peekableFiles } from '@/features/book/lib/peek-files'
 import BookPeekMenuItem from './BookPeekMenuItem.vue'
 import UpNextMenuItem from '@/features/audio-player/components/UpNextMenuItem.vue'
+import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from './BookCreateMenuItems.vue'
 import { formatChipStyle } from '@/features/book/lib/format-colors'
 import ActivateLink from '@/components/ActivateLink.vue'
@@ -81,6 +82,10 @@ const emit = defineEmits<{
   select: [event: MouseEvent]
   'update:book': [book: BookCard]
 }>()
+
+function handleProgressReset(bookId: number) {
+  if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
+}
 
 const { hasPermission } = usePermissions()
 const { hasLibraryPermission, isReadOnlyLibrary } = useLibraryPermissions()
@@ -539,6 +544,7 @@ function handleRowAuxClick(event: MouseEvent) {
             </DropdownMenuSubContent>
           </DropdownMenuSub>
           <BookPeekMenuItem v-if="!isMissing" :book-id="book.id" :files="peekFiles" />
+          <BookResetProgressMenuItem :book="book" :on-reset="handleProgressReset" />
           <UpNextMenuItem v-if="!isMissing" :book-id="book.id" :files="readableFiles" />
           <DropdownMenuItem @click="openQuickView">
             <PanelRight class="size-4 mr-2" />

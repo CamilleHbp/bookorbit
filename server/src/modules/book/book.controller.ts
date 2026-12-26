@@ -828,6 +828,13 @@ export class BookController {
     return this.bookService.getKoboState(id, user);
   }
 
+  @ResolvesMergedBook({ params: ['id'] })
+  @Delete(':id/progress')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async clearBookProgress(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
+    await this.bookService.clearBookProgressForReread(user.id, id, user);
+  }
+
   @Get(':id/progress')
   async getBookProgress(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: RequestUser) {
     return this.bookService.getBookProgress(user.id, id, user);
