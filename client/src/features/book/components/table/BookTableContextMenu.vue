@@ -21,6 +21,7 @@ import { useBookRefreshFeedback } from '@/features/book/composables/useBookRefre
 import { useRefreshingBooks } from '@/features/book/composables/useRefreshingBooks'
 import { detectChangedColumns, mergeBookCardWithDetail } from '@/features/book/lib/book-card-mapper'
 import SendBookDialog from '@/features/email/components/SendBookDialog.vue'
+import BookResetProgressMenuItem from '../BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from '../BookCreateMenuItems.vue'
 import type { BookCard } from '@bookorbit/types'
 
@@ -34,6 +35,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   action: [book: BookCard, type: BookActionType]
   'update:book': [updated: BookCard]
+  progressReset: [bookId: number]
   close: []
 }>()
 
@@ -80,6 +82,10 @@ function handleResize(): void {
 function emitAction(type: BookActionType): void {
   if (!props.book) return
   emit('action', props.book, type)
+}
+
+function handleProgressReset(bookId: number) {
+  emit('progressReset', bookId)
 }
 
 function handleQuickView(): void {
@@ -164,6 +170,7 @@ onBeforeUnmount(() => {
         <ExternalLink class="size-4 mr-2" />
         {{ t('common.openInNewTab') }}
       </DropdownMenuItem>
+      <BookResetProgressMenuItem :book="book" :on-reset="handleProgressReset" />
       <DropdownMenuSeparator />
       <DropdownMenuSub v-if="canEditMetadata">
         <DropdownMenuSubTrigger data-testid="book-menu-organize">

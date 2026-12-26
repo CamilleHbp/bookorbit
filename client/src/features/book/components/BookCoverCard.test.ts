@@ -653,6 +653,14 @@ describe('BookCoverCard', () => {
   // ── dropdown menu actions ─────────────────────────────────────────────────
 
   describe('dropdown menu', () => {
+    it.each(['hover-overlay', 'below-cover'])('opens the %s menu on right-click', async (mode) => {
+      mockCardInfoMode.value = mode
+      const wrapper = mountCard({ book: makeBook({ readingProgress: 20 }), showLabel: true })
+      await wrapper.get('.book-cover-surface--spine-fitted').trigger('contextmenu')
+      expect(wrapper.get('[data-testid="dropdown-menu"]').attributes('open')).toBe('true')
+      expect(wrapper.text()).toContain('Reset reading progress')
+    })
+
     it('renders the kebab menu trigger button', () => {
       const wrapper = mountCard()
       // The dropdown trigger wraps a button with MoreVertical icon

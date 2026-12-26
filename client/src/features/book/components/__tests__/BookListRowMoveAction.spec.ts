@@ -82,6 +82,14 @@ beforeEach(() => {
   hasPermissionMock.mockReset().mockReturnValue(true)
 })
 
+it('opens the book menu on right-click in list view', async () => {
+  const wrapper = mountRow(true)
+  await wrapper.setProps({ book: { ...book, readingProgress: 23 } })
+  await wrapper.get('.cursor-pointer').trigger('contextmenu')
+  expect(wrapper.find('[open="true"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('Reset reading progress')
+})
+
 describe('list row move action', () => {
   it('emits the move action when the view opted in', async () => {
     const wrapper = mountRow(true)
