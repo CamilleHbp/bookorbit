@@ -53,6 +53,7 @@ import { bookFormatEntries, formatKeyCode, formatKeyName, type BookFormatEntry }
 import { peekableFiles } from '@/features/book/lib/peek-files'
 import BookPeekMenuItem from './BookPeekMenuItem.vue'
 import UpNextMenuItem from '@/features/audio-player/components/UpNextMenuItem.vue'
+import { useBookMenu } from '../composables/useBookMenu'
 import BookResetProgressMenuItem from '@/features/book/components/BookResetProgressMenuItem.vue'
 import BookCreateMenuItems from './BookCreateMenuItems.vue'
 import { formatChipStyle } from '@/features/book/lib/format-colors'
@@ -82,6 +83,8 @@ const emit = defineEmits<{
   select: [event: MouseEvent]
   'update:book': [book: BookCard]
 }>()
+
+const { menuOpen, handleContextMenu } = useBookMenu(() => !!props.selectionMode)
 
 function handleProgressReset(bookId: number) {
   if (props.book.id === bookId) emit('update:book', { ...props.book, readingProgress: null })
@@ -409,6 +412,7 @@ function handleRowAuxClick(event: MouseEvent) {
       isMissing ? 'grayscale opacity-60' : 'hover:bg-muted/50',
     ]"
     @click="handleRowClick"
+    @contextmenu="handleContextMenu"
     @auxclick="handleRowAuxClick"
   >
     <!-- Selection checkbox -->
@@ -522,7 +526,7 @@ function handleRowAuxClick(event: MouseEvent) {
         </template>
       </div>
 
-      <DropdownMenu>
+      <DropdownMenu v-model:open="menuOpen">
         <DropdownMenuTrigger as-child>
           <button class="p-1 rounded-xs hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
             <MoreHorizontal class="size-4" />

@@ -81,6 +81,17 @@ describe('placement', () => {
     expect(anchor.attributes('style')).toContain('left: 100px')
   })
 
+  it('offers reset only for an individual book with progress', async () => {
+    const wrapper = mountMenu()
+    expect(item(wrapper, 'Reset reading progress')).toBeUndefined()
+    await wrapper.setProps({ book: { ...book, readingProgress: 35 } })
+    expect(item(wrapper, 'Reset reading progress')).toBeDefined()
+    await wrapper.setProps({
+      book: { ...book, readingProgress: 35, collapsedSeries: { bookCount: 2, readCount: 0, coverBookIds: [7], seriesLatestAddedAt: null } },
+    })
+    expect(item(wrapper, 'Reset reading progress')).toBeUndefined()
+  })
+
   it('stays closed without a book', () => {
     expect(mountMenu({ book: null, position: null }).get('[data-testid="menu-root"]').attributes('data-open')).toBe('false')
   })

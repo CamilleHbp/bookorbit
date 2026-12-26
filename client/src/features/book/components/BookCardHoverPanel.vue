@@ -30,6 +30,7 @@ withDefaults(
     title: string | null
     author: string | null
     showMenu: boolean
+    menuOpen: boolean
     menuLabel: string
   }>(),
   { linked: null },
@@ -132,7 +133,7 @@ function handleMenuOpenChange(open: boolean) {
           <PanelRight class="size-[1em]" aria-hidden="true" />
         </button>
 
-        <DropdownMenu v-if="showMenu" @update:open="handleMenuOpenChange">
+        <DropdownMenu v-if="showMenu" :open="menuOpen" @update:open="handleMenuOpenChange">
           <DropdownMenuTrigger as-child>
             <button
               type="button"

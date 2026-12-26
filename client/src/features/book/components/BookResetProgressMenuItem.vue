@@ -29,7 +29,7 @@ async function resetProgress() {
 </script>
 
 <template>
-  <DropdownMenuItem v-if="book.status !== 'missing' && book.readingProgress != null" @select="resetProgress">
+  <DropdownMenuItem v-if="!book.collapsedSeries && book.status !== 'missing' && book.readingProgress != null" @select="resetProgress">
     <RotateCcw class="mr-2 size-4" />
     {{ t('book.actions.resetReadingProgress') }}
   </DropdownMenuItem>
