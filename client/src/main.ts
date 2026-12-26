@@ -3,6 +3,8 @@ import './assets/main.css'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
+import { toast } from 'vue-sonner'
+import { watchDeployment } from './lib/watch-deployment'
 import App from './App.vue'
 import router from './router'
 import { i18n } from './i18n'
@@ -49,3 +51,19 @@ await bootstrapSession()
 
 app.use(router)
 app.mount('#app')
+
+if (import.meta.env.PROD) {
+  const stop = watchDeployment(import.meta.env.BOOKORBIT_BUILD_ID, (available) => {
+    const id = 'deployment-update'
+    if (!available) {
+      toast.dismiss(id)
+      return
+    }
+    toast(i18n.global.t('common.deploymentReady'), {
+      id,
+      duration: Infinity,
+      action: { label: i18n.global.t('common.reloadApp'), onClick: () => window.location.reload() },
+    })
+  })
+  app.onUnmount(stop)
+}
