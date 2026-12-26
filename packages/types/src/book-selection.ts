@@ -10,3 +10,5 @@ export type BookSelectionQuery = {
 };
 
 export type BookSelectionPayload = { bookIds: number[]; query?: never } | { query: BookSelectionQuery; bookIds?: never };
+
+export type ProgressResetEvent = { bookIds: number[]; total: number; done: boolean };

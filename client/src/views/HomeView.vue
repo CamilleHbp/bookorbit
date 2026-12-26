@@ -589,6 +589,8 @@ const {
   handleBulkResetSortTitles,
   handleBulkEmbedAudioCover,
   handleDownloadFiles,
+  handleBulkResetProgress,
+  resetProgress,
   handleBulkSetStatus,
   handleBulkSetRating,
   handleBulkSetField,
@@ -1162,6 +1164,8 @@ defineOptions({ name: 'HomeView' })
       @re-extract-cover="handleBulkReExtractCover"
       @reset-sort-titles="handleBulkResetSortTitles"
       @embed-audio-cover="handleBulkEmbedAudioCover"
+      :reset-progress="resetProgress"
+      @reset-progress="handleBulkResetProgress"
       @set-status="handleBulkSetStatus"
       @set-rating="handleBulkSetRating"
       @set-field="handleBulkSetField"

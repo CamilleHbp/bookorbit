@@ -4220,6 +4220,32 @@ describe('BookService', () => {
     });
   });
 
+  it('resolves once and resets deduplicated IDs in bounded batches for the current reader', async () => {
+    const { service, bookRepo, userBookStatusService } = makeService();
+    const ids = Array.from({ length: 51 }, (_, i) => i + 1);
+    const user = makeUser({ id: 7 });
+    const clearProgressBatch = vi.fn().mockResolvedValue([]);
+    const bulkSetManual = vi.fn().mockResolvedValue(undefined);
+    Object.assign(bookRepo, { clearProgressBatch });
+    Object.assign(userBookStatusService, { bulkSetManual });
+    const resolve = vi.spyOn(service, 'resolveSelectionToIds').mockResolvedValue([...ids, 1]);
+    const events = [];
+    for await (const event of await service.bulkResetReadingProgress({ query: { libraryId: 5 } }, user)) events.push(event);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    expect(clearProgressBatch.mock.calls).toEqual([
+      [7, ids.slice(0, 50)],
+      [7, [51]],
+    ]);
+    expect(bulkSetManual).toHaveBeenCalledWith(7, [51], 'unread', {}, {}, expect.any(String));
+    expect(events.at(-1)).toEqual({ bookIds: [], total: 51, done: true });
+  });
+
+  it('rejects inaccessible books before starting a reset', async () => {
+    const { service, bookRepo } = makeService();
+    bookRepo.findLibraryIdsByBookIds.mockResolvedValue([]);
+    await expect(service.bulkResetReadingProgress({ bookIds: [77] }, makeUser())).rejects.toThrow(NotFoundException);
+  });
+
   it('resets positions and marks the same reader and book unread', async () => {
     const { service, bookRepo, userBookStatusService } = makeService();
     const clearBookProgress = vi.fn().mockResolvedValue(undefined);

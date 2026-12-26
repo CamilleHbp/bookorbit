@@ -23,6 +23,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { ZipArchive } from 'archiver';
+import { Readable } from 'node:stream';
 import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
 import type { FastifyReply } from 'fastify';
@@ -802,6 +803,16 @@ export class BookController {
   @Patch(':id/status')
   setReadStatus(@Param('id', ParseIntPipe) id: number, @Body() dto: SetStatusDto, @CurrentUser() user: RequestUser) {
     return this.bookService.setReadStatus(id, dto, user);
+  }
+
+  @Post('bulk-reset-progress')
+  @HttpCode(HttpStatus.OK)
+  @ForbidPermission(Permission.DemoRestricted, 'Demo-restricted account cannot perform bulk edits')
+  async bulkResetReadingProgress(@Body() dto: BulkBookIdsDto, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
+    const batches = await this.bookService.bulkResetReadingProgress(dto, user);
+    reply.header('Cache-Control', 'no-store');
+    reply.type('text/event-stream; charset=utf-8');
+    return reply.send(Readable.from(batches).map((batch) => `data: ${JSON.stringify(batch)}\n\n`));
   }
 
   @Post('bulk-set-status')

@@ -1,7 +1,9 @@
-import type { Ref } from 'vue'
+import { ref, type Ref } from 'vue'
+import { readEventStream } from '@/lib/event-stream'
 import {
   BOOK_METADATA_LOCK_FIELDS,
   type AudioCoverEmbedProgressEvent,
+  type ProgressResetEvent,
   type BookSelectionPayload,
   type BookSelectionQuery,
   type BookCard,
@@ -376,6 +378,41 @@ export function useBookBulkActions(
     await exportBooks(ids, scope === 'all', scope === 'audio' ? 'audio' : undefined)
   }
 
+  const resetProgress = ref<{ processed: number; total: number } | null>(null)
+
+  async function handleBulkResetProgress() {
+    if (!hasSelection() || resetProgress.value) return
+    const completed = new Set<number>()
+    resetProgress.value = { processed: 0, total: querySelection?.value?.total ?? selectedIds.value.size }
+    let done = false
+    try {
+      const response = await api('/api/v1/books/bulk-reset-progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(getSelectionPayload()),
+      })
+      if (response.ok && response.body) {
+        await readEventStream<ProgressResetEvent>(response.body, (event) => {
+          for (const id of event.bookIds) completed.add(id)
+          resetProgress.value = { processed: completed.size, total: event.total }
+          done = event.done && completed.size === event.total
+        })
+      }
+    } catch {
+      done = false
+    } finally {
+      resetProgress.value = null
+      const now = new Date().toISOString()
+      updateSelectedBooks([...completed], (book) => ({
+        ...book,
+        readingProgress: null,
+        readStatus: buildLocalReadStatus({ status: 'unread' }, book.readStatus, now),
+      }))
+    }
+    if (done) toast.success(t('book.bulkReadingState.resetDone', { count: completed.size }))
+    else toast.error(t('book.bulkReadingState.resetFailed', { count: completed.size }))
+  }
+
   async function handleBulkSetStatus(input: ReadStatus | BulkReadingStatePatch) {
     if (!hasSelection()) return
     const patch: BulkReadingStatePatch = typeof input === 'string' ? { status: input } : input
@@ -548,6 +585,8 @@ export function useBookBulkActions(
     handleBulkResetSortTitles,
     handleBulkEmbedAudioCover,
     handleDownloadFiles,
+    resetProgress,
+    handleBulkResetProgress,
     handleBulkSetStatus,
     handleBulkSetRating,
     handleBulkSetField,

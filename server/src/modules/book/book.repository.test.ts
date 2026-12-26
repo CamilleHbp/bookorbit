@@ -1900,6 +1900,34 @@ describe('BookRepository', () => {
     expect(executed).toHaveLength(1);
   });
 
+  it('clears the files of multiple books together and returns only read-alongs', async () => {
+    const { db, deleted, inserted } = makeClearProgressDb(undefined, undefined);
+    const repo = new BookRepository(db as never);
+    db.transaction = vi.fn().mockImplementation(async (cb: (t: unknown) => Promise<unknown>) =>
+      cb({
+        ...db,
+        select: vi
+          .fn()
+          .mockImplementationOnce(() =>
+            makeSelectChain('where', [
+              { id: 11, bookId: 1, overlay: true },
+              { id: 12, bookId: 2, overlay: false },
+            ]),
+          )
+          .mockImplementationOnce(() => makeSelectChain('where', [])),
+      }),
+    ) as never;
+    expect(await repo.clearProgressBatch(7, [1, 2])).toEqual([1]);
+    expect(deleted).toEqual([readingProgress, audiobookProgress, koreaderDeviceProgress, koreaderProgressResets]);
+    expect(inserted).toContainEqual({
+      table: koreaderProgressResets,
+      rows: [
+        { userId: 7, bookFileId: 11 },
+        { userId: 7, bookFileId: 12 },
+      ],
+    });
+  });
+
   it('records a reset for every file of a book', async () => {
     const { db, inserted, deleted } = makeClearProgressDb(undefined, undefined);
     const repo = new BookRepository(db as never);

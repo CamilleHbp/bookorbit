@@ -106,7 +106,7 @@ import type {
   EpubMediaOverlayCapability,
   TitleOrderMode,
 } from '@bookorbit/types';
-import type { BookIsbnCandidates, ContentFilterRules, LinkedBookSummary } from '@bookorbit/types';
+import type { ProgressResetEvent, BookIsbnCandidates, ContentFilterRules, LinkedBookSummary } from '@bookorbit/types';
 import { assembleBookCards, assembleCollapsedBookCards } from './utils/assemble-book-cards';
 import { isCacheableJumpSort, JumpBucketsCache, thinJumpBuckets } from './jump-buckets-cache.service';
 import type { RequestUser } from '../../common/types/request-user';
@@ -3058,6 +3058,44 @@ export class BookService {
     await this.bookRepo.clearFileProgress(userId, fileId);
     this.bookChanges?.notify({ userId });
     await this.audiobookEbookProgressSync?.startNarrationAfterReset({ userId, bookId: file.bookId, fileIds: [fileId], resetAt });
+  }
+
+  async bulkResetReadingProgress(dto: BulkSelectionDto, user: RequestUser) {
+    // Resolve once before writes can change the set matching a progress or status filter.
+    const ids = [...new Set(await this.resolveSelectionToIds(dto, user))];
+    return this.resetProgressBatches(ids, user);
+  }
+
+  private async *resetProgressBatches(ids: number[], user: RequestUser): AsyncGenerator<ProgressResetEvent> {
+    const started = Date.now();
+    const prefix = `userId=${user.id} count=${ids.length}`;
+    let processed = 0;
+    this.logger.log(`[book.bulk.reset_progress] [start] ${prefix} - resetting reading progress`);
+    try {
+      const timeZone = this.resolveUserTimeZone(user);
+      for (const bookIds of chunk(ids, 50)) {
+        const resetAt = new Date();
+        const readAlongs = await this.bookRepo.clearProgressBatch(user.id, bookIds);
+        await mapWithConcurrency(readAlongs, 4, async (bookId) =>
+          this.audiobookEbookProgressSync?.startNarrationAfterReset({ userId: user.id, bookId, resetAt }),
+        );
+        await this.userBookStatusService.bulkSetManual(user.id, bookIds, 'unread', {}, {}, timeZone);
+        processed += bookIds.length;
+        yield { bookIds, total: ids.length, done: false };
+      }
+      this.logger.log(
+        `[book.bulk.reset_progress] [end] ${prefix} durationMs=${Date.now() - started} processed=${processed} - reading progress reset`,
+      );
+      yield { bookIds: [], total: ids.length, done: true };
+    } catch (error) {
+      const message = sanitizeLogValue(error instanceof Error ? error.message : String(error));
+      this.logger.error(
+        `[book.bulk.reset_progress] [fail] ${prefix} durationMs=${Date.now() - started} errorClass=${error instanceof Error ? error.name : 'UnknownError'} error="${message}" processed=${processed} - reading progress reset stopped`,
+      );
+      throw error;
+    } finally {
+      this.bookChanges?.notify({ userId: user.id });
+    }
   }
 
   async resetReadingProgress(bookId: number, user: RequestUser): Promise<UserBookStatus> {

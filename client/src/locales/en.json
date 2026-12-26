@@ -8169,6 +8169,9 @@
       "unlockFailed": "Could not unlock the metadata"
     },
     "bulkReadingState": {
+      "resetConfirm": "Clear progress in all formats, including audio, and mark {count, plural, one {# selected book} other {# selected books}} as unread? This may sync to your devices.",
+      "resetDone": "{count, plural, one {Progress cleared for # book} other {Progress cleared for # books}}. Marked as unread.",
+      "resetFailed": "Reset interrupted. {count, plural, one {# book confirmed} other {# books confirmed}}. Retry the selection.",
       "title": "{count, plural, =0 {Update reading state} one {Update reading state for # book} other {Update reading state for # books}}",
       "description": "Set a shared reading status and choose whether reading dates should be changed.",
       "status": "Reading status",

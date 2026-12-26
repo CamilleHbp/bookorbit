@@ -65,6 +65,8 @@ function handleRemoveFromCollection() {
     @re-extract-cover="page.handleBulkReExtractCover"
     @reset-sort-titles="page.handleBulkResetSortTitles"
     @embed-audio-cover="page.handleBulkEmbedAudioCover"
+    :reset-progress="page.resetProgress"
+    @reset-progress="page.handleBulkResetProgress"
     @set-status="page.handleBulkSetStatus"
     @set-rating="page.handleBulkSetRating"
     @set-field="page.handleBulkSetField"
