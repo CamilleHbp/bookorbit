@@ -82,6 +82,30 @@ describe('tag book browser', () => {
     expect(state.selected.value).toEqual(['fantasyland.dark'])
     wrapper.unmount()
   })
+  it('remembers child exceptions, restores a partial parent and clears its entire branch', async () => {
+    const { state, wrapper, router } = await setup('?tag=fantasy&tag=tone.Cozy&match=any')
+    state.toggleTag('fantasy.game.lit')
+    await flushPromises()
+    expect(state.excluded.value).toEqual(['fantasy.game.lit'])
+    expect(latestBookQuery().filter.rules).toMatchObject([
+      { operator: 'includesAny', value: ['fantasy', 'tone.Cozy'] },
+      { operator: 'excludesAll', value: ['fantasy.game.lit'] },
+    ])
+    state.toggleTag('fantasy.dark')
+    await flushPromises()
+    state.toggleTag('fantasy.game.lit')
+    await flushPromises()
+    expect(state.excluded.value).toEqual(['fantasy.dark'])
+    state.toggleTag('fantasy')
+    await flushPromises()
+    expect(state.excluded.value).toEqual([])
+    expect(state.selected.value).toEqual(['fantasy', 'tone.Cozy'])
+    state.toggleTag('fantasy')
+    await flushPromises()
+    expect(state.selected.value).toEqual(['tone.Cozy'])
+    expect(router.currentRoute.value.query.exceptTag).toBeUndefined()
+    wrapper.unmount()
+  })
   it('changes matching mode and removes a selection without losing the other tag', async () => {
     const { state, wrapper, router } = await setup('?tag=genre.Fantasy&tag=tone.Cozy')
     await router.push({ query: { ...router.currentRoute.value.query, match: 'any' } })

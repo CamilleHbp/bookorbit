@@ -9,26 +9,48 @@ import { useViewSearch } from '@/features/book/composables/useViewSearch'
 export function useTagBrowser() {
   const route = useRoute()
   const router = useRouter()
-  const selected = computed(() => {
-    const value = route.query.tag
+  function readTags(key: string) {
+    const value = route.query[key]
     return [
       ...new Set(
         (Array.isArray(value) ? value : [value]).filter((tag): tag is string => typeof tag === 'string' && tag.length > 0 && tag.length <= 200),
       ),
     ].slice(0, 50)
-  })
+  }
+  const selected = computed(() => readTags('tag'))
+  const excluded = computed(() => readTags('exceptTag').filter((name) => selected.value.some((parent) => name.startsWith(parent + '.'))))
   const match = computed(() => (route.query.match === 'any' ? 'any' : 'all'))
+  function applyTags(tags: string[], exceptions: string[]) {
+    void router.push({ query: { ...route.query, tag: tags.length ? tags : undefined, exceptTag: exceptions.length ? exceptions : undefined } })
+  }
+  function removeTag(name: string) {
+    applyTags(
+      selected.value.filter((tag) => tag !== name && !tag.startsWith(name + '.')),
+      excluded.value.filter((tag) => !tag.startsWith(name + '.')),
+    )
+  }
   function toggleTag(name: string) {
-    // One parent filter covers the entire branch, including descendants that haven't loaded.
-    const next = selected.value.filter((tag) => tag !== name && !tag.startsWith(name + '.'))
-    if (!selected.value.includes(name)) {
-      if (next.length >= 50) return
-      next.push(name)
+    const below = (tag: string) => tag.startsWith(name + '.')
+    const inherited = selected.value.some((parent) => name.startsWith(parent + '.'))
+    const exceptions = excluded.value.filter((tag) => !below(tag) && tag !== name && !name.startsWith(tag + '.'))
+    if (inherited) {
+      if (exceptions.length === excluded.value.length) {
+        if (exceptions.length >= 50) return
+        exceptions.push(name)
+      }
+      applyTags(selected.value, exceptions)
+      return
     }
-    void router.push({ query: { ...route.query, tag: next.length ? next : undefined } })
+    if (selected.value.includes(name)) {
+      if (excluded.value.some(below)) applyTags(selected.value, exceptions)
+      else removeTag(name)
+      return
+    }
+    const next = selected.value.filter((tag) => !below(tag))
+    if (next.length < 50) applyTags([...next, name], exceptions)
   }
   function clearTags() {
-    void router.push({ query: { ...route.query, tag: undefined } })
+    applyTags([], [])
   }
   function setMatch(event: Event) {
     const value = (event.target as HTMLSelectElement).value
@@ -106,15 +128,14 @@ export function useTagBrowser() {
 
   const { searchQuery, debouncedQuery } = useViewSearch()
   const sortKey = ref('title')
-  const filter = computed<GroupRule | undefined>(() =>
-    selected.value.length
-      ? {
-          type: 'group',
-          join: 'AND',
-          rules: [{ type: 'rule', field: 'tag', operator: match.value === 'any' ? 'includesAny' : 'includesAll', value: selected.value }],
-        }
-      : undefined,
-  )
+  const filter = computed<GroupRule | undefined>(() => {
+    if (!selected.value.length) return undefined
+    const rules: GroupRule['rules'] = [
+      { type: 'rule', field: 'tag', operator: match.value === 'any' ? 'includesAny' : 'includesAll', value: selected.value },
+    ]
+    if (excluded.value.length) rules.push({ type: 'rule', field: 'tag', operator: 'excludesAll', value: excluded.value })
+    return { type: 'group', join: 'AND', rules }
+  })
   const query = computed(() => ({
     filter: filter.value,
     q: debouncedQuery.value || undefined,
@@ -127,6 +148,8 @@ export function useTagBrowser() {
   }
   return {
     selected,
+    excluded,
+    removeTag,
     match,
     toggleTag,
     clearTags,

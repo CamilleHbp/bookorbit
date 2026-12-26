@@ -13,6 +13,7 @@ import { useTagBranch } from '../composables/useTagBranch'
 const props = defineProps<{
   item: TaxonomyName
   selected: string[]
+  excluded?: string[]
   libraryId?: number | null
   depth?: number
   sort?: 'name' | 'bookCount'
@@ -82,8 +83,13 @@ function handleBlur() {
 const { lg } = useBreakpoints(breakpointsTailwind)
 const { expanded, children, pending, more, failed, toggle, load } = useTagBranch(props)
 const inherited = computed(() => props.selected.some((name) => props.item.name.startsWith(name + '.')))
-const checked = computed(() => inherited.value || props.selected.includes(props.item.name))
-const partial = computed(() => !checked.value && props.selected.some((name) => name.startsWith(props.item.name + '.')))
+const covered = computed(() => inherited.value || props.selected.includes(props.item.name))
+const omitted = computed(() => props.excluded?.some((name) => name === props.item.name || props.item.name.startsWith(name + '.')))
+const partial = computed(() => (covered.value ? (props.excluded ?? []) : props.selected).some((name) => name.startsWith(props.item.name + '.')))
+const checked = computed(() => covered.value && !omitted.value && !partial.value)
+const atLimit = computed(
+  () => !partial.value && (inherited.value ? checked.value && props.excluded?.length === 50 : !checked.value && props.selected.length >= 50),
+)
 const label = computed(() => (props.depth ? props.item.name.split('.').at(-1) || props.item.name : props.item.name))
 const toggleLabel = computed(() => t(expanded.value ? 'taxonomy.index.collapseBranch' : 'taxonomy.index.expandBranch', { name: props.item.name }))
 function select(name: string) {
@@ -111,7 +117,7 @@ function handleChange() {
               :aria-describedby="description ? `description-${id}` : undefined"
               :checked="checked"
               :indeterminate="partial"
-              :disabled="inherited || (selected.length >= 50 && !checked && !partial)"
+              :disabled="atLimit"
               @focus="handleFocus"
               @blur="handleBlur"
               @change="handleChange"
@@ -193,6 +199,7 @@ function handleChange() {
         :order="order"
         :depth="(depth ?? 0) + 1"
         :selected="selected"
+        :excluded="excluded"
         :library-id="libraryId"
         @select="select"
       />
