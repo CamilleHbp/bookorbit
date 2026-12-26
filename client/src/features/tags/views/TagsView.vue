@@ -23,6 +23,7 @@ const { hasPermission } = usePermissions()
 const browser = useTagBrowser()
 const {
   selected,
+  excluded,
   match,
   tagSearch,
   tagSort,
@@ -163,6 +164,7 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
                 :sort="tagSort"
                 :order="tagOrder"
                 :selected="selected"
+                :excluded="excluded"
                 :library-id="libraryId"
                 @select="browser.toggleTag"
               />
@@ -226,9 +228,19 @@ function handleQuickAction(action: 'add-to-collection' | 'delete') {
             type="button"
             class="flex min-h-8 max-w-full items-center gap-2 rounded-md bg-accent px-2.5 py-1 text-sm text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             :aria-label="t('tagBrowser.remove', { tag })"
-            @click="browser.toggleTag(tag)"
+            @click="browser.removeTag(tag)"
           >
             <span class="min-w-0 break-all">{{ tag }}</span><X :size="14" class="shrink-0" aria-hidden="true" />
+          </button>
+          <button
+            v-for="name in excluded"
+            :key="name"
+            type="button"
+            class="flex min-h-8 max-w-full items-center gap-2 rounded-md border border-border px-2.5 py-1 text-sm focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('tagBrowser.restore', { tag: name })"
+            @click="browser.toggleTag(name)"
+          >
+            <span class="min-w-0 break-all">{{ t('tagBrowser.except', { tag: name }) }}</span><X :size="14" class="shrink-0" aria-hidden="true" />
           </button>
         </div>
         <div class="flex flex-wrap items-center gap-2 border-b border-border pb-3">
