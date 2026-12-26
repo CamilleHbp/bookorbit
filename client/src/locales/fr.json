@@ -1,5 +1,7 @@
 {
   "common": {
+    "deploymentReady": "Une nouvelle version de BookOrbit est disponible.",
+    "reloadApp": "Recharger",
     "resetSortAria": "Réinitialiser le tri par défaut",
     "save": "Enregistrer",
     "cancel": "Annuler",
