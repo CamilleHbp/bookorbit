@@ -79,6 +79,22 @@ describe('SelectionActionBar demo restriction', () => {
     permissionState.demoRestricted = false
   })
 
+  it('confirms one progress reset for all selected books, independently of metadata permissions', async () => {
+    permissionState.allowed = new Set()
+    const wrapper = mountBar()
+    await wrapper.setProps({ queryScoped: true })
+    const trigger = wrapper.get('[data-testid="action-bulk-reset-progress"]')
+    await trigger.trigger('click')
+    const dialog = wrapper.findAllComponents({ name: 'ConfirmDialog' }).find((item) => item.props('open'))!
+    expect(dialog.props('description')).toContain('3 selected books')
+    expect(wrapper.emitted('reset-progress')).toBeUndefined()
+    dialog.vm.$emit('cancel')
+    await trigger.trigger('click')
+    dialog.vm.$emit('confirm')
+    expect(wrapper.emitted('reset-progress')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('shows bulk-edit controls for non-restricted accounts', async () => {
     const wrapper = mountBar()
 
@@ -138,6 +154,7 @@ describe('SelectionActionBar demo restriction', () => {
     expect(wrapper.find('[data-testid="action-download-files"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-export-metadata"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-bulk-edit-metadata"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="action-bulk-reset-progress"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-bulk-set-status"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-bulk-set-rating"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-bulk-metadata-menu"]').exists()).toBe(false)

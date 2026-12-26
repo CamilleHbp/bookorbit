@@ -3439,13 +3439,29 @@ export class BookRepository {
   }
 
   async clearBookProgress(userId: number, bookId: number): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      const files = await tx.select({ id: bookFiles.id }).from(bookFiles).where(eq(bookFiles.bookId, bookId));
+    await this.clearProgressBatch(userId, [bookId]);
+  }
+
+  async clearProgressBatch(userId: number, bookIds: number[]): Promise<number[]> {
+    return this.db.transaction(async (tx) => {
+      const files = await tx
+        .select({ id: bookFiles.id, bookId: bookFiles.bookId, overlay: bookFiles.mediaOverlayAvailable })
+        .from(bookFiles)
+        .where(inArray(bookFiles.bookId, bookIds));
       const fileIds = files.map((file) => file.id);
       await tx.delete(readingProgress).where(and(eq(readingProgress.userId, userId), inArray(readingProgress.bookFileId, fileIds)));
-      await tx.delete(audiobookProgress).where(and(eq(audiobookProgress.userId, userId), eq(audiobookProgress.bookId, bookId)));
+      await tx.delete(audiobookProgress).where(and(eq(audiobookProgress.userId, userId), inArray(audiobookProgress.bookId, bookIds)));
       await this.clearExternalDeviceProgress(tx, userId, fileIds);
-      await this.resetKoboReadingState(tx, userId, bookId);
+      if (bookIds.length === 1) {
+        await this.resetKoboReadingState(tx, userId, bookIds[0]!);
+      } else {
+        const states = await tx
+          .select({ bookId: koboReadingStates.bookId })
+          .from(koboReadingStates)
+          .where(and(eq(koboReadingStates.userId, userId), inArray(koboReadingStates.bookId, bookIds)));
+        for (const state of states) await this.resetKoboReadingState(tx, userId, state.bookId);
+      }
+      return [...new Set(files.filter((file) => file.overlay).map((file) => file.bookId))];
     });
   }
 

@@ -7912,6 +7912,9 @@
       "unlockFailed": "Impossible de déverrouiller les métadonnées"
     },
     "bulkReadingState": {
+      "resetConfirm": "Effacer la progression dans tous les formats, audio compris, et marquer {count, plural, one {le livre sélectionné comme non lu} other {les # livres sélectionnés comme non lus}} ? Cette modification peut se synchroniser avec vos appareils.",
+      "resetDone": "{count, plural, one {Progression effacée pour # livre, marqué comme non lu.} other {Progression effacée pour # livres, marqués comme non lus.}}",
+      "resetFailed": "Réinitialisation interrompue. {count, plural, one {# livre confirmé} other {# livres confirmés}}. Réessayez.",
       "title": "{count, plural, =0 {Mettre à jour l'état de lecture} one {Mettre à jour l'état de lecture de # livre} other {Mettre à jour l'état de lecture de # livres} many {Mettre à jour l'état de lecture de # livres}}",
       "description": "Définissez un statut de lecture commun et choisissez si les dates de lecture doivent être modifiées.",
       "status": "Statut de lecture",
