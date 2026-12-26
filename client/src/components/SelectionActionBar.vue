@@ -21,6 +21,7 @@ import {
   Minimize2,
   MoreHorizontal,
   Pencil,
+  RotateCcw,
   RefreshCw,
   SquareArrowOutUpRight,
   SquarePen,
@@ -88,6 +89,7 @@ const props = withDefaults(
     allowSortTitleReset?: boolean
     sortTitleResetCount?: number
     inFlight?: BulkRunInFlight | null
+    resetProgress?: { processed: number; total: number } | null
     // Selection is query-scoped (all matching across pages), so individual ids aren't enumerable.
     queryScoped?: boolean
     metadataEditable?: boolean
@@ -118,6 +120,7 @@ const emit = defineEmits<{
   're-extract-cover': []
   'reset-sort-titles': []
   'embed-audio-cover': []
+  'reset-progress': []
   'set-status': [patch: BulkReadingStatePatch]
   'set-rating': [rating: number | null]
   'set-field': [field: BulkEditableField, value: BulkEditableValue]
@@ -151,6 +154,7 @@ const refreshIgnoreCache = ref(false)
 const refreshConfirmButton = ref<HTMLButtonElement | null>(null)
 const embedConfirmOpen = ref(false)
 const embedConfirmButton = ref<HTMLButtonElement | null>(null)
+const resetProgressOpen = ref(false)
 const readingStateOpen = ref(false)
 const bulkField = ref<BulkEditableField>('publisher')
 const fieldValue = ref('')
@@ -273,6 +277,20 @@ function onConfirmDelete() {
 
 function openDeleteConfirmation() {
   confirmingDelete.value = true
+}
+
+function openProgressReset() {
+  resetProgressOpen.value = true
+}
+
+function cancelProgressReset() {
+  resetProgressOpen.value = false
+}
+
+function confirmProgressReset() {
+  if (!resetProgressOpen.value || !props.visible || !canBulkActions.value || props.count === 0 || props.resetProgress) return
+  resetProgressOpen.value = false
+  emit('reset-progress')
 }
 
 function openReadingStateEditor() {
@@ -437,6 +455,7 @@ watch(
       refreshConfirmOpen.value = false
       resetSortTitlesOpen.value = false
       embedConfirmOpen.value = false
+      resetProgressOpen.value = false
       readingStateOpen.value = false
       deleteInput.value = ''
       resetFieldEditor()
@@ -526,6 +545,21 @@ watch(
                 </span>
               </TooltipTrigger>
               <TooltipContent side="top">{{ t('components.selectionActionBar.setReadingStatus') }}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip v-if="canBulkActions">
+              <TooltipTrigger as-child>
+                <button
+                  data-testid="action-bulk-reset-progress"
+                  :disabled="count === 0 || !!resetProgress"
+                  :class="[BTN_ICON, count > 0 ? BTN_PRIMARY : BTN_DISABLED]"
+                  :aria-label="t('book.actions.resetReadingProgress')"
+                  @click="openProgressReset"
+                >
+                  <RotateCcw :size="ICON_SIZE" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{{ t('book.actions.resetReadingProgress') }}</TooltipContent>
             </Tooltip>
 
             <Tooltip v-if="canBulkActions">
@@ -948,6 +982,15 @@ watch(
       </div>
     </div>
   </Transition>
+  <ConfirmDialog
+    :open="(resetProgressOpen && visible) || !!resetProgress"
+    :busy="!!resetProgress"
+    :title="t('book.actions.resetReadingProgress')"
+    :description="resetProgress ? t('jobsArea.bulk.count', resetProgress) : t('book.bulkReadingState.resetConfirm', { count })"
+    :confirm-label="t('book.actions.resetReadingProgress')"
+    @confirm="confirmProgressReset"
+    @cancel="cancelProgressReset"
+  />
   <BulkReadingStateDialog
     :open="readingStateOpen"
     :book-count="count"

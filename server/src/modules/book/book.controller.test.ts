@@ -146,6 +146,7 @@ function makeController() {
     embedAudioCover: vi.fn(),
     reExtractCover: vi.fn(),
     bulkSetMetadata: vi.fn(),
+    bulkResetReadingProgress: vi.fn(),
     bulkSetStatus: vi.fn(),
     bulkEditMetadata: vi.fn(),
     bulkUpdateTags: vi.fn(),
@@ -966,6 +967,19 @@ describe('BookController', () => {
     expect(bookService.getExportFiles).toHaveBeenCalledWith([5, 6], expect.any(Object), 'all');
   });
 
+  it('streams progress for the authenticated selection', async () => {
+    const { controller, bookService } = makeController();
+    const user = makeUser();
+    const { reply } = makeReply();
+    const dto = { bookIds: [7, 9] };
+    const event = { bookIds: [7, 9], total: 2, done: false };
+    bookService.bulkResetReadingProgress.mockResolvedValue([event]);
+    await controller.bulkResetReadingProgress(dto, user, reply);
+    expect(bookService.bulkResetReadingProgress).toHaveBeenCalledWith(dto, user);
+    const stream = (reply as { send: ReturnType<typeof vi.fn> }).send.mock.calls[0]![0];
+    expect(await stream.toArray()).toEqual([`data: ${JSON.stringify(event)}\n\n`]);
+  });
+
   it('resets only the current user’s progress without starting a reread', async () => {
     const { controller, bookService } = makeController();
     const user = makeUser();
@@ -1296,6 +1310,7 @@ describe('BookController', () => {
       BookController.prototype.bulkReExtractCover,
       BookController.prototype.bulkEmbedAudioCover,
       BookController.prototype.bulkResetSortTitle,
+      BookController.prototype.bulkResetReadingProgress,
       BookController.prototype.bulkSetStatus,
       BookController.prototype.bulkSetRating,
       BookController.prototype.bulkSetMetadata,

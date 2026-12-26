@@ -161,6 +161,44 @@ describe('useBookBulkActions', () => {
     vi.useRealTimers()
   })
 
+  it('clears only confirmed books and avoids duplicate resets', async () => {
+    const books = ref([1, 2, 3].map((id) => makeBook({ id, readingProgress: 40, readStatus: makeReadStatus() })))
+    const stream = liveSse()
+    mocks.api.mockResolvedValue(stream.response)
+    const bulk = useBookBulkActions(ref(new Set([1, 3])), vi.fn(), books)
+    const running = bulk.handleBulkResetProgress()
+    await bulk.handleBulkResetProgress()
+    expect(mocks.api).toHaveBeenCalledTimes(1)
+    expect(mocks.api).toHaveBeenCalledWith(
+      '/api/v1/books/bulk-reset-progress',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ bookIds: [1, 3] }) }),
+    )
+    stream.send({ bookIds: [1, 3], total: 2, done: false })
+    stream.send({ bookIds: [], total: 2, done: true })
+    stream.close()
+    await running
+    expect(books.value.map((book) => book.readingProgress)).toEqual([null, 40, null])
+    expect(books.value[0]?.readStatus).toMatchObject({ status: 'unread', startedAt: null, finishedAt: null })
+    expect(bulk.resetProgress.value).toBeNull()
+    expect(mocks.toastSuccess).toHaveBeenCalledOnce()
+  })
+
+  it('keeps query selection and folded editions, reporting interrupted batches', async () => {
+    const selection = ref(makeQuerySelection({ collapseLinked: true }))
+    const books = ref([1, 2].map((id) => makeBook({ id, readingProgress: 40 })))
+    const stream = liveSse()
+    mocks.api.mockResolvedValue(stream.response)
+    const bulk = useBookBulkActions(ref(new Set<number>()), vi.fn(), books, undefined, selection)
+    const running = bulk.handleBulkResetProgress()
+    expect(JSON.parse(String(mocks.api.mock.calls[0]?.[1]?.body))).toEqual(bulk.getSelectionPayload())
+    stream.send({ bookIds: [1], total: 500, done: false })
+    stream.close()
+    await running
+    expect(books.value.map((book) => book.readingProgress)).toEqual([null, 40])
+    expect(mocks.toastError).toHaveBeenCalledOnce()
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+  })
+
   it('resets Sort Titles across every matching edition of a query selection', async () => {
     const selected = ref<QuerySelectionState | null>(makeQuerySelection({ collapseLinked: true, total: 2, editionTotal: 3 }))
     const stream = liveSse()
