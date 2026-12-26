@@ -1,4 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
+import { randomUUID } from 'node:crypto'
 import { Agent } from 'node:http'
 
 import { defineConfig } from 'vite'
@@ -8,6 +9,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 import { lucideIconsPlugin } from './build/vite-plugin-lucide-icons'
 
+const buildId = process.env.APP_VERSION || randomUUID()
 const apiAgent = new Agent({ keepAlive: true })
 /** Lets a second dev client point at a throwaway API instance, so restart testing leaves the main stack alone. */
 const apiTarget = process.env.BOOKORBIT_API_TARGET ?? 'http://localhost:6262'
@@ -17,6 +19,7 @@ const localeCatalogModule = /[\\/]src[\\/]locales[\\/]([A-Za-z-]+)\.json(?:\?.*)
 // https://vite.dev/config/
 export default defineConfig({
   define: {
+    'import.meta.env.BOOKORBIT_BUILD_ID': JSON.stringify(buildId),
     __INTLIFY_PROD_DEVTOOLS__: false,
     __VUE_I18N_FULL_INSTALL__: true,
     __VUE_I18N_LEGACY_API__: false,
@@ -26,6 +29,14 @@ export default defineConfig({
     vueDevTools(),
     tailwindcss(),
     lucideIconsPlugin(),
+    {
+      name: 'bookorbit-build-id',
+      apply: 'build',
+      generateBundle() {
+        // JSON stays outside the service worker's precached shell.
+        this.emitFile({ type: 'asset', fileName: 'build-id.json', source: JSON.stringify({ buildId }) })
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',

@@ -21,6 +21,8 @@
     }
   },
   "common": {
+    "deploymentReady": "A new version of BookOrbit is ready.",
+    "reloadApp": "Reload",
     "resetSortAria": "Reset sort to default",
     "save": "Save",
     "cancel": "Cancel",
