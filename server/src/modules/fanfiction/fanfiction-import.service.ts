@@ -6,7 +6,7 @@ import type { FanfictionConnectionDocument, FanfictionJob, FanfictionImportProgr
 import type { RequestUser } from '../../common/types/request-user';
 import type * as schema from '../../db/schema';
 import { BookDockManagedService, type AuthorizeManagedImport } from '../book-dock/book-dock-managed.service';
-import { BookRevisionService } from '../book-revision/book-revision.service';
+import { BookRevisionService, FileInspectionConflict } from '../book-revision/book-revision.service';
 import { RevisionCatalogService } from '../book-revision/revision-catalog.service';
 import { FanficfareRuntimeService } from './fanficfare-runtime.service';
 import { FanfictionSourceService } from './fanfiction-source.service';
@@ -104,9 +104,19 @@ export class FanfictionImportService {
       await reportProgress({ stage: 'importing', completedChapters: source.chapterCount, totalChapters: source.chapterCount });
       const installed = await this.dock.ingest({ ...input, sourcePath: path }, authorizeImport);
       await reportProgress({ stage: 'finalizing', completedChapters: source.chapterCount, totalChapters: source.chapterCount });
-      await authorize();
-      await this.catalog.requireFile(installed.bookFileId, source.libraryId);
-      await this.revisions.observeFile(installed.bookFileId, {});
+      // A scanner can index the new file during its first inspection. Retry
+      // inspection once, never the download or ingestion, and recheck ownership.
+      for (let attempt = 0; ; attempt++) {
+        await authorize();
+        const file = await this.catalog.requireFile(installed.bookFileId, source.libraryId);
+        if (file.bookId !== installed.bookId) throw new FileInspectionConflict();
+        try {
+          await this.revisions.observeFile(installed.bookFileId, {});
+          break;
+        } catch (error) {
+          if (attempt || !(error instanceof FileInspectionConflict)) throw error;
+        }
+      }
       await authorize();
       if (job.input?.collectionId) await this.collections.addBooks(job.input.collectionId, { bookIds: [installed.bookId] }, user);
       await this.sources.completeImport(job, source.id, installed);

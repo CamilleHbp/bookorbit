@@ -70,6 +70,10 @@ def normalize_chapter(data):
 def normalize_document(doc):
     ids = {e.getAttribute('id') for e in nodes(doc, '*') if e.hasAttribute('id')}
     changed = False
+    markers = [e for e in nodes(doc, '*') if e.getAttribute('id') == 'addImageContentEditableTarget']
+    for marker in markers[1:]:
+        marker.removeAttribute('id')
+        changed = True
     for e in reversed(nodes(doc, '*')):
         tag = e.localName
         if e.namespaceURI != 'http://www.w3.org/1999/xhtml':
@@ -86,7 +90,17 @@ def normalize_document(doc):
                         e.insertBefore(group, node)
                     group.appendChild(node)
                     changed = True
-        if tag in ('figure', 'figcaption', 'section', 'article', 'aside'):
+        if tag in ('strike', 's', 'u'):
+            decoration = 'underline' if tag == 'u' else 'line-through'
+            tag = 'span'
+            doc.renameNode(e, e.namespaceURI, tag)
+            e.setAttribute('style', f'text-decoration:{decoration};' + e.getAttribute('style'))
+            changed = True
+        if tag in ('spoiler', 'achievement', 'dominate'):
+            tag = 'span'
+            doc.renameNode(e, e.namespaceURI, tag)
+            changed = True
+        if tag in ('legend', 'fieldset', 'figure', 'figcaption', 'section', 'article', 'aside'):
             doc.renameNode(e, e.namespaceURI, 'div')
             changed = True
         if tag == 'flaudio':
@@ -95,6 +109,9 @@ def normalize_document(doc):
             else:
                 e.removeAttribute('href')
                 doc.renameNode(e, e.namespaceURI, 'span')
+            changed = True
+        if tag == 'span' and e.hasAttribute('href'):
+            e.removeAttribute('href')
             changed = True
         if tag == 'a' and e.hasAttribute('name'):
             # EPUB 2 uses XML IDs for legacy HTML fragment targets.
@@ -114,6 +131,21 @@ def normalize_document(doc):
             if INLINE[tag]:
                 e.setAttribute('style', INLINE[tag] + ';' + e.getAttribute('style'))
             changed = True
+        if tag == 'img' and e.getAttribute('src').startswith('failedtoload '):
+            url = e.getAttribute('src')[13:].split(',newfile,')[0].strip()
+            ancestor = e.parentNode
+            while ancestor and ancestor.localName != 'a':
+                ancestor = ancestor.parentNode
+            link = not ancestor and re.fullmatch(r'https://[A-Za-z0-9.-]+/[^\s<>"]+', url)
+            replacement = doc.createElementNS(e.namespaceURI, 'a' if link else 'span')
+            if link:
+                replacement.setAttribute('href', url)
+            if e.hasAttribute('id'):
+                replacement.setAttribute('id', e.getAttribute('id'))
+            replacement.appendChild(doc.createTextNode(e.getAttribute('alt') or '[Image]'))
+            e.parentNode.replaceChild(replacement, e)
+            changed = True
+            continue
         if tag == 'img' and not e.hasAttribute('alt'):
             e.setAttribute('alt', '')
             changed = True
@@ -127,7 +159,7 @@ def prepare_update(previous, output):
         staged = Path(directory) / 'checked.epub'
         with ZipFile(output) as src, ZipFile(staged, 'w', compression=ZIP_DEFLATED) as dst:
             path, doc = package(src)
-            previous_art = saved_cover(previous)
+            previous_art = saved_cover(previous) if previous is not None else None
             incoming = cover(doc)
             art = previous_art if incoming is None else None
             replace_path = None

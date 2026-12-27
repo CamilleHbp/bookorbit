@@ -64,11 +64,15 @@ def extend_navigation(archive, opf_path, manifest, spine, additions, before_path
             if anchor.parentNode != nav_map:
                 raise UnsupportedAppend()
             if orders:
-                if list(map(int, orders)) != list(range(1, len(points) + 1)):
+                # Older FanFicFare files can start at zero. Preserve the order
+                # while numbering the merged navigation from one.
+                first = int(orders[0])
+                if list(map(int, orders)) != list(range(first, first + len(points))):
                     raise UnsupportedAppend()
                 position = points.index(anchor)
-                for index, point in enumerate(points[position:], position + len(additions) + 1):
-                    point.setAttribute('playOrder', str(index))
+                for index, point in enumerate(points):
+                    offset = len(additions) if index >= position else 0
+                    point.setAttribute('playOrder', str(index + 1 + offset))
         for offset, (identifier, chapter, title) in enumerate(additions, 1):
             attrs = {'id': identifier}
             if orders:
@@ -132,14 +136,18 @@ def append_chapters(previous, output, normalize=source_identity, reusable=None, 
 
 
 def appendix_count(archive, entries):
-    # Fiction.live encodes appendices as one-millisecond ranges. Only split
-    # a contiguous suffix with both the adapter label and that URL shape.
+    # Split only trailing, explicitly labelled auxiliary sections. The caller
+    # requires the exact same set of post identities on both editions.
     count = 0
     for (url, _), (path, _, _) in reversed(entries.items()):
         match = re.fullmatch(r'https://fiction\.live/api/anonkun/chapters/[\w-]+/(\d{1,16})/(\d{1,16})/?', url)
-        if not match or int(match[2]) != int(match[1]) + 1:
+        if match and int(match[2]) == int(match[1]) + 1:
+            prefixes = ('Appendix:',)
+        elif re.fullmatch(r'https://(?:forum\.questionablequesting\.com|forums\.spacebattles\.com|forums\.sufficientvelocity\.com)/posts/\d+/?', url):
+            prefixes = ('Extras - ', 'Index - ', 'Moderation - ', 'Staff Post - ', 'Media - ', 'Informational - ', 'Apocrypha - ')
+        else:
             break
-        if not chapter_metadata(archive.read(path)).get('chaptertitle', '').startswith('Appendix:'):
+        if not chapter_metadata(archive.read(path)).get('chaptertitle', '').startswith(prefixes):
             break
         count += 1
     return count

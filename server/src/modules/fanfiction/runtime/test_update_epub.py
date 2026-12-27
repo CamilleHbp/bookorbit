@@ -8,6 +8,19 @@ from update_epub import normalize_chapter, prepare_update, saved_cover
 
 
 class UpdateEpubTest(unittest.TestCase):
+    def test_source_controls_and_failed_images(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><fieldset>'
+                b'<spoiler id="addImageContentEditableTarget"><p>Text</p></spoiler>'
+                b'<achievement id="addImageContentEditableTarget">Award</achievement>'
+                b'<img src="failedtoload https://example.org/i.jpg"/>'
+                b'<img src="failedtoload javascript:alert(1)"/></fieldset></body></html>')
+        result = normalize_chapter(data)
+        self.assertEqual(result.count(b'addImageContentEditableTarget'), 1)
+        self.assertIn(b'<a href="https://example.org/i.jpg">[Image]</a>', result)
+        self.assertIn(b'<p>Text</p>', result)
+        self.assertNotIn(b'javascript', result)
+        self.assertEqual(normalize_chapter(result), result)
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -49,6 +62,21 @@ class UpdateEpubTest(unittest.TestCase):
         normalized = normalize_chapter(data)
         self.assertIn(b'<div><br/>Text <em>here</em></div><p>Body</p><div><br/></div>', normalized)
         self.assertEqual(normalize_chapter(normalized), normalized)
+
+    def test_preserve_decorated_text_as_epub2_inline_styles(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                b'<strike style="color:red">Old</strike> <u>New</u></p></body></html>')
+        normalized = normalize_chapter(data)
+        self.assertIn(b'<span style="text-decoration:line-through;color:red">Old</span>', normalized)
+        self.assertIn(b'<span style="text-decoration:underline;">New</span>', normalized)
+        self.assertEqual(normalize_chapter(normalized), normalized)
+
+    def test_first_download_normalizes_chapters_and_keeps_source_art(self):
+        self.write(self.new, b'first')
+        prepare_update(None, self.new)
+        self.assertEqual(saved_cover(self.new), ('image/jpeg', b'first'))
+        with ZipFile(self.new) as archive:
+            self.assertIn(b'<div id="keep"><p>Text</p></div>', archive.read('OEBPS/file0001.xhtml'))
 
     def test_restore_and_normalize(self):
         self.write(self.old, b'saved')

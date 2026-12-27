@@ -73,7 +73,7 @@ export class BookRevisionService {
           current.updatedAt.getTime() !== expected.updatedAt.getTime() ||
           current.currentRevisionId !== expected.currentRevisionId
         ) {
-          throw new ConflictException('Book file changed while inspecting; retry inspection');
+          throw new FileInspectionConflict();
         }
         const [publication] = await tx
           .select({ id: schema.revisionPublications.id })
@@ -160,5 +160,11 @@ export class BookRevisionService {
     } finally {
       if (admitted) this.activeInspections--;
     }
+  }
+}
+
+export class FileInspectionConflict extends ConflictException {
+  constructor() {
+    super('Book file changed while inspecting; retry inspection');
   }
 }

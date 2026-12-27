@@ -90,6 +90,8 @@ class AppendEpubTest(unittest.TestCase):
 
         edition(self.old, ['10/20/', '1/2/', '3/4/'])
         edition(self.new, ['10/21/', '22/30/', '3/4/', '1/2/'])
+        # A growing range without a reusable body must fall through to review.
+        self.assertIsNone(append_chapters(self.old, self.new, reusable=set()))
         self.assertEqual(append_chapters(self.old, self.new), 'appended')
         with ZipFile(self.old) as old, ZipFile(self.new) as new:
             paths = [record[0] for record in chapters(new)[2].values()]
@@ -161,3 +163,26 @@ class AppendEpubTest(unittest.TestCase):
             with self.subTest(ids=ids):
                 self.write(self.new, 'blue', len(ids), ids)
                 self.assertIsNone(append_chapters(self.old, self.new))
+
+    def test_new_forum_chapter_precedes_existing_extras_and_moderation(self):
+        for path, ids in [(self.old, [10, 11, 12]), (self.new, [10, 20, 11, 12])]:
+            self.write(path, 'green', len(ids), ids)
+            with ZipFile(path) as archive:
+                files = {name: archive.read(name) for name in archive.namelist()}
+            with ZipFile(path, 'w') as archive:
+                for name, data in files.items():
+                    if name == 'toc.ncx':
+                        for n in range(1, len(ids) + 1):
+                            data = data.replace(f'playOrder="{n}"'.encode(), f'playOrder="{n - 1}"'.encode())
+                    data = data.replace(b'https://example.org/', b'https://forum.questionablequesting.com/posts/')
+                    for identifier, label in [(b'11', b'Extras - '), (b'12', b'Moderation - ')]:
+                        if b'/posts/' + identifier + b'"' in data:
+                            data = data.replace(b'content="Chapter', b'content="' + label + b'Chapter')
+                    archive.writestr(name, data)
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as archive:
+            self.assertEqual([url.split('/')[-1] for url, _ in chapters(archive)[2]], ['10', '20', '11', '12'])
+            self.assertIn(b'bookorbit-updates/file0004.xhtml', archive.read('toc.ncx'))
+
+            points = nodes(parse(archive.read('toc.ncx')), 'navPoint')
+            self.assertEqual([p.getAttribute('playOrder') for p in points], ['1', '2', '3', '4'])
