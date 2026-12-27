@@ -116,3 +116,25 @@ class AppendEpubTest(unittest.TestCase):
             chapter = archive.read('bookorbit-updates/file0002.xhtml')
             self.assertNotIn(b'<button', chapter)
             self.assertIn(b'<div id="repair"><div>Reveal</div></div>', chapter)
+
+    def test_reuse_installed_shared_image_but_hold_unknown_references(self):
+        image = 'OEBPS/images/ffdl-b5f1e171-57c5-5821-a938-91e497b4ff51.webp'
+        self.write(self.old, 'green', 1)
+        self.write(self.new, 'blue', 2)
+        for path in [self.old, self.new]:
+            with ZipFile(path) as archive:
+                files = {name: archive.read(name) for name in archive.namelist()}
+            with ZipFile(path, 'w') as archive:
+                for name, data in files.items():
+                    if path == self.old and name == 'package.opf':
+                        data = data.replace(b'</manifest>', f'<item id="art" href="{image}" media-type="image/webp"/></manifest>'.encode())
+                    if name.endswith('file0002.xhtml'):
+                        data = data.replace(b'blue</p>', f'blue<img alt="" src="../{image}"/></p>'.encode())
+                    archive.writestr(name, data)
+        self.assertIsNone(append_chapters(self.old, self.new))
+        with ZipFile(self.old, 'a') as archive:
+            archive.writestr(image, b'image bytes')
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as archive:
+            self.assertIn(('../' + image).encode(), archive.read('bookorbit-updates/file0002.xhtml'))
+            self.assertEqual(archive.read(image), b'image bytes')

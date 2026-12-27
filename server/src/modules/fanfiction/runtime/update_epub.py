@@ -74,6 +74,28 @@ def normalize_document(doc):
         tag = e.localName
         if e.namespaceURI != 'http://www.w3.org/1999/xhtml':
             continue
+        if tag in ('body', 'blockquote'):
+            # EPUB 2 requires inline runs at these boundaries to be inside a block.
+            group = None
+            for node in list(e.childNodes):
+                if node.localName in BLOCKS or node.localName in ('ins', 'del', 'noscript', 'script', 'svg'):
+                    group = None
+                elif node.nodeType == node.ELEMENT_NODE or (node.nodeType == node.TEXT_NODE and (group or node.data.strip())):
+                    if group is None:
+                        group = doc.createElementNS(e.namespaceURI, 'div')
+                        e.insertBefore(group, node)
+                    group.appendChild(node)
+                    changed = True
+        if tag in ('figure', 'figcaption', 'section', 'article', 'aside'):
+            doc.renameNode(e, e.namespaceURI, 'div')
+            changed = True
+        if tag == 'flaudio':
+            if e.getAttribute('href').startswith('https://') and not nodes(e, 'a'):
+                doc.renameNode(e, e.namespaceURI, 'a')
+            else:
+                e.removeAttribute('href')
+                doc.renameNode(e, e.namespaceURI, 'span')
+            changed = True
         if tag == 'a' and e.hasAttribute('name'):
             # EPUB 2 uses XML IDs for legacy HTML fragment targets.
             name = e.getAttribute('name')

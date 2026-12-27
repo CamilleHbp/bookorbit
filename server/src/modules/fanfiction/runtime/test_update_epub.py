@@ -35,6 +35,21 @@ class UpdateEpubTest(unittest.TestCase):
         self.assertIn(b'<a id="local">Second</a>', normalized)
         self.assertEqual(normalize_chapter(normalized), normalized)
 
+    def test_figure_and_audio_link_keep_their_contents(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p><figure class="image">'
+                b'<img src="pic.png"/><figcaption><flaudio href="https://example.org/song.mp3">Title</flaudio>'
+                b'</figcaption></figure></p></body></html>')
+        normalized = normalize_chapter(data)
+        self.assertIn(b'<div><div class="image"><img src="pic.png" alt=""/>', normalized)
+        self.assertIn(b'<div><a href="https://example.org/song.mp3">Title</a></div>', normalized)
+
+    def test_group_inline_runs_at_body_boundaries(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><br/>Text <em>here</em>'
+                b'<p>Body</p><br/></body></html>')
+        normalized = normalize_chapter(data)
+        self.assertIn(b'<div><br/>Text <em>here</em></div><p>Body</p><div><br/></div>', normalized)
+        self.assertEqual(normalize_chapter(normalized), normalized)
+
     def test_restore_and_normalize(self):
         self.write(self.old, b'saved')
         self.write(self.new)

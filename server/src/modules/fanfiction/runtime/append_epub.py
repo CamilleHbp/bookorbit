@@ -209,11 +209,24 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
             spine.insertBefore(child(spine, 'itemref', {'idref': identifier}), next_ref)
 
         assets = {}
+        saved_images = {join_href(opf_path, item.getAttribute('href')): item.getAttribute('media-type')
+                        for item in old_items.values() if item.getAttribute('media-type') in RASTER_IMAGES}
+
         def asset(path):
+            # A resumed chapter may reference a shared FanFicFare illustration
+            # that is declared only in the installed edition.
+            if (path in saved_images and path in saved.NameToInfo and path not in new_items
+                    and path not in incoming.NameToInfo
+                    and re.fullmatch(r'(?:OEBPS/)?images/ffdl-[0-9a-fA-F-]{36}\.\w+', posixpath.relpath(path, posixpath.dirname(opf_path) or '.'))):
+                mapped[path] = path
+                return path
             kind = new_items[path].getAttribute('media-type')
             if kind not in RASTER_IMAGES | {'text/css'}:
                 raise UnsupportedAppend()
             data = incoming.read(path)
+            if saved_images.get(path) == kind and path in saved.NameToInfo and saved.read(path) == data:
+                mapped[path] = path
+                return path
             if kind == 'text/css' and DEPENDENCIES.search(data.decode('utf-8-sig')):
                 raise UnsupportedAppend()
             identifier = 'bo-asset-' + hashlib.sha256(kind.encode() + b'\0' + data).hexdigest()
