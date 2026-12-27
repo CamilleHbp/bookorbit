@@ -1,4 +1,5 @@
-import type { FanfictionMetadataField, FanfictionMetadataValues } from '@bookorbit/types';
+import { isDeepStrictEqual } from 'node:util';
+import type { FanfictionJob, FanfictionMetadataField, FanfictionMetadataValues } from '@bookorbit/types';
 
 export const storyTags = (tags: string[]) => [...new Set(tags.map((tag) => tag.trim().slice(0, 200)).filter(Boolean))].sort();
 
@@ -71,4 +72,14 @@ export function changedStoryMetadata(current: FanfictionMetadataValues, incoming
       value(current, field) !== value(incoming, field) &&
       (!previous || value(previous, field) !== value(incoming, field)),
   );
+}
+
+// A completed check only needs a new source snapshot when the website changed.
+// Leave the previous preview available to the history query across no-op checks.
+export function compactStoryReceipt(result: NonNullable<FanfictionJob['result']>) {
+  if (!result.revisionId || result.metadataReview || !result.preparedUpdate?.metadataApplied) return result;
+  const receipt = { ...result };
+  if (result.noChange && result.preview && isDeepStrictEqual(result.preview, result.preparedUpdate.baseline)) delete receipt.preview;
+  delete receipt.preparedUpdate;
+  return receipt;
 }

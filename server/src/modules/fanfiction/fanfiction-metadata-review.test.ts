@@ -1,5 +1,13 @@
+import type { FanfictionJob } from '@bookorbit/types';
 import { describe, expect, it } from 'vitest';
-import { changedStoryMetadata, planStoryMetadata, storyMetadataBaseline, storyTagChanges, withoutExcludedTags } from './fanfiction-metadata-review';
+import {
+  compactStoryReceipt,
+  changedStoryMetadata,
+  planStoryMetadata,
+  storyMetadataBaseline,
+  storyTagChanges,
+  withoutExcludedTags,
+} from './fanfiction-metadata-review';
 const current = { title: 'Story', description: 'Description', authors: ['Writer'], tags: ['Custom tag'] };
 describe('story metadata review', () => {
   it('omits excluded suggestions while retaining real changes and the original website preview', () => {
@@ -93,4 +101,19 @@ it('keeps curated metadata on first scheduled check and reviews only subsequent 
   ]);
   expect(storyMetadataBaseline(undefined, website, false, false)).toBeUndefined();
   expect(storyMetadataBaseline(undefined, website, true, true)).toBeUndefined();
+});
+
+it('keeps first and changed previews but only a receipt for identical checks', () => {
+  const result = {
+    revisionId: 'r',
+    noChange: true,
+    preview: current,
+    preparedUpdate: { metadataApplied: true, baseline: { ...current } },
+  } as NonNullable<FanfictionJob['result']>;
+  expect(compactStoryReceipt(result)).toEqual({ revisionId: 'r', noChange: true });
+  expect(compactStoryReceipt({ ...result, revisionId: undefined })).toHaveProperty('preparedUpdate');
+  expect(compactStoryReceipt({ ...result, metadataReview: {} as NonNullable<typeof result.metadataReview> })).toHaveProperty('preparedUpdate');
+  expect(compactStoryReceipt({ ...result, preview: { ...result.preview!, description: 'New' } }).preview?.description).toBe('New');
+  delete result.preparedUpdate!.baseline;
+  expect(compactStoryReceipt(result).preview).toEqual(current);
 });
