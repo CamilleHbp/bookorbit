@@ -14,7 +14,7 @@ from chapter_locks import chapter_metadata, chapters
 from epub_policy import LIBRARY_EPUB_LIMIT, validate_epub
 from publisher_edition import RASTER_IMAGES, parse
 from safe_transport import PolicyError
-from update_epub import nodes
+from update_epub import nodes, normalize_document
 
 EPUB_NS = 'http://www.idpf.org/2007/ops'
 DEPENDENCIES = re.compile(r'url\s*\(|@import|\\', re.I)
@@ -44,7 +44,7 @@ def child(parent, name, attributes=None, text=None):
     return element
 
 
-def extend_navigation(archive, opf_path, manifest, spine, additions):
+def extend_navigation(archive, opf_path, manifest, spine, additions, before_path=None):
     updated = {}
     ncx = manifest.get(spine.getAttribute('toc'))
     if ncx is not None:
@@ -55,16 +55,33 @@ def extend_navigation(archive, opf_path, manifest, spine, additions):
         orders = [n.getAttribute('playOrder') for n in nodes(doc, '*') if n.hasAttribute('playOrder')]
         if len(orders) != len(points) and orders:
             raise UnsupportedAppend()
+        anchor = None
         position = max(map(int, orders), default=0)
+        if before_path:
+            anchor, = [point for point in points if any(
+                join_href(path, urlsplit(link.getAttribute('src')).path) == before_path
+                for link in nodes(point, 'content'))]
+            if anchor.parentNode != nav_map:
+                raise UnsupportedAppend()
+            if orders:
+                if list(map(int, orders)) != list(range(1, len(points) + 1)):
+                    raise UnsupportedAppend()
+                position = points.index(anchor)
+                for index, point in enumerate(points[position:], position + len(additions) + 1):
+                    point.setAttribute('playOrder', str(index))
         for offset, (identifier, chapter, title) in enumerate(additions, 1):
             attrs = {'id': identifier}
             if orders:
                 attrs['playOrder'] = str(position + offset)
             point = child(nav_map, 'navPoint', attrs)
+            if anchor:
+                nav_map.insertBefore(point, anchor)
             child(child(point, 'navLabel'), 'text', text=title)
             child(point, 'content', {'src': relative_href(path, chapter)})
         updated[path] = doc.toxml(encoding='utf-8')
     nav_items = [item for item in manifest.values() if 'nav' in item.getAttribute('properties').split()]
+    if before_path and (nav_items or 'toc_page' in manifest):
+        raise UnsupportedAppend()
     for item in nav_items:
         path = join_href(opf_path, item.getAttribute('href'))
         doc = parse(archive.read(path))
@@ -114,6 +131,20 @@ def append_chapters(previous, output, normalize=source_identity, reusable=None, 
         return None
 
 
+def appendix_count(archive, entries):
+    # Fiction.live encodes appendices as one-millisecond ranges. Only split
+    # a contiguous suffix with both the adapter label and that URL shape.
+    count = 0
+    for (url, _), (path, _, _) in reversed(entries.items()):
+        match = re.fullmatch(r'https://fiction\.live/api/anonkun/chapters/[\w-]+/(\d{1,16})/(\d{1,16})/?', url)
+        if not match or int(match[2]) != int(match[1]) + 1:
+            break
+        if not chapter_metadata(archive.read(path)).get('chaptertitle', '').startswith('Appendix:'):
+            break
+        count += 1
+    return count
+
+
 def stage_append(previous, output, staged, normalize, reusable, replacements):
     with ZipFile(previous) as saved, ZipFile(output) as incoming:
         if {'META-INF/encryption.xml', 'META-INF/signatures.xml'} & saved.NameToInfo.keys():
@@ -122,9 +153,20 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         other_path, other_opf, new_chapters = chapters(incoming, metadata_only=True)
         before = [normalize(url) for url, _ in old_chapters]
         after = [normalize(url) for url, _ in new_chapters]
+        old_paths = [record[0] for record in old_chapters.values()]
+        new_paths = [record[0] for record in new_chapters.values()]
+        old_by_identity = dict(zip(before, old_paths))
+        mapped = {path: old_by_identity[identity] for identity, path in zip(after, new_paths) if identity in old_by_identity}
+        if len(old_by_identity) != len(before) or len(set(after)) != len(after):
+            return None
+        suffix = appendix_count(saved, old_chapters)
+        if suffix and suffix == appendix_count(incoming, new_chapters) and set(before[-suffix:]) == set(after[-suffix:]):
+            before, after = before[:-suffix], after[:-suffix]
+        else:
+            suffix = 0
         before_set, after_set = set(before), set(after)
         shared = [identity for identity in before if identity in after_set]
-        if (not shared or len(before_set) != len(before) or len(after_set) != len(after)
+        if (not shared
                 or shared != [identity for identity in after if identity in before_set]
                 or (reusable is not None and not set(shared) <= reusable)):
             return None
@@ -141,15 +183,13 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         spine, = nodes(opf, 'spine')
         old_items = {node.getAttribute('id'): node for node in nodes(manifest, 'item')}
         new_items = {join_href(other_path, node.getAttribute('href')): node for node in nodes(other_opf, 'item')}
-        old_paths = [record[0] for record in old_chapters.values()]
-        new_paths = [record[0] for record in new_chapters.values()]
-        old_by_identity = dict(zip(before, old_paths))
-        mapped = {path: old_by_identity[identity] for identity, path in zip(after, new_paths) if identity in old_by_identity}
+        added_paths = new_paths[new_start:len(after)]
+        before_path = old_paths[-suffix] if suffix and added_paths else None
         if not replacements <= mapped.keys():
             raise UnsupportedAppend()
         additions = []
         prefix = posixpath.join(posixpath.dirname(opf_path), 'bookorbit-updates')
-        for number, (identity, source) in enumerate(zip(after[new_start:], new_paths[new_start:]), len(before) + 1):
+        for number, (identity, source) in enumerate(zip(after[new_start:], added_paths), len(old_paths) + 1):
             identifier = 'bo-update-' + hashlib.sha256(identity.encode()).hexdigest()
             # FanFicFare discovers installed chapters by their numbered filenames.
             target = posixpath.join(prefix, f'file{number:04d}.xhtml')
@@ -159,11 +199,11 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
             mapped[source] = target
             additions.append((identifier, target, title))
 
-        last_path = old_paths[-1]
+        last_path = before_path or old_paths[-1]
         last_id, = [identifier for identifier, item in old_items.items()
                     if join_href(opf_path, item.getAttribute('href')) == last_path]
         last_ref, = [node for node in nodes(spine, 'itemref') if node.getAttribute('idref') == last_id]
-        next_ref = last_ref.nextSibling
+        next_ref = last_ref if before_path else last_ref.nextSibling
         for identifier, path, _ in additions:
             child(manifest, 'item', {'id': identifier, 'href': relative_href(opf_path, path), 'media-type': 'application/xhtml+xml'})
             spine.insertBefore(child(spine, 'itemref', {'idref': identifier}), next_ref)
@@ -190,9 +230,11 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
             mapped[path] = target
             return target
 
-        for source in new_paths[new_start:] + sorted(replacements):
+        for source in added_paths + sorted(replacements):
             target = mapped[source]
             doc = parse(incoming.read(source))
+            if opf.documentElement.getAttribute('version').startswith('2'):
+                normalize_document(doc)
             for node in nodes(doc, '*'):
                 if (node.localName in ('base', 'script') or node.hasAttribute('xml:base') or node.hasAttribute('srcset') or
                         DEPENDENCIES.search(node.getAttribute('style')) or
@@ -210,7 +252,7 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
                     node.setAttribute(attr, relative_href(target, destination) + suffix)
             assets[target] = doc.toxml(encoding='utf-8')
 
-        updated = extend_navigation(saved, opf_path, old_items, spine, additions) if additions else {}
+        updated = extend_navigation(saved, opf_path, old_items, spine, additions, before_path) if additions else {}
         for source in replacements:
             target = mapped[source]
             updated[target] = assets.pop(target)

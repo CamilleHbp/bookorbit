@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from append_epub import append_chapters
+from append_epub import append_chapters, chapters, nodes, parse
 
 
 class AppendEpubTest(unittest.TestCase):
@@ -75,3 +75,44 @@ class AppendEpubTest(unittest.TestCase):
         self.write(self.old, 'green', 2, [1, 3])
         self.write(self.new, 'blue', 3, [1, 2, 3])
         self.assertIsNone(append_chapters(self.old, self.new))
+
+    def test_append_before_reordered_fiction_live_appendices_and_repeat(self):
+        def edition(path, ids):
+            self.write(path, 'green', len(ids), ids)
+            with ZipFile(path) as archive:
+                files = {name: archive.read(name) for name in archive.namelist()}
+            with ZipFile(path, 'w') as archive:
+                for name, data in files.items():
+                    data = data.replace(b'https://example.org/', b'https://fiction.live/api/anonkun/chapters/story/')
+                    if b'/story/1/2/' in data or b'/story/3/4/' in data:
+                        data = data.replace(b'content="Chapter', b'content="Appendix: Chapter')
+                    archive.writestr(name, data)
+
+        edition(self.old, ['10/20/', '1/2/', '3/4/'])
+        edition(self.new, ['10/21/', '22/30/', '3/4/', '1/2/'])
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.old) as old, ZipFile(self.new) as new:
+            paths = [record[0] for record in chapters(new)[2].values()]
+            self.assertEqual(paths, ['OPS/file0001.xhtml', 'bookorbit-updates/file0004.xhtml', 'OPS/file0002.xhtml', 'OPS/file0003.xhtml'])
+            doc = parse(new.read('toc.ncx'))
+            self.assertEqual([x.getAttribute('src') for x in nodes(doc, 'content')], paths)
+            self.assertEqual([x.getAttribute('playOrder') for x in nodes(doc, 'navPoint')], ['1', '2', '3', '4'])
+            for path in paths[:1] + paths[2:]:
+                self.assertEqual(new.read(path), old.read(path))
+        self.new.replace(self.old)
+        edition(self.new, ['10/21/', '22/30/', '3/4/', '1/2/'])
+        self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+
+    def test_append_repairs_epub2_markup_and_retains_spoiler_text(self):
+        self.write(self.old, 'green', 1)
+        self.write(self.new, 'blue', 2)
+        with ZipFile(self.new) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        with ZipFile(self.new, 'w') as archive:
+            for name, data in files.items():
+                archive.writestr(name, data.replace(b'blue</p>', b'<button class="spoilerButton">Show</button><div>Reveal</div></p>'))
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as archive:
+            chapter = archive.read('bookorbit-updates/file0002.xhtml')
+            self.assertNotIn(b'<button', chapter)
+            self.assertIn(b'<div id="repair"><div>Reveal</div></div>', chapter)
