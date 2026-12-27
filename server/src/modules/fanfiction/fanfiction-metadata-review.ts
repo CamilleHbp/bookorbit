@@ -17,6 +17,17 @@ export function withoutExcludedTags<T extends FanfictionMetadataValues>(metadata
   return { ...metadata, tags: metadata.tags.filter((tag) => !excluded.has(tag)) };
 }
 
+// A linked edition can predate our source history. Its first safe check
+// records the website values without treating local curation as a change.
+export function storyMetadataBaseline<T extends FanfictionMetadataValues>(
+  previous: T | undefined,
+  incoming: T,
+  safeScheduledCheck: boolean,
+  pending: boolean,
+) {
+  return previous ?? (safeScheduledCheck && !pending ? incoming : undefined);
+}
+
 export function planStoryMetadata(
   current: FanfictionMetadataValues,
   incoming: FanfictionMetadataValues,

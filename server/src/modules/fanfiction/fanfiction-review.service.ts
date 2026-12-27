@@ -13,7 +13,7 @@ import { ManagedMetadataService } from '../metadata/managed-metadata.service';
 import { RevisionCatalogService } from '../book-revision/revision-catalog.service';
 import { FanfictionAccessService } from './fanfiction-access.service';
 import { FanfictionJobService } from './fanfiction-job.service';
-import { planStoryMetadata, storyTagChanges, storyTags, withoutExcludedTags } from './fanfiction-metadata-review';
+import { planStoryMetadata, storyMetadataBaseline, storyTagChanges, storyTags, withoutExcludedTags } from './fanfiction-metadata-review';
 import { validateFanfictionPreview } from './fanfiction-preview';
 
 const jobs = schema.fanfictionJobs;
@@ -89,7 +89,7 @@ export class FanfictionReviewService {
         .orderBy(desc(jobs.createdAt), desc(jobs.id))
         .limit(1);
       const incoming = withoutExcludedTags(preview, snapshot.excludedTags);
-      const baseline = previous?.result?.preview;
+      const baseline = storyMetadataBaseline(previous?.result?.preview, preview, deferMetadata && job.scheduled, source.metadataReviewPending);
       const plan = planStoryMetadata(
         snapshot.current,
         incoming,
@@ -99,7 +99,7 @@ export class FanfictionReviewService {
         source.tagPolicy,
       );
       const tagChanges = storyTagChanges(snapshot.current.tags, incoming.tags, snapshot.managedTags);
-      if (deferMetadata) {
+      if (deferMetadata && source.metadataReviewPending) {
         for (const field of previous?.result?.metadataReview?.fields ?? []) {
           if (
             !snapshot.lockedFields.includes(field) &&
@@ -128,7 +128,7 @@ export class FanfictionReviewService {
           ),
           fingerprint: snapshot.fingerprint,
           approved: deferMetadata || !plan.fields.length,
-          baseline: previous?.result?.preview,
+          baseline,
         },
         ...(plan.fields.length
           ? {
