@@ -46,6 +46,21 @@ def stamp(path, value, lock=False):
 
 
 class ChapterFloorTests(unittest.TestCase):
+    def test_split_fiction_edition_omits_only_selected_ranges_and_routes(self):
+        story = 'https://fiction.live/stories/Example/abc'
+        policy = validate_policy({'version': 2, 'storyUrl': story, 'excluded': ['c10', 'rold']})
+        adapter = Mock()
+        base = 'https://fiction.live/api/anonkun/'
+        rows = [{'url': base + suffix} for suffix in ('chapters/abc/10/22/', 'chapters/abc/25/44/',
+                                                       'route/old/chapters', 'route/new/chapters')]
+        adapter.chapterInfos = rows
+        self.assertTrue(apply_policy(adapter, policy, story))
+        self.assertEqual(adapter.chapterInfos, [rows[1], rows[3]])
+        with self.assertRaises(PolicyError):
+            apply_policy(adapter, policy, story + 'x')
+        with self.assertRaises(PolicyError):
+            validate_policy({**policy, 'excluded': ['*']})
+
     def test_scribblehub_main_and_side_cutoffs_use_source_titles(self):
         url = 'https://www.scribblehub.com/series/623932/on-astral-tides/'
         def entry(title, n):

@@ -16,7 +16,7 @@ def chapter_date_targets(links):
     # An unchanged URL can use the installed body. New and resized ranges
     # still miss the exact URL map and are fetched normally.
     return {source_identity(url) for url in links if not re.fullmatch(
-        r'https://fiction\.live/api/anonkun/chapters/[\w-]+/\d+/\d+/?', url)}
+        r'https://fiction\.live/api/anonkun/(?:chapters/[\w-]+/\d+/\d+|route/[\w-]+/chapters)/?', url)}
 
 
 def page_identity(url):

@@ -140,12 +140,14 @@ def append_chapters(previous, output, normalize=source_identity, reusable=None, 
 
 def appendix_count(archive, entries):
     # Split only trailing, explicitly labelled auxiliary sections. The caller
-    # requires the exact same set of post identities on both editions.
+    # keeps saved posts even if a source stops listing them.
     count = 0
     for (url, _), (path, _, _) in reversed(entries.items()):
         match = re.fullmatch(r'https://fiction\.live/api/anonkun/chapters/[\w-]+/(\d{1,16})/(\d{1,16})/?', url)
         if match and int(match[2]) == int(match[1]) + 1:
             prefixes = ('Appendix:',)
+        elif re.fullmatch(r'https://fiction\.live/api/anonkun/route/[\w-]+/chapters/?', url):
+            prefixes = ('Route:',)
         elif re.fullmatch(r'https://(?:forum\.questionablequesting\.com|forums\.spacebattles\.com|forums\.sufficientvelocity\.com)/posts/\d+/?', url):
             prefixes = ('Extras - ', 'Index - ', 'Moderation - ', 'Staff Post - ', 'Media - ', 'Informational - ', 'Apocrypha - ')
         else:
@@ -173,17 +175,17 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         suffix = appendix_count(saved, old_chapters)
         incoming_suffix = appendix_count(incoming, new_chapters)
         tail = []
-        if suffix and incoming_suffix:
+        if suffix:
             # Append new supplemental posts after the existing supplements,
             # separately from story chapters inserted before them.
             existing = set(before[-suffix:])
-            extra = after[-incoming_suffix:]
-            if not existing <= set(extra) or set(before[:-suffix]).intersection(extra):
+            boundary = len(after) - incoming_suffix
+            extra = after[boundary:]
+            # Retain saved supplemental content. Reject moves across sections.
+            if existing.intersection(after[:boundary]) or set(before[:-suffix]).intersection(extra):
                 return None
             tail = [key for key in extra if key not in existing]
-            before, after = before[:-suffix], after[:-incoming_suffix]
-        else:
-            suffix = 0
+            before, after = before[:-suffix], after[:boundary]
         # Match by unique source identity, retaining the installed reading order.
         # A reordered listing can only contribute a strictly new suffix. Never
         # interpret a gap among existing chapters as an append.
