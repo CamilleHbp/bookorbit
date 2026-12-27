@@ -128,7 +128,7 @@ export class FanfictionReviewService {
           ),
           fingerprint: snapshot.fingerprint,
           approved: deferMetadata || !plan.fields.length,
-          baseline,
+          baseline: previous?.result?.preview,
         },
         ...(plan.fields.length
           ? {

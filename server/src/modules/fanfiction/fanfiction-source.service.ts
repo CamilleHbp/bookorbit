@@ -1,3 +1,4 @@
+import { compactStoryReceipt } from './fanfiction-metadata-review';
 import { reservationKey, sameStory } from './fanfiction-story-identity';
 import { FanficfareRuntimeService } from './fanficfare-runtime.service';
 import { TagMatchingService, storyLabels } from '../tag-matching/tag-matching.service';
@@ -384,6 +385,7 @@ export class FanfictionSourceService {
           version: sql`${sources.version} + 1`,
         })
         .where(and(eq(sources.id, job.sourceId!), eq(sources.libraryId, job.libraryId)));
+      result = compactStoryReceipt(result);
       await tx.update(schema.fanfictionJobs).set({ result }).where(eq(schema.fanfictionJobs.id, job.id));
       if (!result.noChange || result.metadataReview)
         await recordFanfictionActivity(tx, {
