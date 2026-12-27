@@ -8,6 +8,17 @@ from update_epub import normalize_chapter, prepare_update, saved_cover
 
 
 class UpdateEpubTest(unittest.TestCase):
+    def test_numeric_paragraph_fragments_keep_local_links(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="bo-p-123"/>'
+                b'<p id="123">First</p><p id="123">Second</p><p><a href="#123">Back</a>'
+                b'<a href="https://example.org/#123">External</a></p></body></html>')
+        fixed = normalize_chapter(data)
+        self.assertIn(b'id="bo-p-123_"', fixed)
+        self.assertIn(b'id="bo-p-123__"', fixed)
+        self.assertIn(b'href="#bo-p-123_"', fixed)
+        self.assertIn(b'href="https://example.org/#123"', fixed)
+        self.assertEqual(normalize_chapter(fixed), fixed)
+
     def test_quoted_image_alt(self):
         data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
                 b'<img alt=""Caption"" src="image.jpg"/><img alt="" src="other.jpg"/></p></body></html>')
