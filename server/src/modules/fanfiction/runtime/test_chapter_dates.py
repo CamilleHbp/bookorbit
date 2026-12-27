@@ -2,11 +2,21 @@ import unittest
 from unittest.mock import Mock
 
 from chapter_dates import chapter_date_targets, chapter_edit_date
-from fanficfare_wrapper import read_royal_road_metadata
+from fanficfare_wrapper import can_reuse_edition, read_royal_road_metadata
 from safe_transport import BrowserVerification
 
 
 class ChapterDateTest(unittest.TestCase):
+    def test_reuse_requires_complete_exact_chapter_map(self):
+        adapter = Mock()
+        adapter.get_chapters.return_value = [{'url': 'a'}, {'url': 'b'}]
+        self.assertTrue(can_reuse_edition(adapter, {'a', 'b'}, set(), 2))
+        self.assertFalse(can_reuse_edition(adapter, {'a', 'b'}, {'a'}, 2))
+        self.assertFalse(can_reuse_edition(adapter, {'a', 'c'}, set(), 2))
+        self.assertFalse(can_reuse_edition(adapter, {'a', 'b'}, set(), 3))
+        adapter.get_chapters.return_value = [{'url': 'a'}, {'url': 'a'}]
+        self.assertFalse(can_reuse_edition(adapter, {'a', 'b'}, set(), 2))
+
     def test_only_skip_undated_json_ranges(self):
         story = 'https://fiction.live/api/anonkun/chapters/story/123/456/'
         article = 'https://example.org/book/chapter-one'

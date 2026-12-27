@@ -63,6 +63,9 @@ def attach_cover(doc, media):
 def normalize_chapter(data):
     if b'<!DOCTYPE' in data or b'<!ENTITY' in data:
         return data
+    # Some generated image captions include a pair of literal quotation
+    # marks inside a double-quoted XML attribute. Limit recovery to that form.
+    data = re.sub(rb'(<img\s+alt=)""([^"<>]+)""(?=\s|/?>)', rb'\1"&quot;\2&quot;"', data)
     with minidom.parseString(data) as doc:
         return doc.toxml(encoding='utf-8') if normalize_document(doc) else data
 

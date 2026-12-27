@@ -212,6 +212,15 @@ def empty_saved_home_url(adapter, saved):
     return None
 
 
+def can_reuse_edition(adapter, reusable, recheck, previous_count):
+    # Only the exact source URLs count here. A changed range still needs
+    # inspection even when its chapter identity is stable.
+    if recheck or not reusable or len(reusable) != previous_count:
+        return False
+    current = [c['url'] for c in adapter.get_chapters()]
+    return len(current) == len(reusable) and set(current) == reusable
+
+
 def installed_chapter_map(adapter, saved):
     # FanFicFare falls back to chapter position when its URL map is empty.
     # Only uniquely identified, valid bodies are safe after a source reorder.
@@ -510,6 +519,12 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
                     adapter.oldchapters = None
             if request.get('checkStatePath'):
                 reusable = set(adapter.oldchaptersmap)
+                if (request.get('preserveInstalledEdition') and adapter.getSiteDomain() == 'fiction.live'
+                        and can_reuse_edition(adapter, reusable, recheck, previous_count)):
+                    # Re-encoding every stored illustration cannot add a chapter.
+                    # Still pass the current metadata through normal review.
+                    check.save('input.epub')
+                    return finish({'preview': preview, 'output': 'input.epub'})
                 for link in reusable:
                     if source_identity(link) in recheck:
                         adapter.oldchaptersmap.pop(link)
