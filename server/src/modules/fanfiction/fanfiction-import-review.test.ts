@@ -8,7 +8,7 @@ import { FanfictionImportService } from './fanfiction-import.service';
 import { FanfictionSourceService } from './fanfiction-source.service';
 import { FanficfareRuntimeService } from './fanficfare-runtime.service';
 import { BookDockManagedService } from '../book-dock/book-dock-managed.service';
-import { BookRevisionService } from '../book-revision/book-revision.service';
+import { BookRevisionService, FileInspectionConflict } from '../book-revision/book-revision.service';
 import { RevisionCatalogService } from '../book-revision/revision-catalog.service';
 
 describe('review before importing a story', () => {
@@ -45,6 +45,9 @@ describe('review before importing a story', () => {
       preview: vi.fn().mockResolvedValue({ ...preview, labelMappingVersion: stale ? 2 : 1 }),
       download: vi.fn().mockImplementation((_url, _document, consume) => consume('/staged/story.epub', preview)),
     };
+    const observeFile = vi.fn();
+    if (prepared) observeFile.mockRejectedValueOnce(new FileInspectionConflict());
+    const requireFile = vi.fn().mockResolvedValue({ bookId: 4 });
     const collections = { verifyWriteAccess: vi.fn(), addBooks: vi.fn() };
     const module = await Test.createTestingModule({
       providers: [
@@ -53,8 +56,8 @@ describe('review before importing a story', () => {
         { provide: FanfictionSourceService, useValue: sources },
         { provide: FanficfareRuntimeService, useValue: runtime },
         { provide: BookDockManagedService, useValue: dock },
-        { provide: BookRevisionService, useValue: { observeFile: vi.fn() } },
-        { provide: RevisionCatalogService, useValue: { requireFile: vi.fn() } },
+        { provide: BookRevisionService, useValue: { observeFile } },
+        { provide: RevisionCatalogService, useValue: { requireFile } },
       ],
     })
       .useMocker(() => ({}))
@@ -83,6 +86,9 @@ describe('review before importing a story', () => {
         expect(sources.completeImport).not.toHaveBeenCalled();
       } else {
         expect(runtime.preview).not.toHaveBeenCalled();
+        expect(observeFile).toHaveBeenCalledTimes(prepared ? 2 : 1);
+        expect(requireFile).toHaveBeenCalledTimes(prepared ? 2 : 1);
+        expect(dock.ingest).toHaveBeenCalledTimes(1);
         expect(runtime.download).toHaveBeenCalledTimes(prepared ? 0 : 1);
         expect(dock.ingest).toHaveBeenCalledWith(expect.objectContaining({ finalMetadata: values }), expect.any(Function));
         expect(result?.bookId).toBe(4);

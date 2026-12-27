@@ -541,10 +541,13 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     progress.emit({'stage': 'validating', 'completedChapters': chapter_count, 'totalChapters': chapter_count})
     validate_epub('output.epub', LIBRARY_EPUB_LIMIT if operation in ('update', 'refresh') else NEW_EPUB_LIMIT)
     saved_edition_preserved = False
+    if operation == 'download':
+        prepare_update(None, 'output.epub')
+        validate_epub('output.epub', NEW_EPUB_LIMIT)
     if operation in ('update', 'refresh'):
         if request.get('preserveInstalledEdition') and operation == 'update' and reusable and not recheck:
             def normalize(chapter_url):
-                return adapter.normalize_chapterurl(chapter_url).replace('http://', 'https://', 1)
+                return source_identity(adapter.normalize_chapterurl(chapter_url).replace('http://', 'https://', 1))
 
             appended = append_chapters('input.epub', 'output.epub', normalize, {normalize(link) for link in reusable})
             if appended == 'unchanged':
