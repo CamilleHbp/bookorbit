@@ -138,3 +138,26 @@ class AppendEpubTest(unittest.TestCase):
         with ZipFile(self.new) as archive:
             self.assertIn(('../' + image).encode(), archive.read('bookorbit-updates/file0002.xhtml'))
             self.assertEqual(archive.read(image), b'image bytes')
+
+    def test_reordered_listing_keeps_local_order_and_adds_only_a_new_suffix(self):
+        self.write(self.old, 'green', 3, [1, 3, 2])
+        self.write(self.new, 'blue', 3, [1, 2, 3])
+        self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+        self.assertIsNone(append_chapters(self.old, self.new, reusable={'https://example.org/1'}))
+        self.write(self.new, 'blue', 4, [1, 2, 3, 4])
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.old) as original, ZipFile(self.new) as archive:
+            entries = chapters(archive)[2]
+            self.assertEqual([url.split('/')[-1] for url, _ in entries], ['1', '3', '2', '4'])
+            for path, _, _ in chapters(original)[2].values():
+                self.assertEqual(archive.read(path), original.read(path))
+        self.new.replace(self.old)
+        self.write(self.new, 'red', 4, [1, 2, 3, 4])
+        self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+
+    def test_reorder_does_not_hide_duplicates_or_insertions(self):
+        self.write(self.old, 'green', 3, [1, 3, 2])
+        for ids in ([1, 2, 2, 3], [1, 2, 4, 3], [4, 5]):
+            with self.subTest(ids=ids):
+                self.write(self.new, 'blue', len(ids), ids)
+                self.assertIsNone(append_chapters(self.old, self.new))
