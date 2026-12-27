@@ -73,6 +73,25 @@ def normalize_chapter(data):
 def normalize_document(doc):
     ids = {e.getAttribute('id') for e in nodes(doc, '*') if e.hasAttribute('id')}
     changed = False
+    # Numeric Fiction.live paragraph IDs are invalid XML names in EPUB 2.
+    # Keep the first fragment target stable and avoid existing author IDs.
+    fragments = {}
+    for paragraph in nodes(doc, 'p'):
+        value = paragraph.getAttribute('id')
+        if not re.fullmatch(r'[0-9]+', value):
+            continue
+        target = 'bo-p-' + value
+        while target in ids:
+            target += '_'
+        ids.add(target)
+        fragments.setdefault('#' + value, '#' + target)
+        paragraph.setAttribute('id', target)
+        changed = True
+    if fragments:
+        for link in nodes(doc, 'a'):
+            href = link.getAttribute('href')
+            if href in fragments:
+                link.setAttribute('href', fragments[href])
     markers = [e for e in nodes(doc, '*') if e.getAttribute('id') == 'addImageContentEditableTarget']
     for marker in markers[1:]:
         marker.removeAttribute('id')
