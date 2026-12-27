@@ -164,16 +164,14 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
             before, after = before[:-suffix], after[:-suffix]
         else:
             suffix = 0
-        before_set, after_set = set(before), set(after)
-        shared = [identity for identity in before if identity in after_set]
-        if (not shared
-                or shared != [identity for identity in after if identity in before_set]
-                or (reusable is not None and not set(shared) <= reusable)):
+        # Match by unique source identity, retaining the installed reading order.
+        # A reordered listing can only contribute a strictly new suffix. Never
+        # interpret a gap among existing chapters as an append.
+        shared = set(before).intersection(after)
+        if not shared or (reusable is not None and not shared <= reusable):
             return None
-        new_start = after.index(shared[-1]) + 1
-        # A local-only chapter stays in its original place. An unrecognized
-        # website entry before the append point might restore a removed duplicate.
-        if any(identity not in before_set for identity in after[:new_start]):
+        new_start = len(shared)
+        if set(after[:new_start]) != shared:
             return None
         if new_start == len(after) and not replacements:
             return 'unchanged'
