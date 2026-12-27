@@ -9,7 +9,7 @@ if __name__ == '__main__':
     bind_to_parent()
 
 from append_epub import append_chapters, source_identity
-from chapter_dates import install_chapter_edit_dates
+from chapter_dates import chapter_date_targets, install_chapter_edit_dates
 from story_spool import StorySpool
 from chapter_store import ChapterDownloadYield, recover_chapters
 from chapter_locks import chapters as indexed_chapters, preserve_chapter_locks
@@ -469,7 +469,7 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
     separate_story_url = adapter.getSiteDomain() in ('fiction.live', 'www.royalroad.com')
     # Keep the existing internal URL for saved verification and download checkpoints.
     checkpoint_url = story_identity(adapter) if separate_story_url else canonical
-    recheck = {source_identity(link) for link in request.get('recheckChapterUrls', [])}
+    recheck = chapter_date_targets(request.get('recheckChapterUrls', []))
     if recheck or operation == 'refresh':
         install_chapter_edit_dates(adapter, recheck if operation == 'update' else None)
     check = UpdateCheck(request, adapter, {**preview, 'canonicalUrl': checkpoint_url})

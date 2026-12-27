@@ -11,6 +11,14 @@ from append_epub import source_identity
 MARKER = re.compile(r'<!-- bookorbit:source-modified:[^>]* -->')
 
 
+def chapter_date_targets(links):
+    # Fiction.live range endpoints return post arrays, not chapter edit dates.
+    # An unchanged URL can use the installed body. New and resized ranges
+    # still miss the exact URL map and are fetched normally.
+    return {source_identity(url) for url in links if not re.fullmatch(
+        r'https://fiction\.live/api/anonkun/chapters/[\w-]+/\d+/\d+/?', url)}
+
+
 def page_identity(url):
     return urlsplit(source_identity(url))._replace(fragment='').geturl().rstrip('/')
 
