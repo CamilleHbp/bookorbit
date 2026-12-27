@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedStoryMetadata, planStoryMetadata, storyTagChanges, withoutExcludedTags } from './fanfiction-metadata-review';
+import { changedStoryMetadata, planStoryMetadata, storyMetadataBaseline, storyTagChanges, withoutExcludedTags } from './fanfiction-metadata-review';
 const current = { title: 'Story', description: 'Description', authors: ['Writer'], tags: ['Custom tag'] };
 describe('story metadata review', () => {
   it('omits excluded suggestions while retaining real changes and the original website preview', () => {
@@ -78,4 +78,19 @@ it('still reviews actual additions, managed removals and previously removed tags
   expect(
     planStoryMetadata({ ...current, tags: ['Personal'] }, { ...incoming, tags: ['Source'] }, ['Source'], [], { ...current, tags: ['Old'] }).fields,
   ).toEqual(['tags']);
+});
+
+it('keeps curated metadata on first scheduled check and reviews only subsequent source changes', () => {
+  const website = { title: 'Remote', description: 'Original', authors: ['Author'], tags: ['Website'] };
+  const locks = ['cover', 'genres', 'tags'];
+  const first = storyMetadataBaseline(undefined, website, true, false);
+  const plan = planStoryMetadata(current, website, [], locks, first, 'automatic');
+  expect(plan.fields).toEqual([]);
+  expect(plan.values).toEqual({ ...current, tags: [] });
+  const revised = { ...website, description: 'Revised', tags: ['New'] };
+  expect(planStoryMetadata(current, revised, [], locks, storyMetadataBaseline(first, revised, true, false), 'automatic').fields).toEqual([
+    'description',
+  ]);
+  expect(storyMetadataBaseline(undefined, website, false, false)).toBeUndefined();
+  expect(storyMetadataBaseline(undefined, website, true, true)).toBeUndefined();
 });
