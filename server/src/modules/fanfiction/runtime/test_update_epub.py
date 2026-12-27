@@ -8,6 +8,14 @@ from update_epub import normalize_chapter, prepare_update, saved_cover
 
 
 class UpdateEpubTest(unittest.TestCase):
+    def test_quoted_image_alt(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                b'<img alt=""Caption"" src="image.jpg"/><img alt="" src="other.jpg"/></p></body></html>')
+        fixed = normalize_chapter(data)
+        self.assertIn(b'alt="&quot;Caption&quot;"', fixed)
+        self.assertIn(b'alt="" src="other.jpg"', fixed)
+        self.assertEqual(normalize_chapter(fixed), fixed)
+
     def test_source_controls_and_failed_images(self):
         data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><fieldset>'
                 b'<spoiler id="addImageContentEditableTarget"><p>Text</p></spoiler>'
