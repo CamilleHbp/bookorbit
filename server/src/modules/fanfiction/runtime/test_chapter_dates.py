@@ -1,12 +1,19 @@
 import unittest
 from unittest.mock import Mock
 
-from chapter_dates import chapter_edit_date
+from chapter_dates import chapter_date_targets, chapter_edit_date
 from fanficfare_wrapper import read_royal_road_metadata
 from safe_transport import BrowserVerification
 
 
 class ChapterDateTest(unittest.TestCase):
+    def test_only_skip_undated_json_ranges(self):
+        story = 'https://fiction.live/api/anonkun/chapters/story/123/456/'
+        article = 'https://example.org/book/chapter-one'
+        royal = 'https://www.royalroad.com/fiction/123/story/chapter/321/one'
+        self.assertEqual(chapter_date_targets([story, article, royal]),
+                         {article, 'https://www.royalroad.com/fiction/chapter/321'})
+
     def test_only_the_royal_road_edit_timestamp_counts(self):
         url = 'https://www.royalroad.com/fiction/123/story/chapter/321/one'
         template = '<div><div data-rr-tooltip-trigger><time unixtime="1760000000"/></div><div data-rr-tooltip-content>{}</div></div>'
