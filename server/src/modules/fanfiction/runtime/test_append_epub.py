@@ -84,7 +84,7 @@ class AppendEpubTest(unittest.TestCase):
             with ZipFile(path, 'w') as archive:
                 for name, data in files.items():
                     data = data.replace(b'https://example.org/', b'https://fiction.live/api/anonkun/chapters/story/')
-                    if b'/story/1/2/' in data or b'/story/3/4/' in data:
+                    if b'/story/1/2/' in data or b'/story/3/4/' in data or b'/story/5/6/' in data:
                         data = data.replace(b'content="Chapter', b'content="Appendix: Chapter')
                     archive.writestr(name, data)
 
@@ -104,6 +104,15 @@ class AppendEpubTest(unittest.TestCase):
         self.new.replace(self.old)
         edition(self.new, ['10/21/', '22/30/', '3/4/', '1/2/'])
         self.assertEqual(append_chapters(self.old, self.new), 'unchanged')
+
+        edition(self.new, ['10/21/', '22/30/', '31/42/', '3/4/', '1/2/', '5/6/'])
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as new:
+            paths = [record[0] for record in chapters(new)[2].values()]
+            self.assertEqual([p[-10:] for p in paths], [f'{n:04d}.xhtml' for n in (1, 4, 5, 2, 3, 6)])
+            doc = parse(new.read('toc.ncx'))
+            self.assertEqual([x.getAttribute('src') for x in nodes(doc, 'content')], paths)
+            self.assertEqual([x.getAttribute('playOrder') for x in nodes(doc, 'navPoint')], list('123456'))
 
     def test_append_repairs_epub2_markup_and_retains_spoiler_text(self):
         self.write(self.old, 'green', 1)

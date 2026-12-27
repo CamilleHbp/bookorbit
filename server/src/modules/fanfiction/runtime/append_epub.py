@@ -44,7 +44,7 @@ def child(parent, name, attributes=None, text=None):
     return element
 
 
-def extend_navigation(archive, opf_path, manifest, spine, additions, before_path=None):
+def extend_navigation(archive, opf_path, manifest, spine, additions, before_path=None, tail_count=0):
     updated = {}
     ncx = manifest.get(spine.getAttribute('toc'))
     if ncx is not None:
@@ -71,9 +71,12 @@ def extend_navigation(archive, opf_path, manifest, spine, additions, before_path
                     raise UnsupportedAppend()
                 position = points.index(anchor)
                 for index, point in enumerate(points):
-                    offset = len(additions) if index >= position else 0
+                    offset = len(additions) - tail_count if index >= position else 0
                     point.setAttribute('playOrder', str(index + 1 + offset))
         for offset, (identifier, chapter, title) in enumerate(additions, 1):
+            if anchor and offset > len(additions) - tail_count:
+                anchor = None
+                position = len(points)
             attrs = {'id': identifier}
             if orders:
                 attrs['playOrder'] = str(position + offset)
@@ -168,8 +171,17 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         if len(old_by_identity) != len(before) or len(set(after)) != len(after):
             return None
         suffix = appendix_count(saved, old_chapters)
-        if suffix and suffix == appendix_count(incoming, new_chapters) and set(before[-suffix:]) == set(after[-suffix:]):
-            before, after = before[:-suffix], after[:-suffix]
+        incoming_suffix = appendix_count(incoming, new_chapters)
+        tail = []
+        if suffix and incoming_suffix:
+            # Append new supplemental posts after the existing supplements,
+            # separately from story chapters inserted before them.
+            existing = set(before[-suffix:])
+            extra = after[-incoming_suffix:]
+            if not existing <= set(extra) or set(before[:-suffix]).intersection(extra):
+                return None
+            tail = [key for key in extra if key not in existing]
+            before, after = before[:-suffix], after[:-incoming_suffix]
         else:
             suffix = 0
         # Match by unique source identity, retaining the installed reading order.
@@ -181,7 +193,7 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         new_start = len(shared)
         if set(after[:new_start]) != shared:
             return None
-        if new_start == len(after) and not replacements:
+        if new_start == len(after) and not replacements and not tail:
             return 'unchanged'
         if opf.documentElement.getAttribute('version').split('.')[0] != other_opf.documentElement.getAttribute('version').split('.')[0]:
             return None
@@ -191,6 +203,10 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
         new_items = {join_href(other_path, node.getAttribute('href')): node for node in nodes(other_opf, 'item')}
         added_paths = new_paths[new_start:len(after)]
         before_path = old_paths[-suffix] if suffix and added_paths else None
+        if tail:
+            by_identity = dict(zip(extra, new_paths[-incoming_suffix:]))
+            added_paths.extend(by_identity[key] for key in tail)
+            after.extend(tail)
         if not replacements <= mapped.keys():
             raise UnsupportedAppend()
         additions = []
@@ -210,7 +226,13 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
                     if join_href(opf_path, item.getAttribute('href')) == last_path]
         last_ref, = [node for node in nodes(spine, 'itemref') if node.getAttribute('idref') == last_id]
         next_ref = last_ref if before_path else last_ref.nextSibling
-        for identifier, path, _ in additions:
+        if before_path and tail:
+            end_id, = [key for key, item in old_items.items() if join_href(opf_path, item.getAttribute('href')) == old_paths[-1]]
+            end_ref, = [node for node in nodes(spine, 'itemref') if node.getAttribute('idref') == end_id]
+            end = end_ref.nextSibling
+        for index, (identifier, path, _) in enumerate(additions):
+            if before_path and index == len(additions) - len(tail):
+                next_ref = end
             child(manifest, 'item', {'id': identifier, 'href': relative_href(opf_path, path), 'media-type': 'application/xhtml+xml'})
             spine.insertBefore(child(spine, 'itemref', {'idref': identifier}), next_ref)
 
@@ -271,7 +293,7 @@ def stage_append(previous, output, staged, normalize, reusable, replacements):
                     node.setAttribute(attr, relative_href(target, destination) + suffix)
             assets[target] = doc.toxml(encoding='utf-8')
 
-        updated = extend_navigation(saved, opf_path, old_items, spine, additions, before_path) if additions else {}
+        updated = extend_navigation(saved, opf_path, old_items, spine, additions, before_path, len(tail)) if additions else {}
         for source in replacements:
             target = mapped[source]
             updated[target] = assets.pop(target)
