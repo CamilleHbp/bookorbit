@@ -64,20 +64,39 @@ def normalize_chapter(data):
     if b'<!DOCTYPE' in data or b'<!ENTITY' in data:
         return data
     with minidom.parseString(data) as doc:
-        changed = False
-        for e in reversed(nodes(doc, '*')):
-            tag = e.localName
-            if e.namespaceURI != 'http://www.w3.org/1999/xhtml':
-                continue
-            if tag in INLINE and any(getattr(c, 'localName', None) in BLOCKS for c in e.childNodes):
-                doc.renameNode(e, e.namespaceURI, 'div')
-                if INLINE[tag]:
-                    e.setAttribute('style', INLINE[tag] + ';' + e.getAttribute('style'))
-                changed = True
-            if tag == 'img' and not e.hasAttribute('alt'):
-                e.setAttribute('alt', '')
-                changed = True
-        return doc.toxml(encoding='utf-8') if changed else data
+        return doc.toxml(encoding='utf-8') if normalize_document(doc) else data
+
+
+def normalize_document(doc):
+    ids = {e.getAttribute('id') for e in nodes(doc, '*') if e.hasAttribute('id')}
+    changed = False
+    for e in reversed(nodes(doc, '*')):
+        tag = e.localName
+        if e.namespaceURI != 'http://www.w3.org/1999/xhtml':
+            continue
+        if tag == 'a' and e.hasAttribute('name'):
+            # EPUB 2 uses XML IDs for legacy HTML fragment targets.
+            name = e.getAttribute('name')
+            if not e.hasAttribute('id') and name not in ids and re.fullmatch(r'[A-Za-z_][\w.-]*', name):
+                e.setAttribute('id', name)
+                ids.add(name)
+            e.removeAttribute('name')
+            changed = True
+        if tag == 'button' and 'spoilerButton' in e.getAttribute('class').split():
+            # Royal Road's reveal control is inert in EPUB 2. Keep the spoiler body.
+            e.parentNode.removeChild(e)
+            changed = True
+            continue
+        if tag in INLINE and any(getattr(c, 'localName', None) in BLOCKS for c in e.childNodes):
+            doc.renameNode(e, e.namespaceURI, 'div')
+            if INLINE[tag]:
+                e.setAttribute('style', INLINE[tag] + ';' + e.getAttribute('style'))
+            changed = True
+        if tag == 'img' and not e.hasAttribute('alt'):
+            e.setAttribute('alt', '')
+            changed = True
+    return changed
+
 
 
 def prepare_update(previous, output):

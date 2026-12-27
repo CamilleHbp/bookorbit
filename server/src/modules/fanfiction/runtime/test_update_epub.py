@@ -4,7 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from epub_policy import EpubPolicyError
-from update_epub import prepare_update, saved_cover
+from update_epub import normalize_chapter, prepare_update, saved_cover
 
 
 class UpdateEpubTest(unittest.TestCase):
@@ -24,6 +24,16 @@ class UpdateEpubTest(unittest.TestCase):
             archive.writestr('OEBPS/file0001.xhtml', '<html xmlns="http://www.w3.org/1999/xhtml"><body><span id="keep"><p>Text</p></span></body></html>')
             if art:
                 archive.writestr('cover.jpg', art)
+
+    def test_convert_legacy_anchor_without_duplicate_ids(self):
+        data = (b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p>'
+                b'<a name="__Link_10">First</a><a href="#__Link_10">Back</a>'
+                b'<a name="__Link_10" id="local">Second</a></p></body></html>')
+        normalized = normalize_chapter(data)
+        self.assertIn(b'<a id="__Link_10">First</a>', normalized)
+        self.assertIn(b'<a href="#__Link_10">Back</a>', normalized)
+        self.assertIn(b'<a id="local">Second</a>', normalized)
+        self.assertEqual(normalize_chapter(normalized), normalized)
 
     def test_restore_and_normalize(self):
         self.write(self.old, b'saved')
