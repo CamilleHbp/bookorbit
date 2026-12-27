@@ -42,7 +42,33 @@ def chapter_id(url):
     return site, match[1]
 
 
+def fiction_key(url, story=None):
+    chapter = re.fullmatch(r'https://fiction\.live/api/anonkun/chapters/([\w-]+)/(\d{1,16})/\d+/?', url)
+    if chapter and (story is None or chapter[1] == story):
+        return 'c' + chapter[2]
+    route = re.fullmatch(r'https://fiction\.live/api/anonkun/route/([\w-]{1,64})/chapters/?', url)
+    if route:
+        return 'r' + route[1]
+    raise PolicyError('Unknown continuation chapter', code='source_continuation_invalid')
+
+
+def fiction_story(url):
+    match = re.fullmatch(r'https://fiction\.live/stories/[^/?#]+/([\w-]+)/?', url)
+    if match:
+        return match[1]
+    raise PolicyError('Invalid continuation story', code='source_continuation_invalid')
+
+
 def validate_policy(policy):
+    if isinstance(policy, dict) and policy.get('version') == 2:
+        excluded = policy.get('excluded')
+        if (set(policy) != {'version', 'storyUrl', 'excluded'} or not isinstance(policy['storyUrl'], str)
+                or not isinstance(excluded, list) or not 1 <= len(excluded) <= 1000
+                or not all(isinstance(k, str) and re.fullmatch(r'c\d{1,16}|r[\w-]{1,64}', k) for k in excluded)
+                or len(set(excluded)) != len(excluded)):
+            raise PolicyError('Invalid continuation exclusions', code='source_continuation_invalid')
+        fiction_story(policy['storyUrl'])
+        return policy
     if (not isinstance(policy, dict) or set(policy) != {'version', 'storyUrl', 'minimum', 'extraChapterUrls'} or
             type(policy['version']) is not int or policy['version'] != 1):
         raise PolicyError('The continuation cutoff is invalid', code='source_continuation_invalid')
@@ -120,6 +146,17 @@ def read_policy(path):
 def apply_policy(adapter, policy, canonical_url, previous_path=None):
     if policy is None:
         return
+    if policy.get('version') == 2:
+        story = fiction_story(canonical_url)
+        if story != fiction_story(policy['storyUrl']):
+            raise PolicyError('Incorrect continuation source', code='source_continuation_invalid')
+        excluded = set(policy['excluded'])
+        selected = [c for c in adapter.chapterInfos if fiction_key(c['url'], story) not in excluded]
+        if not selected:
+            raise PolicyError('No continuation chapters', code='source_continuation_empty')
+        adapter.chapterInfos = selected
+        adapter.story.setMetadata('numChapters', len(selected))
+        return True
     if story_id(canonical_url) != story_id(policy['storyUrl']):
         raise PolicyError('The continuation cutoff belongs to a different story', code='source_continuation_invalid')
     site, _ = story_id(canonical_url)
@@ -198,6 +235,15 @@ def preserve_policy(previous, output, policy):
 def validate_output(output, selected):
     with ZipFile(output) as archive:
         _, _, written = chapters(archive)
+    policy = read_policy(output)
+    if policy and policy['version'] == 2:
+        story = fiction_story(policy['storyUrl'])
+        actual = [fiction_key(url, story) for url, _ in written]
+        expected = [fiction_key(c['url'], story) for c in selected]
+        if (len(set(actual)) != len(actual) or set(actual).intersection(policy['excluded'])
+                or not set(expected).issubset(actual)):
+            raise PolicyError('Invalid continuation output', code='source_continuation_invalid')
+        return
     expected = Counter(chapter_id(c['url']) for c in selected)
     actual = Counter(chapter_id(url) for url, _ in written)
     if expected != actual:

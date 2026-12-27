@@ -11,7 +11,7 @@ class ChapterDateTest(unittest.TestCase):
         story = 'https://fiction.live/api/anonkun/chapters/story/123/456/'
         article = 'https://example.org/book/chapter-one'
         royal = 'https://www.royalroad.com/fiction/123/story/chapter/321/one'
-        self.assertEqual(chapter_date_targets([story, article, royal]),
+        self.assertEqual(chapter_date_targets([story, article, royal, 'https://fiction.live/api/anonkun/route/id/chapters']),
                          {article, 'https://www.royalroad.com/fiction/chapter/321'})
 
     def test_only_the_royal_road_edit_timestamp_counts(self):

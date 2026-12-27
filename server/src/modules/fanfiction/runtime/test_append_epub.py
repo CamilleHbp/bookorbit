@@ -114,6 +114,12 @@ class AppendEpubTest(unittest.TestCase):
             self.assertEqual([x.getAttribute('src') for x in nodes(doc, 'content')], paths)
             self.assertEqual([x.getAttribute('playOrder') for x in nodes(doc, 'navPoint')], list('123456'))
 
+        edition(self.new, ['10/21/', '22/30/', '31/42/', '3/4/'])
+        self.assertEqual(append_chapters(self.old, self.new), 'appended')
+        with ZipFile(self.new) as new, ZipFile(self.old) as old:
+            self.assertEqual(len(chapters(new)[2]), 5)
+            self.assertEqual(new.read('OPS/file0002.xhtml'), old.read('OPS/file0002.xhtml'))
+
     def test_append_repairs_epub2_markup_and_retains_spoiler_text(self):
         self.write(self.old, 'green', 1)
         self.write(self.new, 'blue', 2)
