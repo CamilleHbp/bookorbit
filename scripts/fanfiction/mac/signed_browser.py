@@ -1,13 +1,52 @@
-"""Interactive login and an optional catch-up in the user's sign-in window."""
-from urllib.parse import urlsplit
+"""Zen native messaging. Only the extension installed for this device can connect."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import select
+import struct
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parent
 
 
-class SignInWindow:
-    def __init__(self, page):
-        self.page = page
+def read_exact(size):
+    deadline = time.monotonic() + 85
+    data = bytearray()
+    while len(data) < size:
+        if not select.select([sys.stdin], [], [], max(0, deadline - time.monotonic()))[0]:
+            raise TimeoutError()
+        chunk = os.read(sys.stdin.fileno(), min(size-len(data), 65536))
+        if not chunk:
+            raise EOFError()
+        data.extend(chunk)
+    return data
+
+
+def receive():
+    size, = struct.unpack('=I', read_exact(4))
+    if not 0 < size <= 20*1024*1024:
+        raise ValueError('Invalid message size')
+    message = json.loads(read_exact(size))
+    if not isinstance(message, dict):
+        raise ValueError('Expected object')
+    return message
+
+
+def send(**message):
+    data = json.dumps(message).encode()
+    sys.stdout.buffer.write(struct.pack('=I', len(data)) + data)
+    sys.stdout.buffer.flush()
+
+
+class Zen:
+    session = None
 
     def start(self):
-        pass
+        send(state='start')
+        if receive().get('state') != 'ready':
+            raise PermissionError('Sign in to ScribbleHub')
 
     def cleanup(self):
         pass
@@ -15,23 +54,52 @@ class SignInWindow:
     def reset(self):
         pass
 
-    session = None
-
     def call(self, request):
-        page = self.page
-        url = request['url']
-        if request['cmd'] == 'request.post':
-            if urlsplit(page.url).netloc != 'www.scribblehub.com':
-                raise RuntimeError('Unexpected page')
-            result = page.evaluate("""async ([url, body]) => {
-                const r = await fetch(url, {method: 'POST', credentials: 'same-origin',
-                    headers: {'Content-Type':'application/x-www-form-urlencoded'}, body, redirect: 'error'});
-                return {status:r.status, url:r.url, response:await r.text()};
-            }""", [url, request['postData']])
-            return {'solution': result}
-        response = page.goto(url, wait_until='domcontentloaded', timeout=30000)
-        if not response or response.status == 429:
-            raise RuntimeError('Website unavailable')
-        # Allow the person at the keyboard to complete any verification.
-        page.locator('.fic_title, #chp_raw, .table_pro_overview').first.wait_for(state='attached', timeout=55000)
-        return {'solution': {'status': 200, 'url': page.url, 'response': page.content()}}
+        send(state='page', url=request['url'], post=request.get('postData'))
+        response = receive()
+        if response.get('state') != 'content' or response.get('url') != request['url']:
+            raise PermissionError('Page unavailable')
+        return {'solution': {'status': 200, 'url': request['url'], 'response': response['html']}}
+
+
+def run():
+    import worker
+    if len(sys.argv) != 3 or sys.argv[2] != 'scribblehub@bookorbit.local' or Path(sys.argv[1]).name != 'studio.bookorbit.scribble.json':
+        raise PermissionError('Invalid extension')
+    message = receive()
+    if message.get('mode') == 'installed':
+        (ROOT / 'zen-installed').touch()
+        send(state='installed')
+        return
+    with (ROOT / 'worker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            send(state='busy')
+            return
+        pending = ROOT / 'zen-request'
+        if message.get('mode') == 'manual':
+            (ROOT / 'paused').unlink(missing_ok=True)
+            (ROOT / 'retry-after').unlink(missing_ok=True)
+        elif (message.get('mode') != 'scheduled' or not pending.exists() or
+              time.time() - pending.stat().st_mtime > 120 or pending.read_text() != message.get('ticket')):
+            send(state='expired')
+            return
+        pending.unlink(missing_ok=True)
+        (ROOT / 'zen-installed').touch()
+        try:
+            worker.batch(Zen())
+        except (worker.SignInRequired, PermissionError, EOFError, TimeoutError):
+            (ROOT / 'paused').write_text('Check ScribbleHub in Zen and click the BookOrbit extension.')
+            send(state='paused')
+            return
+        except Exception:
+            (ROOT / 'retry-after').write_text(str(time.time()+900))
+            send(state='error')
+            return
+        send(state='done')
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    run()

@@ -17,10 +17,33 @@ class WorkerTests(unittest.TestCase):
         self.addCleanup(root.stop)
 
     def test_idle_avoids_docker_and_keychain(self):
-        with patch('worker.api', return_value={'state': 'idle'}), patch('worker.session') as session, patch('browser.docker') as call:
+        with patch('worker.api', return_value={'state': 'idle'}), patch('worker.request_zen') as session, patch('browser.docker') as call:
             worker.batch(Browser(self.root))
             call.assert_not_called()
             session.assert_not_called()
+
+    def test_login_opens_installed_zen(self):
+        (self.root / 'zen-installed').touch()
+        with patch('worker.subprocess.run') as call:
+            worker.sign_in()
+            call.assert_called_once_with(['/usr/bin/open', '-a', 'Zen', worker.SITE + '/login/'], check=True)
+
+    def test_signed_in_updates_wake_zen_once_without_docker(self):
+        (self.root / 'zen-installed').touch()
+        with patch('worker.subprocess.run') as launch, patch('worker.api', return_value={'state': 'pending', 'signIn': True}), patch('browser.docker') as call:
+            worker.batch(Browser(self.root))
+            worker.batch(Browser(self.root))
+            call.assert_not_called()
+            self.assertEqual(launch.call_count, 1)
+            self.assertEqual(launch.call_args.args[0][-2], 'Zen')
+            self.assertTrue(launch.call_args.args[0][-1].endswith((self.root / 'zen-request').read_text()))
+
+    def test_signed_out_does_not_claim(self):
+        from signed_browser import Zen
+        with patch('signed_browser.send'), patch('signed_browser.receive', return_value={'state': 'paused'}), patch('worker.api',return_value={'state': 'pending'}) as api:
+            with self.assertRaises(PermissionError):
+                worker.batch(Zen())
+            api.assert_called_once_with('check', start=False)
 
     def test_paused(self):
         (self.root / 'paused').touch()
@@ -33,7 +56,7 @@ class WorkerTests(unittest.TestCase):
             browser = Mock()
             states = [{'state': 'pending'}, {'state': 'claimed', 'lease': '1'}, {'state': 'pending'},
                       {'state': 'claimed', 'lease': '2'}, {'state': 'idle'}]
-            with patch('worker.api', side_effect=states), patch('worker.session'), patch('worker.download', side_effect=exception) as download:
+            with patch('worker.api', side_effect=states), patch('worker.download', side_effect=exception) as download:
                 if exception:
                     with self.assertRaises(exception):
                         worker.batch(browser)
@@ -58,12 +81,12 @@ class WorkerTests(unittest.TestCase):
         result = dict(status=200, url=worker.SITE+task['path'],
                       response='<a href="/logout/">User</a><nav>Private</nav><div id="chp_raw">Story<script>secret</script></div>')
         browser.call.return_value = {'solution': result}
-        self.assertEqual(worker.fetch(browser, task, [{'value': 'secret'}]), '<div id="chp_raw">Story</div>')
-        result['response'] = '<div id="chp_raw">Partial</div>'
-        with self.assertRaises(worker.SignInRequired):
-            worker.fetch(browser, task, [{'value': 'secret'}])
+        self.assertEqual(worker.fetch(browser, task), '<div id="chp_raw">Story</div>')
+        result['response'] = '<form>Sign in</form>'
+        with self.assertRaises(RuntimeError):
+            worker.fetch(browser, task)
         with self.assertRaises(ValueError):
-            worker.fetch(browser, dict(task, path='/login/'), [])
+            worker.fetch(browser, dict(task, path='/login/'))
 
 
 if __name__ == '__main__':

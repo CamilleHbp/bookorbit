@@ -1,0 +1,29 @@
+{
+  "manifest_version": 3,
+  "name": "BookOrbit ScribbleHub",
+  "description": "Check pending BookOrbit stories in a signed-in ScribbleHub tab.",
+  "version": "1.0.0",
+  "permissions": ["nativeMessaging", "scripting"],
+  "host_permissions": ["https://www.scribblehub.com/*"],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_title": "Check ScribbleHub updates"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.scribblehub.com/"],
+      "js": ["wake.js"]
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "scribblehub@bookorbit.local",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["websiteContent"]
+      }
+    }
+  }
+}
