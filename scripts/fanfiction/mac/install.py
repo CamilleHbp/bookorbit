@@ -50,6 +50,25 @@ def install():
     if not python.exists():
         subprocess.run(['uv', 'venv', '--python', '3.13', str(BASE/'venv')], check=True)
     subprocess.run(['uv', 'pip', 'install', '--python', str(python), '-r', str(HERE/'requirements.txt')], check=True)
+    extension = BASE / 'Zen'
+    extension.mkdir(exist_ok=True)
+    for name in ('manifest.json', 'background.js', 'wake.js'):
+        shutil.copy2(HERE / 'zen' / name, extension / name)
+    launcher = BASE / 'native-host'
+    launcher.write_text("""#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+exec ./venv/bin/python -E -s -B signed_browser.py "$@"
+""")
+    launcher.chmod(0o700)
+    hosts = Path.home() / 'Library/Application Support/Mozilla/NativeMessagingHosts'
+    hosts.mkdir(parents=True, exist_ok=True)
+    host = hosts / (LABEL + '.json')
+    config = dict(name=LABEL, description='BookOrbit ScribbleHub', type='stdio', path=str(launcher),
+                  allowed_extensions=['scribblehub@bookorbit.local'])
+    if host.exists() and json.loads(host.read_text()).get('path') != str(launcher):
+        parser.error('Another installation owns the native host')
+    host.write_text(json.dumps(config))
     record = dict(userId=args.user, libraryId=args.library, tokenVersion=args.token_version,
                   digest=hashlib.sha256((BASE/'pair').read_bytes()).hexdigest())
     (BASE/'scribble-device.json').write_text(json.dumps(record))
