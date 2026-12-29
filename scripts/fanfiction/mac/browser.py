@@ -1,4 +1,4 @@
-"""Batch-scoped Docker resources. The browser has no published ports."""
+"""Batch-scoped Docker resources. Use an opted-in loopback container or a private browser."""
 import json
 import os
 from pathlib import Path
@@ -49,12 +49,20 @@ class Browser:
         self.marker = directory / 'active.json'
         self.name = 'bookorbit-' + uuid.uuid4().hex[:12]
         self.session = None
+        self.shared = directory / 'existing-container'
+        self.borrowed = directory / 'borrowed'
+        self.gateway = self.name + '-gateway'
 
     def cleanup(self):
         if not self.marker.exists():
             return
         state = status()
         if state['Status'].lower() == 'running':
+            if self.borrowed.exists():
+                container_id = self.borrowed.read_text()
+                if container_id and docker('ps', '-q', '--filter', 'id='+container_id):
+                    docker('stop', '--time', '12', container_id)
+                self.borrowed.unlink()
             stop_owned(self.label)
             owned = self.marker.read_text()
             if owned and owned == state.get('SessionID') and not docker('ps', '-q'):
@@ -76,15 +84,34 @@ class Browser:
         stop_owned(self.label)
         network = self.name + '-private'
         gateway = self.name + '-gateway'
-        docker('network', 'create', '--internal', '--label', self.label, network)
+        if not self.shared.exists():
+            docker('network', 'create', '--internal', '--label', self.label, network)
         options = ['--rm', '-d', '--label', self.label, '--log-driver', 'none',
                    '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges']
         docker('run', *options, '--name', gateway, '--memory', '128m', '--pids-limit', '96',
                '--entrypoint', 'python', IMAGE, '-c', Path(__file__).with_name('gateway.py').read_text(), timeout=180)
-        docker('network', 'connect', network, gateway)
-        docker('run', *options, '--name', self.name, '--network', network, '--shm-size', '256m',
-               '--memory', '3g', '--cpus', '2', '--pids-limit', '512', '-e', 'LOG_HTML=false',
-               '-e', 'LOG_LEVEL=warning', IMAGE)
+        if self.shared.exists():
+            name = self.shared.read_text().strip()
+            if name != 'flaresolverr':
+                raise RuntimeError('Invalid existing container')
+            info = json.loads(docker('inspect', '--type', 'container', name))[0]
+            bindings = info['HostConfig']['PortBindings'] or {}
+            env = dict(item.split('=', 1) for item in info['Config']['Env'] if '=' in item)
+            if (info['Image'] != IMAGE.split('@')[1] or info['HostConfig']['NetworkMode'] != 'bridge'
+                    or info['HostConfig']['AutoRemove'] or env.get('LOG_HTML', 'false').lower() != 'false'
+                    or env.get('LOG_LEVEL', 'info').lower() == 'debug'
+                    or any(port['HostIp'] != '127.0.0.1' for ports in bindings.values() for port in ports)):
+                raise RuntimeError('Existing FlareSolverr settings changed')
+            self.gateway = docker('inspect', '--format', '{{.NetworkSettings.Networks.bridge.IPAddress}}', gateway)
+            self.name = info['Id']
+            self.borrowed.write_text(self.name)
+            if not info['State']['Running']:
+                docker('start', self.name)
+        else:
+            docker('network', 'connect', network, gateway)
+            docker('run', *options, '--name', self.name, '--network', network, '--shm-size', '256m',
+                   '--memory', '3g', '--cpus', '2', '--pids-limit', '512', '-e', 'LOG_HTML=false',
+                   '-e', 'LOG_LEVEL=warning', IMAGE)
         for _ in range(30):
             try:
                 self.call(None)
@@ -105,4 +132,4 @@ class Browser:
             self.call(dict(cmd='sessions.destroy', session=self.session))
         self.session = uuid.uuid4().hex
         self.call(dict(cmd='sessions.create', session=self.session,
-                       proxy={'url': 'http://' + self.name + '-gateway:8181'}))
+                       proxy={'url': 'http://' + self.gateway + ':8181'}))

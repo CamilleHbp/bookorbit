@@ -24,6 +24,7 @@ def install():
     parser.add_argument('user', type=int)
     parser.add_argument('library', type=int)
     parser.add_argument('token_version', type=int)
+    parser.add_argument('--reuse-flaresolverr', action='store_true')
     parser.add_argument('--enable', action='store_true')
     args = parser.parse_args()
     if sys.platform != 'darwin' or not re.fullmatch(r'https://[a-zA-Z0-9.-]+', args.server):
@@ -35,6 +36,8 @@ def install():
     if origin.exists() and origin.read_text() != args.server:
         parser.error('Unpair the previous server first')
     origin.write_text(args.server)
+    if args.reuse_flaresolverr:
+        (BASE / 'existing-container').write_text('flaresolverr')
     for name in ('worker.py', 'browser.py', 'gateway.py', 'signed_browser.py', 'Sign in.command'):
         shutil.copy2(HERE / name, BASE / name)
     for name, value in [('device', uuid.uuid4().hex), ('pair', secrets.token_hex(32))]:
