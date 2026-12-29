@@ -38,7 +38,8 @@ def api(endpoint, **payload):
         raise ValueError('Invalid server')
     request = Request(url + '/api/v1/fanfiction/scribble-device/' + endpoint,
                       data=json.dumps(payload, ensure_ascii=False).encode(),
-                      headers={'Authorization': 'Bearer ' + (ROOT / 'pair').read_text().strip(),
+                      headers={'User-Agent': 'BookOrbit/1.0 (macOS; ScribbleHub updater)',
+                               'Authorization': 'Bearer ' + (ROOT / 'pair').read_text().strip(),
                                'Content-Type': 'application/json'})
     with build_opener(NoRedirect()).open(request, timeout=20) as reply:
         return json.loads(reply.read(16384))
