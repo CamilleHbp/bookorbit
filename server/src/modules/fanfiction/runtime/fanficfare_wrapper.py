@@ -46,6 +46,7 @@ from epub_policy import LIBRARY_EPUB_LIMIT, NEW_EPUB_LIMIT, validate_epub
 from image_processing import install_image_processing
 from safe_transport import ConfigurationError, PolicyError, ResponseLimitError, SafeTransport, install_network_guard, validate_url
 from fanfiction_net_login import login_fanfiction_net
+from scribblehub import LocalTransport, protect_listing
 from scribblehub_login import login_scribblehub
 from flaresolverr_transport import FlareSolverrTransport
 
@@ -379,6 +380,13 @@ def run(request, save_cookies=None, report_progress=lambda progress: None):
     if operation in ('download', 'update', 'refresh'):
         # Per-response and request-count checks still bound each source operation.
         budgets['max_bytes'] = sys.maxsize
+    if request.get('localScribble') and operation == 'update':
+        transport = LocalTransport(url, **budgets)
+        try:
+            with tempfile.TemporaryFile(dir='.') as spool:
+                return run_story(request, transport, operation, url, ini, None, report_progress, StorySpool(spool))
+        finally:
+            transport.close()
     transport = FlareSolverrTransport(request['flaresolverrUrl'], session_id=request.get('browserSession'), **budgets) if request.get('flaresolverrUrl') else SafeTransport(**budgets)
     transport.load_cookies(request.get('cookies', []))
     try:
@@ -419,7 +427,7 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
             preserve_chapter_locks('input.epub', 'output.epub')
         return finish(result)
     configuration = make_configuration(url, ini, transport)
-    if configuration.getConfig('use_flaresolverr_proxy', False):
+    if not isinstance(transport, LocalTransport) and configuration.getConfig('use_flaresolverr_proxy', False):
         if not isinstance(transport, FlareSolverrTransport):
             raise ConfigurationError('FlareSolverr is not configured on this server')
         transport.enable_for(url)
@@ -440,7 +448,9 @@ def run_story(request, transport, operation, url, ini, save_cookies, report_prog
         configuration.set('overrides', 'update_check_recent_chapters', '0')
     adapter = story_adapter(configuration, url)
     progress.emit({'stage': 'metadata'})
-    login_scribblehub(adapter, allow_public=operation in ('download', 'update', 'refresh'))
+    protect_listing(adapter, operation in ('update', 'refresh'))
+    if not isinstance(transport, LocalTransport):
+        login_scribblehub(adapter, allow_public=operation in ('download', 'update', 'refresh'))
     # FanFicFare caches metadata, so the writer cannot fetch a skipped cover later.
     get_cover = operation in ('download', 'update', 'refresh')
     try:

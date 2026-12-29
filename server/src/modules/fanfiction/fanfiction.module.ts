@@ -1,3 +1,6 @@
+import { CommonModule } from '../../common/common.module';
+import { ScribbleController, ScribbleDeviceGuard } from './scribble.controller';
+import { ScribbleService } from './scribble.service';
 import { TagMatchingModule } from '../tag-matching/tag-matching.module';
 import { CollectionModule } from '../collection/collection.module';
 import { BookModule } from '../book/book.module';
@@ -42,6 +45,7 @@ import { FanfictionConnectionController } from './fanfiction-connection.controll
 
 @Module({
   imports: [
+    CommonModule,
     TagMatchingModule,
     FanfictionLocationModule,
     BookModule,
@@ -58,6 +62,8 @@ import { FanfictionConnectionController } from './fanfiction-connection.controll
     NotificationModule,
   ],
   providers: [
+    ScribbleDeviceGuard,
+    ScribbleService,
     FanfictionConnectionService,
     FanfictionReaderService,
     FanfictionReviewService,
@@ -79,6 +85,7 @@ import { FanfictionConnectionController } from './fanfiction-connection.controll
     FanfictionReplacementService,
   ],
   controllers: [
+    ScribbleController,
     FanfictionConnectionController,
     FanfictionReaderController,
     FanfictionController,
