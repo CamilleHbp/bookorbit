@@ -82,6 +82,7 @@ export class FanfictionWorkerService implements OnModuleDestroy {
     const startedAt = Date.now();
     let connection: { id: string; generation: number } | null = null;
     let websiteSite: string | undefined;
+    const local = job.site === 'scribblehub.com' && job.kind === 'update' && this.runtime.scribble?.current?.jobId === job.id;
     let renewing = false;
     const timer = setInterval(() => {
       if (renewing) return;
@@ -127,7 +128,7 @@ export class FanfictionWorkerService implements OnModuleDestroy {
           break;
         default: {
           const session = await this.connections.session(job.url, user, authorizeCookies);
-          connection = session.connection;
+          connection = local ? null : session.connection;
           websiteSite = session.site;
           const policy = await this.tagMatching.runtimePolicy(job.libraryId);
           const document = policy ? { ...session.document, tagMatching: policy } : session.document;
@@ -203,6 +204,22 @@ export class FanfictionWorkerService implements OnModuleDestroy {
         );
         return;
       }
+      if (
+        local &&
+        [
+          'source_browser_verification',
+          'source_browser_unavailable',
+          'source_browser_start_failed',
+          'source_failed',
+          'source_response_invalid',
+        ].includes(code)
+      ) {
+        await this.jobs.finish(job, 'configuration_blocked', null, 'source_browser_verification');
+        this.logger.warn(
+          `[fanfiction.job] [fail] jobId=${job.id} durationMs=${Date.now() - startedAt} errorClass=LocalFetchError - local update stopped`,
+        );
+        return;
+      }
       if (connection) await this.connections.outcome(connection, job.userId, code);
       await this.jobs.finish(
         job,
@@ -239,6 +256,7 @@ export class FanfictionWorkerService implements OnModuleDestroy {
         `[fanfiction.job] [fail] jobId=${job.id} libraryId=${job.libraryId} durationMs=${Date.now() - startedAt} errorClass=${error instanceof ForbiddenException ? 'ForbiddenException' : 'RuntimeError'} errorCode=${code.replace(/[^a-z_]/g, '').slice(0, 80)} - job did not complete`,
       );
     } finally {
+      if (local) this.runtime.scribble.release(job.id);
       clearInterval(timer);
     }
   }

@@ -1,3 +1,4 @@
+import { ScribbleRelay } from './scribble-relay';
 import { BadRequestException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import type {
@@ -46,6 +47,7 @@ type RuntimeResponse =
 
 @Injectable()
 export class FanficfareRuntimeService {
+  readonly scribble = new ScribbleRelay();
   private readonly logger = new Logger(FanficfareRuntimeService.name);
   // Recognition depends only on the pinned adapters. Cache successful URL lookups
   // so repeated legacy-library checks do not repeatedly start Python for the same batch.
@@ -395,10 +397,15 @@ export class FanficfareRuntimeService {
       : browserDownload
         ? 7_200_000
         : this.config.timeoutMs;
+    const localScribble =
+      request.operation === 'update' && !!request.checkpointJobId && this.scribble.attach(request.checkpointJobId, workspace, signal);
     const browserSession =
-      !control && this.config.flaresolverrUrl ? `bookorbit-${Math.floor(Date.now() / 1000)}-${randomUUID().replaceAll('-', '')}` : undefined;
+      !localScribble && !control && this.config.flaresolverrUrl
+        ? `bookorbit-${Math.floor(Date.now() / 1000)}-${randomUUID().replaceAll('-', '')}`
+        : undefined;
     const input = JSON.stringify({
       ...request,
+      localScribble,
       timeoutSeconds: Math.ceil((control ? timeoutMs : this.config.timeoutMs) / 1000),
       ...(browserDownload ? { browserTimeoutSeconds: 7200 } : {}),
       ...(this.config.flaresolverrUrl ? { flaresolverrUrl: this.config.flaresolverrUrl } : {}),
@@ -524,7 +531,7 @@ export class FanficfareRuntimeService {
         child.stdin.end(input);
       });
       await progress.flush();
-      if (saveCookies) {
+      if (saveCookies && !localScribble) {
         if (signal?.aborted) throw new ServiceUnavailableException('FanFicFare operation cancelled');
         await saveCookies(validateRuntimeCookies(response.cookies));
       }
