@@ -389,16 +389,16 @@ export class FanficfareRuntimeService {
   ): Promise<unknown> {
     if (!control && this.active >= this.config.maxWorkers) throw new ServiceUnavailableException('FanFicFare runtime is busy');
     if (signal?.aborted) throw new ServiceUnavailableException('FanFicFare operation cancelled');
+    const localScribble =
+      request.operation === 'update' && !!request.checkpointJobId && this.scribble.attach(request.checkpointJobId, workspace, signal);
     const browserDownload =
       ['download', 'update', 'refresh'].includes(request.operation) &&
-      (this.config.flaresolverrUrl || /^https:\/\/(?:www\.)?royalroad\.com\//.test(request.url ?? ''));
+      (localScribble || this.config.flaresolverrUrl || /^https:\/\/(?:www\.)?royalroad\.com\//.test(request.url ?? ''));
     const timeoutMs = control
       ? Math.min(this.config.timeoutMs, request.operation === 'recognize' ? 60_000 : 5000)
       : browserDownload
         ? 7_200_000
         : this.config.timeoutMs;
-    const localScribble =
-      request.operation === 'update' && !!request.checkpointJobId && this.scribble.attach(request.checkpointJobId, workspace, signal);
     const browserSession =
       !localScribble && !control && this.config.flaresolverrUrl
         ? `bookorbit-${Math.floor(Date.now() / 1000)}-${randomUUID().replaceAll('-', '')}`
@@ -406,7 +406,7 @@ export class FanficfareRuntimeService {
     const input = JSON.stringify({
       ...request,
       localScribble,
-      timeoutSeconds: Math.ceil((control ? timeoutMs : this.config.timeoutMs) / 1000),
+      timeoutSeconds: Math.ceil((control || localScribble ? timeoutMs : this.config.timeoutMs) / 1000),
       ...(browserDownload ? { browserTimeoutSeconds: 7200 } : {}),
       ...(this.config.flaresolverrUrl ? { flaresolverrUrl: this.config.flaresolverrUrl } : {}),
       ...(browserSession ? { browserSession } : {}),

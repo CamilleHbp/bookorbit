@@ -1,5 +1,5 @@
 import { Injectable, Inject, ForbiddenException, ConflictException } from '@nestjs/common';
-import { and, eq, asc, sql, inArray, gte, lte } from 'drizzle-orm';
+import { and, eq, asc, desc, sql, inArray, gte, lte } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { randomUUID } from 'node:crypto';
 import type { RequestUser } from '../../common/types/request-user';
@@ -90,7 +90,30 @@ export class ScribbleService {
           .limit(1);
         return { state: 'pending', signIn: !!profile };
       }
-      const job = source ? await this.jobsService.updateStory(source, 'update', randomUUID(), user, false, undefined, tx) : retry;
+      let job = retry;
+      if (source) {
+        // Chapter checkpoints belong to a job. Only resume a matching, unfinished download.
+        const [last] = await tx
+          .select()
+          .from(jobs)
+          .where(and(eq(jobs.libraryId, libraryId), eq(jobs.userId, user.id), eq(jobs.sourceId, source.id)))
+          .orderBy(desc(jobs.createdAt), desc(jobs.id))
+          .limit(1)
+          .for('update');
+        const resumable =
+          last?.kind === 'update' &&
+          last.state === 'configuration_blocked' &&
+          last.errorCode === 'source_browser_verification' &&
+          last.sourceVersion === source.version &&
+          last.tokenVersion === user.tokenVersion &&
+          !last.cancellationRequested &&
+          last.expectedRevisionId &&
+          last.result?.progress &&
+          Object.keys(last.result).every((key) => key === 'progress');
+        job = resumable
+          ? await this.jobsService.retry(libraryId, last.id, user, tx)
+          : await this.jobsService.updateStory(source, 'update', randomUUID(), user, false, undefined, tx);
+      }
       if (!job) throw new ConflictException();
       const lease = randomUUID();
       relay.reserve({ jobId: job.id, userId: user.id, libraryId, lease, expires: Date.now() + 150_000 });

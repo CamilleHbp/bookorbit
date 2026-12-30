@@ -265,6 +265,14 @@ describe('private FanFicFare runtime session output', () => {
     await service.execute({ operation: 'merge' }, '/unused');
     expect(output.request.timeoutSeconds).toBe(1);
   });
+  it('extends the Python deadline only for the update attached to the local device', async () => {
+    service.scribble.reserve({ jobId: 'paired', userId: 1, libraryId: 1, lease: 'lease', expires: Date.now() + 150000 });
+    const url = 'https://www.scribblehub.com/series/123/story/';
+    await service.execute({ operation: 'update', url, checkpointJobId: 'other' }, '/unused');
+    expect(output.request).toMatchObject({ localScribble: false, timeoutSeconds: 1 });
+    await service.execute({ operation: 'update', url, checkpointJobId: 'paired' }, '/unused');
+    expect(output.request).toMatchObject({ localScribble: true, timeoutSeconds: 7200, browserTimeoutSeconds: 7200 });
+  });
   it('allows paced Royal Road downloads without a configured proxy', async () => {
     await service.execute({ operation: 'download', url: 'https://www.royalroad.com/fiction/123/story/' }, '/unused');
     expect(output.request).toMatchObject({ timeoutSeconds: 1, browserTimeoutSeconds: 7200 });
