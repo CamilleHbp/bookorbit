@@ -42,7 +42,7 @@ def api(endpoint, **payload):
 
 def sign_in():
     subprocess.run(['/usr/bin/open', '-a', 'Zen', SITE + '/login/'], check=True)
-    print('Sign in to ScribbleHub in Zen, then click the BookOrbit ScribbleHub extension.')
+    print('Finish signing in to ScribbleHub in Zen.')
     if not (ROOT / 'zen-installed').exists():
         print('In Zen, open about:debugging#/runtime/this-firefox and choose Load Temporary Add-on.')
         print('Select', ROOT / 'Zen/manifest.json')

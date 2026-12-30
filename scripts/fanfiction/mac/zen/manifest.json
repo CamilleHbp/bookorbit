@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "BookOrbit ScribbleHub",
   "description": "Check pending BookOrbit stories in a signed-in ScribbleHub tab.",
-  "version": "1.0.0",
-  "permissions": ["nativeMessaging", "scripting"],
+  "version": "1.1.0",
+  "permissions": ["nativeMessaging", "scripting", "storage"],
   "host_permissions": ["https://www.scribblehub.com/*"],
   "background": {
     "scripts": ["background.js"]

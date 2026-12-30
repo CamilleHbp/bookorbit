@@ -16,6 +16,25 @@ class WorkerTests(unittest.TestCase):
         root.start()
         self.addCleanup(root.stop)
 
+    def test_verification_activates_zen_and_dismissal_defers(self):
+        import signed_browser as host
+        args = ['host', 'studio.bookorbit.scribble.json', 'scribblehub@bookorbit.local']
+        with patch.object(host, 'ROOT', self.root), patch('sys.argv', args), patch.object(host, 'send') as send, \
+                patch.object(host, 'receive', side_effect=[{'mode': 'manual'}, {'state': 'paused', 'verification': True},
+                                                         {'mode': 'dismissed'}, {'mode': 'startup'}]), \
+                patch('worker.api', return_value={'state': 'pending'}) as api, patch('subprocess.run') as launch:
+            host.run()
+            self.assertEqual(launch.call_args.args[0], ['/usr/bin/open', '-a', 'Zen'])
+            send.assert_called_with(state='paused')
+            api.assert_called_once_with('check', start=False)
+            host.run()
+            self.assertFalse((self.root / 'paused').exists())
+            self.assertTrue((self.root / 'retry-after').exists())
+            (self.root / 'paused').write_text(host.VERIFY)
+            host.run()
+            self.assertFalse((self.root / 'paused').exists())
+            launch.assert_called_once()
+
     def test_idle_avoids_docker_and_keychain(self):
         with patch('worker.api', return_value={'state': 'idle'}), patch('worker.request_zen') as session, patch('browser.docker') as call:
             worker.batch(Browser(self.root))
