@@ -10,9 +10,9 @@ Run the same installer with `--enable` to register the login agent. Sign in to S
 
 ## Connect Zen
 
-1. Open `about:debugging#/runtime/this-firefox` in Zen. Choose **Load Temporary Add-on** and select `~/Library/Application Support/BookOrbit/ScribbleHub/Zen/manifest.json`. Repeat after restarting Zen.
-2. Open **Sign in.command** in the installation directory if you need to sign in. Click **BookOrbit ScribbleHub** in Zen’s extensions menu to resume pending work.
-3. Leave the update tab open while the extension reads the requested story pages. If the site requires verification, complete it yourself and click the extension again.
+Install the BookOrbit ScribbleHub extension in your usual Zen profile. For development, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `~/Library/Application Support/BookOrbit/ScribbleHub/Zen/manifest.json`. Temporary installations expire on restart.
+
+When verification is needed, Zen brings the update window forward. Sign in or complete the site's check in that tab and leave it open. The extension resumes automatically once the page shows a signed-in session. Closing the verification tab defers the next check for 15 minutes. You can also click **BookOrbit ScribbleHub** to check immediately.
 
 The extension reads story metadata, chapter lists, statistics and chapter text on www.scribblehub.com. It sends these to the local worker for your paired BookOrbit server. It pauses before claiming an update if it cannot confirm sign-in.
 

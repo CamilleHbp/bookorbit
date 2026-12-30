@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import select
 import struct
+import subprocess
 import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
+VERIFY = 'Finish verification in Zen to resume ScribbleHub updates.'
 
 
 def read_exact(size):
@@ -43,9 +45,16 @@ def send(**message):
 class Zen:
     session = None
 
+    verification = False
+
+    def response(self):
+        message = receive()
+        self.verification = message.get('state') == 'paused' and message.get('verification') is True
+        return message
+
     def start(self):
         send(state='start')
-        if receive().get('state') != 'ready':
+        if self.response().get('state') != 'ready':
             raise PermissionError('Sign in to ScribbleHub')
 
     def cleanup(self):
@@ -56,7 +65,7 @@ class Zen:
 
     def call(self, request):
         send(state='page', url=request['url'], post=request.get('postData'))
-        response = receive()
+        response = self.response()
         if response.get('state') != 'content' or response.get('url') != request['url']:
             raise PermissionError('Page unavailable')
         return {'solution': {'status': 200, 'url': request['url'], 'response': response['html']}}
@@ -67,10 +76,6 @@ def run():
     if len(sys.argv) != 3 or sys.argv[2] != 'scribblehub@bookorbit.local' or Path(sys.argv[1]).name != 'studio.bookorbit.scribble.json':
         raise PermissionError('Invalid extension')
     message = receive()
-    if message.get('mode') == 'installed':
-        (ROOT / 'zen-installed').touch()
-        send(state='installed')
-        return
     with (ROOT / 'worker.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -78,6 +83,16 @@ def run():
             send(state='busy')
             return
         pending = ROOT / 'zen-request'
+        paused = ROOT / 'paused'
+        mode = message.get('mode')
+        if mode in ('installed', 'startup', 'dismissed'):
+            (ROOT / 'zen-installed').touch()
+            if paused.exists() and paused.read_text() in (VERIFY, 'Check ScribbleHub in Zen and click the BookOrbit extension.', 'Check the ScribbleHub session.', 'Sign in to ScribbleHub on this Mac.'):
+                if mode == 'dismissed':
+                    (ROOT / 'retry-after').write_text(str(time.time() + 900))
+                paused.unlink()
+            send(state='installed')
+            return
         if message.get('mode') == 'manual':
             (ROOT / 'paused').unlink(missing_ok=True)
             (ROOT / 'retry-after').unlink(missing_ok=True)
@@ -87,10 +102,19 @@ def run():
             return
         pending.unlink(missing_ok=True)
         (ROOT / 'zen-installed').touch()
+        browser = Zen()
         try:
-            worker.batch(Zen())
+            worker.batch(browser)
         except (worker.SignInRequired, PermissionError, EOFError, TimeoutError):
-            (ROOT / 'paused').write_text('Check ScribbleHub in Zen and click the BookOrbit extension.')
+            paused.write_text(VERIFY)
+            if browser.verification:
+                # The browser can select a tab without activating Zen on macOS.
+                try:
+                    subprocess.run(['/usr/bin/open', '-a', 'Zen'], timeout=5, check=False,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            fcntl.flock(lock, fcntl.LOCK_UN)
             send(state='paused')
             return
         except Exception:
