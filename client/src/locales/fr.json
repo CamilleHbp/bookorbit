@@ -3139,10 +3139,6 @@
             "confirmDescription": "Réponses enregistrées où un fournisseur n'a rien trouvé sont supprimées. Les réponses avec des résultats sont conservées."
           },
           "book": {
-            "sensitiveCover": {
-              "showSession": "Afficher les couvertures sensibles pour cette session",
-              "hideSession": "Masquer les couvertures sensibles pour cette session"
-            },
             "label": "Effacer les réponses du livre",
             "hint": "Supprime tout ce qui est sauvegardé des fournisseurs de livres.",
             "confirmTitle": "Effacer les réponses au livre ?",
@@ -11296,6 +11292,10 @@
       "failed": "Échec de l'actualisation des métadonnées",
       "completed": "{processed, plural, one {Métadonnées actualisées pour # livre} other {Métadonnées actualisées pour # livres} many {Métadonnées actualisées pour # livres}}",
       "completedWithFailures": "{processed, plural, one {# livre actualisé, {failed} en échec} other {# livres actualisés, {failed} en échec} many {# livres actualisés, {failed} en échec}}"
+    },
+    "sensitiveCover": {
+      "showSession": "Afficher les couvertures sensibles pour cette session",
+      "hideSession": "Masquer les couvertures sensibles pour cette session"
     }
   },
   "bookMetadataFetch": {
