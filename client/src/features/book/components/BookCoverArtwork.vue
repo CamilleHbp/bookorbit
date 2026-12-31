@@ -3,6 +3,7 @@ import type { BookCoverDisplayMode, CoverAspectRatio } from '@bookorbit/types'
 import { computed, inject, ref, watch, type ComponentPublicInstance } from 'vue'
 import { COVER_ASPECT_RATIO_KEY, DEFAULT_COVER_ASPECT_RATIO, coverAspectRatioValue, fittedCoverFrameStyle } from '../lib/cover-aspect-ratio'
 import { getCachedCoverRatio, rememberLoadedCover } from '../lib/cover-load-cache'
+import { useSessionCoverVisibility } from '@/composables/useSessionCoverVisibility'
 import { useDisplaySettings } from '@/composables/useDisplaySettings'
 import { Eye, EyeOff } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
@@ -64,7 +65,8 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const revealed = ref(false)
-const { hideSensitiveCovers, bookCoverDisplayMode, bookSpineOverlay, showSpineOnComics } = useDisplaySettings()
+const { hideSensitiveCovers } = useSessionCoverVisibility()
+const { bookCoverDisplayMode, bookSpineOverlay, showSpineOnComics } = useDisplaySettings()
 const injectedAspectRatio = inject(COVER_ASPECT_RATIO_KEY, ref(DEFAULT_COVER_ASPECT_RATIO))
 
 const canReveal = computed(() => props.sensitiveCover && hideSensitiveCovers?.value && props.hasCover)

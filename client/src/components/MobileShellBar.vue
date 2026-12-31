@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SessionCoverToggle from './SessionCoverToggle.vue'
 import { computed, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
@@ -45,6 +46,7 @@ function handleSearch() {
       <NotificationsUnreadDot :description-id="unreadDescriptionId" ring="shell" />
     </span>
     <span class="flex-1" aria-hidden="true" />
+    <SessionCoverToggle />
     <button
       type="button"
       class="grid size-9 place-items-center rounded-md text-foreground transition-colors hover:bg-(--shell-accent-wash)"

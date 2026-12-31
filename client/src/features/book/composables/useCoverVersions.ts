@@ -1,6 +1,6 @@
 import type { ConcreteBookMediaKind, CoverMedium } from '@bookorbit/types'
 import { ref } from 'vue'
-import { useDisplaySettings } from '@/composables/useDisplaySettings'
+import { useSessionCoverVisibility } from '@/composables/useSessionCoverVisibility'
 
 const STORAGE_KEY = 'cover-versions-v2'
 type CoverVersionInput = number | string | Date | null | undefined
@@ -50,7 +50,7 @@ function versionToken(localVersion: number | undefined, serverVersion: string | 
 }
 
 export function useCoverVersions() {
-  const { hideSensitiveCovers } = useDisplaySettings()
+  const { hideSensitiveCovers } = useSessionCoverVisibility()
   function bumpVersion(bookId: number) {
     const next = new Map(versions.value).set(bookId, Date.now())
     versions.value = next
