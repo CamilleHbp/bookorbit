@@ -11,6 +11,7 @@ import {
 } from '@/lib/api'
 import router from '@/router'
 import { setClockFormat } from '@/i18n/clock-format'
+import { setCoverSessionUser } from '@/composables/useSessionCoverVisibility'
 import { cancelPendingDisplaySettingsSync, initDisplaySettingsSync, loadDisplaySettingsFromServer } from '@/composables/useDisplaySettingsSync'
 import { cancelPendingThemeSync, initThemeSync, loadFromServer } from '@/composables/useThemeSync'
 import { cancelPendingLocaleSync, hydrateLocalePreference, initLocaleSync } from '@/composables/useLocaleSync'
@@ -35,6 +36,7 @@ const SESSION_REFRESH_INTERVAL_MS = 5 * 60 * 1000
 export type SessionOutcome = 'authenticated' | 'anonymous' | 'unreachable'
 
 const user = ref<AuthUser | null>(null)
+watch(() => user.value?.id, setCoverSessionUser, { flush: 'sync' })
 const isLoading = ref(false)
 let sessionRefreshTimer: number | null = null
 

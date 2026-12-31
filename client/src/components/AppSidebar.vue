@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SessionCoverToggle from './SessionCoverToggle.vue'
 import { computed, defineAsyncComponent, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
@@ -196,6 +197,7 @@ async function onLibrarySaved(library: Library) {
           <BrandWordmark :height="16.5" class="shrink-0 text-sidebar-foreground group-data-[collapsible=icon]:hidden" />
           <BrandMark :size="28" class="hidden shrink-0 text-sidebar-foreground group-data-[collapsible=icon]:block" />
         </RouterLink>
+        <SessionCoverToggle />
         <SidebarTrigger
           v-if="!isMobile"
           class="-me-1.5 size-7 shrink-0 rounded-md text-sidebar-foreground hover:bg-(--shell-accent-wash) group-data-[collapsible=icon]:me-0"

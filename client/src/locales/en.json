@@ -11618,6 +11618,8 @@
       "completedWithFailures": "{processed, plural, one {Refreshed # book, {failed} failed} other {Refreshed # books, {failed} failed}}"
     },
     "sensitiveCover": {
+      "showSession": "Show sensitive covers for this session",
+      "hideSession": "Hide sensitive covers for this session",
       "label": "Sensitive cover",
       "hint": "Shared with everyone who can access this book.",
       "reveal": "Show cover",

@@ -3141,6 +3141,10 @@
             "confirmDescription": "Réponses enregistrées où un fournisseur n'a rien trouvé sont supprimées. Les réponses avec des résultats sont conservées."
           },
           "book": {
+            "sensitiveCover": {
+              "showSession": "Afficher les couvertures sensibles pour cette session",
+              "hideSession": "Masquer les couvertures sensibles pour cette session"
+            },
             "label": "Effacer les réponses du livre",
             "hint": "Supprime tout ce qui est sauvegardé des fournisseurs de livres.",
             "confirmTitle": "Effacer les réponses au livre ?",
