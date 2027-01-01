@@ -22,6 +22,7 @@ import { usePermissions } from '@/features/auth/composables/usePermissions'
 import { useLibraryQueryParam } from '@/composables/useLibraryQueryParam'
 import { usePageTitle } from '@/composables/usePageTitle'
 import { useDeleteBook } from '@/features/book/composables/useDeleteBook'
+import AuthorAliases from '../components/AuthorAliases.vue'
 import AuthorHeader from '../components/AuthorHeader.vue'
 import AuthorConfirmDialog from '../components/AuthorConfirmDialog.vue'
 import AuthorFactsFields from '../components/AuthorFactsFields.vue'
@@ -62,6 +63,7 @@ const authorBooksViewMode = ref<'grid' | 'list'>('grid')
 
 // Kept alive per path, so this page's author never changes. The shared route moves on while the
 // page is hidden, and following its `id` would load whichever author shares the next page's id.
+const creditId = ref<number | null>(null)
 const authorId = shallowRef(Number(route.params.id))
 const { author, loading: loadingAuthor, error: authorError, notFound: authorNotFound, load: loadAuthor } = useAuthorDetail(authorId)
 const {
@@ -76,7 +78,7 @@ const {
   libraryId,
   collapseSeries,
   load: loadBooks,
-} = useAuthorBooks(authorId)
+} = useAuthorBooks(authorId, creditId)
 useLibraryQueryParam(libraryId)
 
 // One flag for every author page, so the state carries from one author to the next rather than
@@ -540,7 +542,13 @@ onUnmounted(() => {
   cancelMetadataPreview()
 })
 
-watch([sort, order, libraryId, collapseSeries], () => {
+function handleAliasesUpdated(updated: AuthorDetail) {
+  author.value = updated
+  if (creditId.value === null) void loadBooks(true)
+  else creditId.value = null
+}
+
+watch([sort, order, libraryId, collapseSeries, creditId], () => {
   void loadBooks(true)
 })
 
@@ -612,6 +620,7 @@ defineOptions({ name: 'AuthorDetailView' })
           @find-match="openMatchSheet"
           @delete="confirmDeleteOpen = true"
         />
+        <AuthorAliases v-if="author" v-model="creditId" :author="author" :can-manage="canMerge && canUpdate" @updated="handleAliasesUpdated" />
         <AuthorMatchSheet v-if="author && matchSheetOpen && canUpdate" :author="author" @close="closeMatchSheet" @updated="handleMatchUpdated" />
 
         <div v-if="metadataPreviewError" class="mt-3 rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">

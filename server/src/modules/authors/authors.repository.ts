@@ -1,10 +1,13 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { normalizeMetadataTextKeySql } from '../../common/utils/metadata-text-normalize.utils';
+import { matchesAuthorName } from '../../common/utils/author-search.utils';
+import { randomUUID } from 'node:crypto';
+import { ConflictException, NotFoundException, Inject, Injectable } from '@nestjs/common';
 import { SQL, and, asc, desc, eq, exists, inArray, isNull, max, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type { AuthorGender, ContentFilterRules, TitleOrderMode } from '@bookorbit/types';
 import { buildContentFilterClauses } from '../../common/utils/content-filter-sql.utils';
-import { accentInsensitiveIlike, buildSearchPattern } from '../../common/utils/accent-insensitive-search.utils';
+import { buildSearchPattern } from '../../common/utils/accent-insensitive-search.utils';
 import { keyOrderBy, bookTitleKey } from '../../common/utils/title-order-sql.utils';
 import { DB } from '../../db';
 import { refreshPrimaryAuthorSortNamesForAuthors, refreshPrimaryAuthorSortNamesForBooks } from '../../db/book-author-sort-key';
@@ -42,6 +45,7 @@ type AuthorBookIdRow = {
 };
 
 export type AuthorDetailRow = AuthorSummaryRow & {
+  aliasGroup?: string | null;
   gender: AuthorGender | null;
   birthDate: string | null;
   birthYear: number | null;
@@ -210,6 +214,7 @@ export class AuthorsRepository {
         name: authors.name,
         sortName: authors.sortName,
         description: authors.description,
+        aliasGroup: authors.aliasGroup,
         gender: authors.gender,
         birthDate: authors.birthDate,
         birthYear: authors.birthYear,
@@ -249,6 +254,52 @@ export class AuthorsRepository {
       .limit(1);
 
     return row ?? null;
+  }
+
+  async aliasesFor(group: string, libraryIds: number[], filters?: ContentFilterRules, includeUnused = false) {
+    const visible = this.db
+      .select({ id: bookAuthors.authorId })
+      .from(bookAuthors)
+      .innerJoin(books, eq(books.id, bookAuthors.bookId))
+      .where(and(eq(bookAuthors.authorId, authors.id), this.buildVisibleBooksWhere(libraryIds, filters)));
+    return this.db
+      .select({ id: authors.id, name: authors.name })
+      .from(authors)
+      .where(and(eq(authors.aliasGroup, group), includeUnused ? undefined : exists(visible)))
+      .orderBy(asc(authors.name));
+  }
+
+  async changeAlias(id: number, name: string, linked: boolean) {
+    await this.db.transaction(async (tx) => {
+      // Serialize membership changes, including two simultaneous first links.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('author-aliases'))`);
+      const [source] = await tx.select({ group: authors.aliasGroup, name: authors.name }).from(authors).where(eq(authors.id, id)).for('update');
+      if (!source) throw new NotFoundException('Author not found');
+      if (linked) {
+        const [existing] = await tx
+          .select({ name: authors.name })
+          .from(authors)
+          .where(eq(normalizeMetadataTextKeySql(authors.name), name.toLowerCase()))
+          .orderBy(sql`(${authors.name} = ${name}) desc`, asc(authors.id))
+          .limit(1);
+        if (existing) name = existing.name;
+        else await tx.insert(authors).values({ name }).onConflictDoNothing();
+      }
+      const [other] = await tx.select({ id: authors.id, group: authors.aliasGroup }).from(authors).where(eq(authors.name, name)).for('update');
+      if (!other || other.id === id) throw new ConflictException('Choose a different author');
+      if (linked) {
+        if (other.group && other.group !== source.group) throw new ConflictException('Unlink the other name first');
+        await tx
+          .update(authors)
+          .set({ aliasGroup: source.group ?? randomUUID() })
+          .where(inArray(authors.id, [id, other.id]));
+      } else {
+        if (!source.group || other.group !== source.group) throw new ConflictException('Names are not linked');
+        await tx.update(authors).set({ aliasGroup: null }).where(eq(authors.id, other.id));
+        const remaining = await tx.select({ id: authors.id }).from(authors).where(eq(authors.aliasGroup, source.group)).limit(2);
+        if (remaining.length === 1) await tx.update(authors).set({ aliasGroup: null }).where(eq(authors.id, id));
+      }
+    });
   }
 
   async findByIdForEnrichment(authorId: number): Promise<AuthorEnrichmentRow | null> {
@@ -299,6 +350,7 @@ export class AuthorsRepository {
 
   async findBookIdsPage(params: {
     authorId: number;
+    authorIds?: number[];
     page: number;
     size: number;
     sort: AuthorBookSort;
@@ -312,16 +364,13 @@ export class AuthorsRepository {
       return { bookIds: [], total: 0, page: params.page, size: params.size };
     }
 
-    const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
-    const where = and(eq(bookAuthors.authorId, params.authorId), inArray(books.libraryId, params.libraryIds), ...filterClauses);
-
+    const where = this.buildBooksWhere(params);
     const orderBy = this.buildBookOrderBy(params.sort, params.order, params.titleOrder);
 
     const [rows, [{ total }]] = await Promise.all([
       this.db
         .select({ id: books.id })
         .from(books)
-        .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
         .leftJoin(bookMetadata, eq(bookMetadata.bookId, books.id))
         .where(where)
         .orderBy(...orderBy)
@@ -330,7 +379,6 @@ export class AuthorsRepository {
       this.db
         .select({ total: sql<number>`count(distinct ${books.id})::int` })
         .from(books)
-        .innerJoin(bookAuthors, eq(bookAuthors.bookId, books.id))
         .where(where),
     ]);
 
@@ -359,7 +407,7 @@ export class AuthorsRepository {
    * Keyed on the author id, not the author name: merged authors and two writers sharing a name
    * stay distinct here, which a name-based filter would silently collapse together.
    */
-  buildBooksWhere(params: { authorId: number; libraryIds: number[]; contentFilters?: ContentFilterRules }): SQL {
+  buildBooksWhere(params: { authorId: number; authorIds?: number[]; libraryIds: number[]; contentFilters?: ContentFilterRules }): SQL {
     // Never `undefined` for the empty case: an absent predicate reads as "no restriction" to the
     // query that consumes this, which is the opposite of what no accessible library means.
     if (params.libraryIds.length === 0) return sql`false`;
@@ -368,7 +416,12 @@ export class AuthorsRepository {
       this.db
         .select({ one: sql`1` })
         .from(bookAuthors)
-        .where(and(sql`${bookAuthors.bookId} = ${books.id}`, eq(bookAuthors.authorId, params.authorId))),
+        .where(
+          and(
+            sql`${bookAuthors.bookId} = ${books.id}`,
+            params.authorIds ? inArray(bookAuthors.authorId, params.authorIds) : eq(bookAuthors.authorId, params.authorId),
+          ),
+        ),
     );
 
     const filterClauses = params.contentFilters ? buildContentFilterClauses(params.contentFilters, this.db) : [];
@@ -633,7 +686,7 @@ export class AuthorsRepository {
     }
     const query = params.q?.trim();
     if (query) {
-      clauses.push(accentInsensitiveIlike(authors.name, buildSearchPattern(query)));
+      clauses.push(matchesAuthorName(buildSearchPattern(query)));
     }
     if (params.hasPhoto !== undefined) {
       clauses.push(eq(authors.hasPhoto, params.hasPhoto));

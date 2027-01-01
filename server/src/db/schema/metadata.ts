@@ -297,6 +297,7 @@ export const bookProviderIds = pgTable(
 export const authors = pgTable(
   'authors',
   {
+    aliasGroup: uuid('alias_group'),
     id: serial('id').primaryKey(),
     name: varchar('name', { length: 500 }).notNull(),
     sortName: varchar('sort_name', { length: 500 }),
@@ -317,6 +318,7 @@ export const authors = pgTable(
     lastEnrichedAt: timestamp('last_enriched_at', { withTimezone: true }),
   },
   (t) => [
+    index('authors_alias_group_idx').on(t.aliasGroup),
     unique('authors_name_unique').on(t.name),
     index('authors_name_trgm_idx').using('gin', t.name.op('gin_trgm_ops')),
     index('authors_name_unaccent_trgm_idx').using('gin', sql`public.bookorbit_unaccent(${t.name}) gin_trgm_ops`),

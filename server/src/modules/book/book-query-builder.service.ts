@@ -1,3 +1,4 @@
+import { matchesAuthorName } from '../../common/utils/author-search.utils';
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { AnyColumn, SQL, and, arrayContains, arrayOverlaps, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, not, or, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -193,7 +194,7 @@ export class BookQueryBuilder {
       .select({ bookId: bookAuthors.bookId })
       .from(bookAuthors)
       .innerJoin(authors, eq(bookAuthors.authorId, authors.id))
-      .where(and(accentInsensitiveIlike(authors.name, pattern), useTrigramSearch ? undefined : eq(bookAuthors.bookId, books.id)));
+      .where(and(matchesAuthorName(pattern), useTrigramSearch ? undefined : eq(bookAuthors.bookId, books.id)));
     const seriesMatches = this.db
       .select({ bookId: bookSeriesMemberships.bookId })
       .from(bookSeriesMemberships)
@@ -790,13 +791,13 @@ export class BookQueryBuilder {
     switch (operator) {
       case 'includesAny':
         if (!values?.length) return sql`1 = 0`;
-        return existsAuthor(or(...values.map((v) => accentInsensitiveIlike(authors.name, `%${v}%`)))!);
+        return existsAuthor(or(...values.map((v) => matchesAuthorName(`%${v}%`)))!);
       case 'includesAll':
         if (!values?.length) return sql`1 = 0`;
-        return and(...values.map((v) => existsAuthor(accentInsensitiveIlike(authors.name, `%${v}%`))))!;
+        return and(...values.map((v) => existsAuthor(matchesAuthorName(`%${v}%`))))!;
       case 'excludesAll':
         if (!values?.length) return sql`1 = 1`;
-        return not(existsAuthor(or(...values.map((v) => accentInsensitiveIlike(authors.name, `%${v}%`)))!));
+        return not(existsAuthor(or(...values.map((v) => matchesAuthorName(`%${v}%`)))!));
       case 'isEmpty':
         return not(existsAuthor());
       case 'isNotEmpty':

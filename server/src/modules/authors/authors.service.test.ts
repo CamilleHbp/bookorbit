@@ -39,6 +39,8 @@ function makeBookRow(id: number, title: string) {
 
 describe('AuthorsService', () => {
   const authorsRepo = {
+    aliasesFor: vi.fn(),
+    changeAlias: vi.fn(),
     findPage: vi.fn(),
     findById: vi.fn(),
     findBookIdsPage: vi.fn(),
@@ -471,6 +473,25 @@ describe('AuthorsService', () => {
 
     expect(result).toEqual({ items: [], total: 0, bookTotal: 0, page: 0, size: 50 });
     expect(bookReadService.findCardsByBookIds).not.toHaveBeenCalled();
+  });
+
+  it('limits alias changes to superusers', async () => {
+    await expect(service.changeAlias(reqUser(), 1, { name: 'Pen', linked: true })).rejects.toThrow(ForbiddenException);
+    expect(authorsRepo.changeAlias).not.toHaveBeenCalled();
+  });
+
+  it('combines visible aliases and rejects credits outside the group', async () => {
+    authorsRepo.findById.mockResolvedValue({ id: 10, aliasGroup: 'group' });
+    authorsRepo.aliasesFor.mockResolvedValue([
+      { id: 10, name: 'A' },
+      { id: 11, name: 'B' },
+    ]);
+    authorsRepo.findBookIdsPage.mockResolvedValue({ bookIds: [], total: 0, page: 0, size: 50 });
+    await service.findBooks(reqUser(), 10, {});
+    expect(authorsRepo.findBookIdsPage).toHaveBeenCalledWith(expect.objectContaining({ authorIds: [10, 11] }));
+    await service.findBooks(reqUser(), 10, { creditId: 11 });
+    expect(authorsRepo.findBookIdsPage).toHaveBeenCalledWith(expect.objectContaining({ authorIds: [11] }));
+    await expect(service.findBooks(reqUser(), 10, { creditId: 12 })).rejects.toThrow(BadRequestException);
   });
 
   describe('findBooks with collapseSeries', () => {

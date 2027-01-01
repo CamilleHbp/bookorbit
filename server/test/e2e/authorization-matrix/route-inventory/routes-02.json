@@ -93,6 +93,19 @@
   {
     "file": "server/src/modules/authors/authors.controller.ts",
     "className": "AuthorsController",
+    "methodName": "changeAlias",
+    "httpMethod": "PUT",
+    "path": "/authors/:id/aliases",
+    "permissions": ["Permission.LibraryEditMetadata"],
+    "libraryAccess": [],
+    "isPublic": false,
+    "allowDefault": false,
+    "useGuards": [],
+    "apiKey": "write"
+  },
+  {
+    "file": "server/src/modules/authors/authors.controller.ts",
+    "className": "AuthorsController",
     "methodName": "merge",
     "httpMethod": "POST",
     "path": "/authors/merge",

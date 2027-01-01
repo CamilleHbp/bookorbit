@@ -32,7 +32,11 @@ export type AuthorLetterCount = {
   count: number;
 };
 
+export type AuthorAlias = { id: number; name: string };
+export type AuthorAliasChange = { name: string; linked: boolean };
+
 export type AuthorDetail = AuthorSummary & {
+  aliases?: AuthorAlias[];
   description: string | null;
   gender: AuthorGender | null;
   birthDate: string | null;

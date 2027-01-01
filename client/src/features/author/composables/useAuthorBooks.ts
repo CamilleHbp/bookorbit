@@ -7,7 +7,7 @@ import type { AuthorBookSort, SortDirection } from '../types/author'
 
 const PAGE_SIZE = 50
 
-export function useAuthorBooks(authorId: Ref<number>) {
+export function useAuthorBooks(authorId: Ref<number>, creditId?: Ref<number | null>) {
   const items = ref<BookCard[]>([])
   /** Rows, so it keeps matching `items` once a series arrives as a single collapsed card. */
   const total = ref(0)
@@ -48,6 +48,7 @@ export function useAuthorBooks(authorId: Ref<number>) {
 
     try {
       const data = await fetchAuthorBooks(authorId.value, {
+        ...(creditId?.value ? { creditId: creditId.value } : {}),
         page: page.value,
         size: PAGE_SIZE,
         sort: sort.value,

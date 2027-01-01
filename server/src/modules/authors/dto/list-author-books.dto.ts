@@ -10,6 +10,12 @@ export class ListAuthorBooksDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @Min(1)
+  creditId?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
   @Min(0)
   page?: number = 0;
 

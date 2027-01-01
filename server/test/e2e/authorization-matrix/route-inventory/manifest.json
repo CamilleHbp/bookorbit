@@ -1,12 +1,12 @@
 {
-  "totalRoutes": 993,
+  "totalRoutes": 994,
   "byPermission": {
     "(none)": 342,
     "Permission.ApiKeys": 2,
     "Permission.ManageUsers": 23,
     "Permission.ManageAppSettings": 105,
     "Permission.ViewAuditLog": 4,
-    "Permission.LibraryEditMetadata": 116,
+    "Permission.LibraryEditMetadata": 117,
     "Permission.ManageMetadataConfig": 55,
     "Permission.LibraryDeleteBooks": 23,
     "Permission.LibraryDownload": 7,

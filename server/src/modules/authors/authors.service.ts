@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { Observable } from 'rxjs';
 
 import type {
+  AuthorAliasChange,
   AuthorBooksPage,
   AuthorDetail,
   AuthorMetadataProviderInfo,
@@ -214,11 +215,46 @@ export class AuthorsService {
     return this.authorsRepo.countAuthors({ libraryIds, contentFilters: user.isSuperuser ? undefined : user.contentFilters });
   }
 
+  async changeAlias(user: RequestUser, id: number, dto: AuthorAliasChange): Promise<AuthorDetail> {
+    if (!this.isSuperuser(user)) throw new ForbiddenException('Only superusers can link names');
+    const name = dto.name.trim().replace(/\s+/gu, ' ');
+    if (!name) throw new BadRequestException('Enter an author name');
+    const startedAt = Date.now();
+    const context = `userId=${user.id} authorId=${id}`;
+    this.logger.log(`[author.alias] [start] ${context} linked=${dto.linked} - updating pen name`);
+    try {
+      await this.assertMutationAccess(user, [id]);
+      await this.authorsRepo.changeAlias(id, name, dto.linked);
+      const detail = await this.findOne(user, id);
+      this.logger.log(
+        `[author.alias] [end] ${context} durationMs=${Date.now() - startedAt} aliases=${detail.aliases?.length ?? 0} - updated pen name`,
+      );
+      return detail;
+    } catch (err) {
+      const errorClass = err instanceof Error ? err.name : 'Error';
+      const message = sanitizeLogValue(err instanceof Error ? err.message : String(err));
+      this.logger.warn(
+        `[author.alias] [fail] ${context} durationMs=${Date.now() - startedAt} errorClass=${errorClass} error="${message}" - pen name update failed`,
+      );
+      throw err;
+    }
+  }
+
   async findOne(user: RequestUser, authorId: number): Promise<AuthorDetail> {
     const libraryIds = await this.resolveLibraryIds(user);
     const row = await this.authorsRepo.findById(authorId, libraryIds, user.isSuperuser ? undefined : user.contentFilters);
     if (!row) throw new NotFoundException('Author not found');
-    return this.withAuthorImageUrl(this.mapAuthorDetail(row), 'full');
+    const detail = await this.withAuthorImageUrl(this.mapAuthorDetail(row), 'full');
+    if (row.aliasGroup) {
+      const names = await this.authorsRepo.aliasesFor(
+        row.aliasGroup,
+        libraryIds,
+        user.isSuperuser ? undefined : user.contentFilters,
+        user.isSuperuser,
+      );
+      detail.aliases = names.filter((item) => item.id !== authorId);
+    }
+    return detail;
   }
 
   async findBooks(user: RequestUser, authorId: number, dto: ListAuthorBooksDto): Promise<AuthorBooksPage> {
@@ -228,19 +264,35 @@ export class AuthorsService {
       return { items: [], total: 0, bookTotal: 0, page: dto.page ?? 0, size: dto.size ?? 50 };
     }
 
-    const author = await this.authorsRepo.findById(authorId, libraryIds, user.isSuperuser ? undefined : user.contentFilters);
+    const visibleLibraries = dto.libraryId ? await this.resolveLibraryIds(user) : libraryIds;
+    const author = await this.authorsRepo.findById(authorId, visibleLibraries, user.isSuperuser ? undefined : user.contentFilters);
     if (!author) throw new NotFoundException('Author not found');
 
+    let authorIds: number[] | undefined;
+    if (author.aliasGroup) {
+      const members = await this.authorsRepo.aliasesFor(
+        author.aliasGroup,
+        visibleLibraries,
+        user.isSuperuser ? undefined : user.contentFilters,
+        user.isSuperuser,
+      );
+      authorIds = members.map((member) => member.id);
+    }
+    if (dto.creditId !== undefined) {
+      if (!(authorIds ?? [authorId]).includes(dto.creditId)) throw new BadRequestException('Unknown credit');
+      authorIds = [dto.creditId];
+    }
     if (dto.collapseSeries === true) {
-      return this.findBooksCollapsed(user, authorId, dto, libraryIds);
+      return this.findBooksCollapsed(user, authorId, dto, libraryIds, authorIds);
     }
     if (dto.collapseLinked === true) {
-      return this.findBooksLinkCollapsed(user, authorId, dto, libraryIds);
+      return this.findBooksLinkCollapsed(user, authorId, dto, libraryIds, authorIds);
     }
 
     const titleOrder = await this.titleOrderFor(user, dto);
     const page = await this.authorsRepo.findBookIdsPage({
       authorId,
+      ...(authorIds ? { authorIds } : {}),
       page: dto.page ?? 0,
       size: dto.size ?? 50,
       sort: dto.sort ?? 'addedAt',
@@ -284,11 +336,18 @@ export class AuthorsService {
    * actually rendering; `bookTotal` counts the books behind those rows for the callers that speak
    * in books. Counting both under one visibility rule keeps them from disagreeing.
    */
-  private async findBooksCollapsed(user: RequestUser, authorId: number, dto: ListAuthorBooksDto, libraryIds: number[]): Promise<AuthorBooksPage> {
+  private async findBooksCollapsed(
+    user: RequestUser,
+    authorId: number,
+    dto: ListAuthorBooksDto,
+    libraryIds: number[],
+    authorIds?: number[],
+  ): Promise<AuthorBooksPage> {
     const page = dto.page ?? 0;
     const size = dto.size ?? 50;
     const where = this.authorsRepo.buildBooksWhere({
       authorId,
+      ...(authorIds ? { authorIds } : {}),
       libraryIds,
       contentFilters: user.isSuperuser ? undefined : user.contentFilters,
     });
@@ -331,11 +390,18 @@ export class AuthorsService {
    * {@link findBooks} with linked editions folded into the one this user read last, else the main
    * one, placed where the sort puts its first matching edition. Only editions by this author compete.
    */
-  private async findBooksLinkCollapsed(user: RequestUser, authorId: number, dto: ListAuthorBooksDto, libraryIds: number[]): Promise<AuthorBooksPage> {
+  private async findBooksLinkCollapsed(
+    user: RequestUser,
+    authorId: number,
+    dto: ListAuthorBooksDto,
+    libraryIds: number[],
+    authorIds?: number[],
+  ): Promise<AuthorBooksPage> {
     const page = dto.page ?? 0;
     const size = dto.size ?? 50;
     const where = this.authorsRepo.buildBooksWhere({
       authorId,
+      ...(authorIds ? { authorIds } : {}),
       libraryIds,
       contentFilters: user.isSuperuser ? undefined : user.contentFilters,
     });
