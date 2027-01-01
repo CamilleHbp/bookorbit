@@ -4,7 +4,7 @@ import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import { FIRST_CLASS_ENTITY_TYPES, INLINE_ENTITY_TYPES, type BrowseEntityItem, type DuplicateCluster, type EntityType } from '@bookorbit/types'
 import { useI18n } from 'vue-i18n'
 import { usePermissions } from '@/features/auth/composables/usePermissions'
-import TagGroupPanel from '../components/TagGroupPanel.vue'
+import TagGroupPanel from '@/features/taxonomy/components/TagGroupPanel.vue'
 
 import { useEntityManager, type EntityManagerMode } from '../../composables/useEntityManager'
 import { useEntityRowDensity } from '../composables/useEntityRowDensity'

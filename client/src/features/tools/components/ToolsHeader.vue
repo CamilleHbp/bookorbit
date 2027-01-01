@@ -22,6 +22,9 @@ const sections = computed<ToolSection[]>(() => {
     result.push({ label: t('tools.header.tags'), routeName: 'tools-tags' })
     result.push({ label: t('tools.header.entityManager'), routeName: 'tools-entity-manager' })
   }
+  if (hasPermission('manage_libraries') && hasPermission('library_edit_metadata')) {
+    result.push({ label: t('tools.header.nameCleanup'), routeName: 'tools-name-cleanup' })
+  }
 
   if (hasPermission('manage_libraries')) {
     result.push({ label: t('tools.header.bulkRename'), routeName: 'tools-bulk-rename' })

@@ -26,6 +26,7 @@ import { AuditAction, AuthenticationMethod, LoginErrorCode, Permission } from '@
 import type { AuthenticationMethod as AuthenticationMethodValue, AuthClientOptions, NativeCredentials, LoginOptionsResponse } from '@bookorbit/types';
 
 import { APP_SETTING_KEYS } from '../../common/constants/app-settings.constants';
+import { deviceAlertsRunOutAfter } from '../../common/utils/device-alert-session.utils';
 import { clearDemoGrant, hasDemoGrant, isPublicDemoVisitor } from '../../common/utils/public-demo';
 import { authConfig } from '../../config/config';
 import { DB } from '../../db/db.module';
@@ -446,9 +447,10 @@ export class AuthService {
 
   async validateSessionUser(userId: number, tokenVersion: number, authenticationMethod: AuthenticationMethodValue, sessionId?: number) {
     if (!Number.isSafeInteger(sessionId) || !sessionId || sessionId < 1) throw new UnauthorizedException();
-    if (!(await this.sessionRepo.isActive(sessionId, userId, tokenVersion, authenticationMethod))) throw new UnauthorizedException();
+    const session = await this.sessionRepo.findActive(sessionId, userId, tokenVersion, authenticationMethod);
+    if (!session) throw new UnauthorizedException();
     const user = await this.validateUser(userId, tokenVersion, authenticationMethod);
-    return { ...user, sessionId, credential: { kind: 'session' as const, sessionId } };
+    return { ...user, sessionId, credential: { kind: 'session' as const, sessionId, deviceLabel: session.deviceLabel } };
   }
 
   async validateUser(userId: number, tokenVersion: number, authenticationMethod: AuthenticationMethodValue) {
@@ -474,6 +476,23 @@ export class AuthService {
     const user = await this.userService.findByIdWithPermissions(userId);
     if (!user || !user.active) return null;
     return (await this.canActNow(user)) ? user : null;
+  }
+
+  /**
+   * Which of these sign-ins in a browser alerts may still be sent to. Only for that: one that merely
+   * ran out counts here for a while, and opens nothing. Whatever ends a sign-in on purpose ends it here too.
+   */
+  async findSessionsForDeviceAlerts(userId: number, sessionIds: readonly number[]): Promise<Set<number>> {
+    if (sessionIds.length === 0) return new Set();
+    const user = await this.findActingUser(userId);
+    if (!user) return new Set();
+    const ranOutAfter = deviceAlertsRunOutAfter(new Date(), this.auth.jwtRefreshExpiresIn);
+    const sessions = await this.sessionRepo.findForDeviceAlerts(sessionIds, userId, user.tokenVersion, ranOutAfter);
+    return new Set(
+      sessions
+        .filter(({ authenticationMethod }) => this.isAuthenticationMethodAllowed(authenticationMethod as AuthenticationMethodValue))
+        .map(({ id }) => id),
+    );
   }
 
   /**

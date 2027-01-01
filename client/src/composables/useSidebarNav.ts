@@ -222,7 +222,7 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
   },
   {
     id: 'book-requests',
-    labelKey: 'bookRequests.title',
+    labelKey: 'bookRequests.featureName',
     icon: BookPlus,
     zone: 'primary',
     to: { name: 'book-requests' },
@@ -240,10 +240,12 @@ export const SIDEBAR_NAV_REGISTRY: readonly SidebarNavEntry[] = [
     icon: Wrench,
     zone: 'primary',
     to: (context) => ({
-      name: context.hasPermission('library_edit_metadata')
-        ? 'tools-entity-manager'
-        : context.hasPermission('manage_libraries')
-          ? 'tools-bulk-rename'
+      name: context.hasPermission('manage_libraries')
+        ? context.hasPermission('library_edit_metadata')
+          ? 'tools-name-cleanup'
+          : 'tools-bulk-rename'
+        : context.hasPermission('library_edit_metadata')
+          ? 'tools-entity-manager'
           : context.hasPermission('library_delete_books') || context.hasPermission('library_merge_books')
             ? 'tools-duplicate-books'
             : 'tools-chapter-health',

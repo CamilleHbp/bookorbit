@@ -33,6 +33,7 @@ function build(members: SeriesMemberRow[], opts: { expected?: number | null; tru
 }
 
 const marks = (ladder: ReturnType<typeof build>) => ladder.volumes.map((v) => v.status).join(',');
+const positions = (ladder: ReturnType<typeof build>) => ladder.volumes.map((v) => (v.index === null ? (v.seriesIndex ?? null) : String(v.index)));
 
 describe('buildVolumeLadder', () => {
   it('draws one rung per number between the lowest and highest it holds', () => {
@@ -46,7 +47,7 @@ describe('buildVolumeLadder', () => {
   it('counts zero-only decimals as whole volumes and keeps other decimals independent', () => {
     const ladder = build([member(1, '6'), member(2, '7.00'), member(3, '8'), member(4, '7.01')]);
 
-    expect(ladder.volumes.map((volume) => volume.index)).toEqual([6, 7, '7.01', 8]);
+    expect(ladder.volumes.map((volume) => volume.index ?? volume.seriesIndex)).toEqual([6, 7, '7.01', 8]);
     expect(ladder.gaps).toEqual([]);
     expect(computeSeriesGaps(['6', '7.0', '8'], 3, null)).toEqual([]);
 
@@ -107,17 +108,60 @@ describe('buildVolumeLadder', () => {
   it('puts books without a number after whole and dotted positions', () => {
     const ladder = build([member(1, '1', 'read'), member(2, null), member(3, '2.5', 'reading')]);
 
-    expect(ladder.volumes.map((v) => v.index)).toEqual([1, '2.5', null]);
+    expect(ladder.volumes.map((v) => v.index ?? v.seriesIndex ?? null)).toEqual([1, '2.5', null]);
     expect(marks(ladder)).toBe('read,reading,unread');
   });
 
   it('shows a prologue before volume one and never infers missing dotted positions', () => {
     const ladder = build([member(1, '1'), member(2, '0.5'), member(3, '3'), member(4, '1.10'), member(5, '1.5')]);
 
-    expect(ladder.volumes.map((v) => v.index)).toEqual(['0.5', 1, '1.5', '1.10', 2, 3]);
+    expect(ladder.volumes.map((v) => v.index ?? v.seriesIndex ?? null)).toEqual(['0.5', 1, '1.5', '1.10', 2, 3]);
     expect(ladder.gaps).toEqual([2]);
     expect(ladder.next).toEqual({ bookId: 2, index: '0.5', title: 'Book 2', unit: null, volumeIndex: null });
-    expect(build([member(1, '0.5')]).volumes[0]?.index).toBe('0.5');
+    expect(build([member(1, '0.5')]).volumes[0]?.seriesIndex).toBe('0.5');
+  });
+
+  it('puts books with no number after the numbered ones', () => {
+    const ladder = build([member(1, '1', 'read'), member(2, null), member(3, '2.5', 'reading')]);
+
+    expect(positions(ladder)).toEqual(['1', '2.5', null]);
+    expect(marks(ladder)).toBe('read,reading,unread');
+  });
+
+  it('puts a decimal between the whole numbers around it, as the series page does', () => {
+    const ladder = build([
+      member(1, '1', 'read'),
+      member(2, '2', 'read'),
+      member(3, '3', 'read'),
+      member(4, '3.1', 'read'),
+      member(5, '3.2'),
+      member(6, '4'),
+    ]);
+
+    expect(positions(ladder)).toEqual(['1', '2', '3', '3.1', '3.2', '4']);
+    expect(marks(ladder)).toBe('read,read,read,read,unread,unread');
+    expect(ladder.volumes[3]).toEqual({ index: null, seriesIndex: '3.1', bookId: 4, title: 'Book 4', status: 'read' });
+    expect(ladder.volumes[5]).toEqual({ index: 4, bookId: 6, title: 'Book 6', status: 'unread' });
+  });
+
+  it('keeps decimals in place before the first number, beside a missing one and after the last', () => {
+    const ladder = build([member(1, '0.5'), member(2, '1'), member(3, '2.5'), member(4, '4'), member(5, '4.5')]);
+
+    expect(positions(ladder)).toEqual(['0.5', '1', '2', '2.5', '3', '4', '4.5']);
+    expect(marks(ladder)).toBe('unread,unread,missing,unread,missing,unread,unread');
+  });
+
+  it('reads the part after the point as a number of its own, so 3.10 follows 3.9', () => {
+    const ladder = build([member(1, '3'), member(2, '3.10'), member(3, '3.9'), member(4, '3.1'), member(5, '4')]);
+
+    expect(positions(ladder)).toEqual(['3', '3.1', '3.9', '3.10', '4']);
+  });
+
+  it('gives a number to every book of a series no range can be drawn for', () => {
+    const ladder = build([member(1, '0', 'read'), member(2, '1'), member(3, '1.5'), member(4, '2')]);
+
+    expect(positions(ladder)).toEqual(['0', '1', '1.5', '2']);
+    expect(ladder.gaps).toEqual([]);
   });
 
   it('draws no ladder at all when nothing carries a usable number', () => {
@@ -146,6 +190,16 @@ describe('buildVolumeLadder', () => {
     expect(ladder.truncated).toBe(true);
   });
 
+  it('caps a ladder in series order, decimals included', () => {
+    const members = Array.from({ length: 80 }, (_, i) => member(i + 1, String(i + 1)));
+    const ladder = build([...members, member(81, '1.5'), member(82, '79.5')]);
+
+    expect(ladder.volumes).toHaveLength(60);
+    expect(positions(ladder).slice(0, 3)).toEqual(['1', '1.5', '2']);
+    expect(positions(ladder).at(-1)).toBe('59');
+    expect(ladder.truncated).toBe(true);
+  });
+
   it('counts every volume of a capped ladder, not just the drawn rungs', () => {
     const members = Array.from({ length: 80 }, (_, i) => member(i + 1, String(i + 1), i < 60 ? 'read' : i === 60 ? 'reading' : null));
     members.push(member(81, '1'), member(82, null, 'read'));
@@ -164,6 +218,11 @@ describe('buildVolumeLadder', () => {
     it('falls back to the first unread in series order', () => {
       const ladder = build([member(1, '1', 'read'), member(2, '2'), member(3, '3')]);
       expect(ladder.next?.bookId).toBe(2);
+    });
+
+    it('offers an unread decimal before the whole number after it', () => {
+      const ladder = build([member(1, '1', 'read'), member(2, '1.5'), member(3, '2'), member(4, '3')]);
+      expect(ladder.next).toEqual({ bookId: 2, index: '1.5', title: 'Book 2', unit: null, volumeIndex: null });
     });
 
     it('keeps a half number rather than rounding it onto a rung', () => {
@@ -296,6 +355,25 @@ describe('buildVolumeLadder with runs whose issue numbers restart', () => {
     const ladder = build(doomPatrol);
     expect(ladder.volumes.map((slot) => `${slot.volumeIndex}:${slot.index}`)).toEqual(['2:1', '2:2', '3:1', '3:2', '4:1', '4:2']);
     expect(ladder.next).toMatchObject({ bookId: 3, index: '1', unit: 'issue', volumeIndex: '3' });
+  });
+
+  it('keeps the decimals and unnumbered issues of a run inside that run', () => {
+    const ladder = build([
+      issue(1, '2', '1', 'read'),
+      issue(2, '2', '1.5'),
+      issue(3, '2', '2'),
+      { ...issue(4, '2', '3'), seriesIndex: null },
+      issue(5, '3', '1'),
+    ]);
+
+    expect(ladder.volumes.map((slot) => `${slot.volumeIndex}:${slot.index ?? slot.seriesIndex ?? '-'}`)).toEqual([
+      '2:1',
+      '2:1.5',
+      '2:2',
+      '2:-',
+      '3:1',
+    ]);
+    expect(ladder.next).toMatchObject({ bookId: 2, index: '1.5', volumeIndex: '2' });
   });
 
   it('names a gap with its run, never by a bare number another run fills', () => {

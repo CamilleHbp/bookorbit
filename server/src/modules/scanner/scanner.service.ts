@@ -1,8 +1,9 @@
 import { isTransientRegexFailure, RegexMetadataService } from '../metadata/regex/regex-metadata.service';
-import type { RegexMetadataConfig, RegexMetadataPreview } from '@bookorbit/types';
+import type { ChannelFacts, RegexMetadataConfig, RegexMetadataPreview } from '@bookorbit/types';
 import { ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, Optional } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { mapWithConcurrency, pipelineWithConcurrency } from '../../common/utils/batch.utils';
+import { buildPathExcludeMatcher, type PathExcludeMatcher } from '../../common/fs-walk.utils';
 import { sanitizeLogValue } from '../../common/utils/log-sanitize.utils';
 import { seriesUnitsApplyToPath } from '../../common/utils/series-unit.utils';
 import { audioBookPercentageAt, compareBookFilePaths, remapAudioBookPosition, type AudioTrackSpan } from '../../common/utils/audio-track-order.utils';
@@ -35,7 +36,8 @@ import { JobChangesService } from '../jobs/job-changes.service';
 import { CoverSlotReconciler } from '../metadata/cover-slot-reconciler.service';
 import type { AudioChapterProbe } from '../metadata/extractors/audio.extractor';
 import { MetadataService } from '../metadata/metadata.service';
-import { NotificationService } from '../notification/notification.service';
+import { NewBooksAnnouncer } from '../notification/channels/new-books-announcer.service';
+import { NotificationService, type NotifyPayload } from '../notification/notification.service';
 import type { BookFile } from '../../db/schema';
 import { ScanGateway } from './scan.gateway';
 import { ScanJobStore } from './scan-job-store.service';
@@ -135,6 +137,7 @@ interface LibraryScanSettings {
   formatPriority: string[];
   metadataPrecedence: string[];
   excludePatterns: string[];
+  excludePath: PathExcludeMatcher;
   organizationMode: OrganizationMode;
   addedAtSource: AddedAtSource;
 }
@@ -315,6 +318,16 @@ function fileStem(absolutePath: string): string {
   return (index > 0 ? name.slice(0, index) : name).toLowerCase();
 }
 
+async function isFileMissingOnDisk(absolutePath: string): Promise<boolean> {
+  try {
+    const fileStat = await stat(absolutePath);
+    return !fileStat.isFile();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === 'ENOENT' || code === 'ENOTDIR';
+  }
+}
+
 function hasMetadataSourceChanged(file: RegisteredFile): boolean {
   return file.isNew || file.wasReassigned || file.wasChanged;
 }
@@ -347,6 +360,7 @@ export class ScannerService implements OnApplicationBootstrap {
     @Optional() private readonly autoFetchOrchestrator?: BookMetadataFetchOrchestratorService,
     @Optional() private readonly achievementEvents?: AchievementEventsService,
     @Optional() private readonly coverReconciler?: CoverSlotReconciler,
+    @Optional() private readonly newBooks?: NewBooksAnnouncer,
   ) {}
 
   /**
@@ -683,16 +697,17 @@ export class ScannerService implements OnApplicationBootstrap {
     if (bookIds.length === 0) return;
 
     const count = bookIds.length;
-    this.notificationService
-      .notify({
+    void this.notifyAboutLibrary(
+      libraryId,
+      {
         type: NotificationType.BooksUnavailable,
         title: count === 1 ? 'Book unavailable' : 'Books unavailable',
         message: formatBooksUnavailableMessage(count),
         actionUrl: `/library/${libraryId}`,
-        scope: { kind: 'library', libraryId },
         meta: { libraryId, count },
-      })
-      .catch(() => {});
+      },
+      { count },
+    );
 
     this.emitLibraryCatalogChangedForLibrary(libraryId);
   }
@@ -723,16 +738,17 @@ export class ScannerService implements OnApplicationBootstrap {
     if (bookIds.length === 0) return;
 
     const count = bookIds.length;
-    this.notificationService
-      .notify({
+    void this.notifyAboutLibrary(
+      libraryId,
+      {
         type: NotificationType.BooksRestored,
         title: count === 1 ? 'Book restored' : 'Books restored',
         message: formatBooksRestoredMessage(count),
         actionUrl: `/library/${libraryId}`,
-        scope: { kind: 'library', libraryId },
         meta: { libraryId, count },
-      })
-      .catch(() => {});
+      },
+      { count },
+    );
 
     this.emitLibraryCatalogChangedForLibrary(libraryId);
   }
@@ -756,11 +772,20 @@ export class ScannerService implements OnApplicationBootstrap {
           message: parts.join(', '),
           scope: { kind: 'library', libraryId },
           meta: { libraryId, libraryName: name ?? null, added: delta.added, removed: delta.removed },
+          facts: { library: { id: libraryId, name: name ?? null }, added: delta.added, removed: delta.removed },
         });
       })
       .catch(() => {});
 
     this.emitLibraryCatalogChangedForLibrary(libraryId);
+  }
+
+  /** Best effort. The library's name is for notification channels, so a failed look-up only leaves it out. */
+  private async notifyAboutLibrary(libraryId: number, payload: Omit<NotifyPayload, 'scope' | 'facts'>, facts: ChannelFacts = {}): Promise<void> {
+    const name = await this.scannerRepo.findLibraryName(libraryId).catch(() => null);
+    await this.notificationService
+      .notify({ ...payload, scope: { kind: 'library', libraryId }, facts: { library: { id: libraryId, name: name ?? null }, ...facts } })
+      .catch(() => {});
   }
 
   private emitLibraryCatalogChangedForUsers(libraryId: number, userIds: number[]): void {
@@ -1162,6 +1187,7 @@ export class ScannerService implements OnApplicationBootstrap {
     if (row.file.mtime?.getTime() === before.mtime.getTime() && row.file.sizeBytes === Number(before.size) && row.file.ino === before.ino) return;
 
     const fileHash = await computeFileHash(source);
+    const contentUnchanged = row.file.sizeBytes === Number(before.size) && row.file.fileHash === fileHash;
     const overlay = await this.inspectMediaOverlayFields(source, row.file.format);
     const after = await stat(path, { bigint: true });
     if (before.dev !== after.dev || before.ino !== after.ino || before.ctimeNs !== after.ctimeNs || before.size !== after.size) return;
@@ -1178,7 +1204,7 @@ export class ScannerService implements OnApplicationBootstrap {
       },
       row.file,
     );
-    if (!updated) return;
+    if (!updated || contentUnchanged) return;
 
     const files = await this.scannerRepo.findBookFilesByBookId(bookId);
     const sources = await mapWithConcurrency(files, FULL_SCAN_BOOK_READ_CONCURRENCY, (file) => this.resolveRegisteredSource(file, libraryId, roots));
@@ -1213,6 +1239,20 @@ export class ScannerService implements OnApplicationBootstrap {
     );
   }
 
+  private async targetedScanSettings(libraryId: number, root: string): Promise<LibraryScanSettings> {
+    const rawSettings = await this.scannerRepo.findLibrarySettings(libraryId);
+    return {
+      regexContext: createRegexScanContext(rawSettings?.regexMetadata),
+      allowedFormats: rawSettings?.allowedFormats ?? [],
+      formatPriority: rawSettings?.formatPriority ?? DEFAULT_FORMAT_PRIORITY,
+      metadataPrecedence: rawSettings?.metadataPrecedence ?? [...LIBRARY_METADATA_PRECEDENCE_DEFAULT],
+      excludePatterns: rawSettings?.excludePatterns ?? [],
+      excludePath: buildPathExcludeMatcher(root, rawSettings?.excludePatterns ?? []),
+      organizationMode: normalizeOrganizationMode(rawSettings?.organizationMode),
+      addedAtSource: normalizeAddedAtSource(rawSettings?.addedAtSource),
+    };
+  }
+
   private async scanBookFolder(filePath: string, libraryId: number): Promise<void> {
     const event = 'scanner.targeted_book_scan';
     const startedAt = Date.now();
@@ -1232,17 +1272,8 @@ export class ScannerService implements OnApplicationBootstrap {
       return;
     }
 
-    const rawSettings = await this.scannerRepo.findLibrarySettings(libraryId);
-    const settings: LibraryScanSettings = {
-      regexContext: createRegexScanContext(rawSettings?.regexMetadata),
-      allowedFormats: rawSettings?.allowedFormats ?? [],
-      formatPriority: rawSettings?.formatPriority ?? DEFAULT_FORMAT_PRIORITY,
-      metadataPrecedence: rawSettings?.metadataPrecedence ?? [...LIBRARY_METADATA_PRECEDENCE_DEFAULT],
-      excludePatterns: rawSettings?.excludePatterns ?? [],
-      organizationMode: normalizeOrganizationMode(rawSettings?.organizationMode),
-      addedAtSource: normalizeAddedAtSource(rawSettings?.addedAtSource),
-    };
-
+    const settings = await this.targetedScanSettings(libraryId, libraryFolder.path);
+    if (settings.excludePath(filePath)) return;
     if (settings.organizationMode === 'book_per_file') {
       return this.handleScanBookPerFile(filePath, libraryId, libraryFolder, settings, event, startedAt, roots);
     }
@@ -1277,17 +1308,8 @@ export class ScannerService implements OnApplicationBootstrap {
     }
     const ownedElsewhere = directoriesOwnedElsewhere(libraryFolder, roots);
 
-    const rawSettings = await this.scannerRepo.findLibrarySettings(libraryId);
-    const settings: LibraryScanSettings = {
-      regexContext: createRegexScanContext(rawSettings?.regexMetadata),
-      allowedFormats: rawSettings?.allowedFormats ?? [],
-      formatPriority: rawSettings?.formatPriority ?? DEFAULT_FORMAT_PRIORITY,
-      metadataPrecedence: rawSettings?.metadataPrecedence ?? [...LIBRARY_METADATA_PRECEDENCE_DEFAULT],
-      excludePatterns: rawSettings?.excludePatterns ?? [],
-      organizationMode: normalizeOrganizationMode(rawSettings?.organizationMode),
-      addedAtSource: normalizeAddedAtSource(rawSettings?.addedAtSource),
-    };
-
+    const settings = await this.targetedScanSettings(libraryId, libraryFolder.path);
+    if (settings.excludePath(dirPath)) return;
     const walkLogger = (msg: string) =>
       this.logger.warn(
         `[scanner.walk_candidates] [fail] libraryId=${libraryId} path="${sanitizeLogValue(dirPath)}" error="${sanitizeLogValue(msg)}" - candidate walk warning`,
@@ -1297,14 +1319,21 @@ export class ScannerService implements OnApplicationBootstrap {
     let skippedDirs: Set<string>;
     try {
       if (settings.organizationMode === 'book_per_file') {
-        const walkResult = await findLooseFileCandidates(dirPath, settings.excludePatterns, walkLogger, undefined, ownedElsewhere);
+        const walkResult = await findLooseFileCandidates(
+          dirPath,
+          settings.excludePatterns,
+          walkLogger,
+          undefined,
+          ownedElsewhere,
+          libraryFolder.path,
+        );
         candidates = walkResult.candidates;
         skippedDirs = walkResult.skippedDirs;
       } else {
         const isLibraryRoot = dirPath === libraryFolder.path;
         const [singleCandidate, walkResult] = await Promise.all([
           isLibraryRoot ? null : buildSingleBookCandidate(dirPath, libraryFolder.path, settings.excludePatterns, walkLogger),
-          findBookCandidates(dirPath, settings.excludePatterns, walkLogger, undefined, ownedElsewhere),
+          findBookCandidates(dirPath, settings.excludePatterns, walkLogger, undefined, ownedElsewhere, libraryFolder.path),
         ]);
         // The recursive walk treats dirPath as its root. Direct files belong to the folder book below the library root.
         const nestedCandidates = isLibraryRoot
@@ -1329,11 +1358,6 @@ export class ScannerService implements OnApplicationBootstrap {
       return;
     }
 
-    candidates = candidates.map((candidate) => ({
-      ...candidate,
-      files: candidate.files.map((file) => ({ ...file, relPath: relative(libraryFolder.path, file.absolutePath) })),
-    }));
-
     const allowed = settings.allowedFormats.length > 0 ? new Set(settings.allowedFormats) : null;
     if (allowed) {
       candidates = candidates
@@ -1356,7 +1380,7 @@ export class ScannerService implements OnApplicationBootstrap {
     );
     if (heldBack.size > 0) candidates = candidates.filter((candidate) => !heldBack.has(candidate.folderPath));
 
-    const maps = await this.loadCandidateMaps(dirPath, libraryId);
+    const maps = await this.loadCandidateMaps(dirPath, libraryId, settings.excludePath);
     const totals = { added: 0, updated: 0 };
     const allRetainedFileIds = new Set<number>();
     const seenBookIds = new Set<number>();
@@ -1493,37 +1517,19 @@ export class ScannerService implements OnApplicationBootstrap {
     }
   }
 
-  private async loadCandidateMaps(folderPath: string, libraryId: number): Promise<ScanLookupMaps> {
+  private async loadCandidateMaps(folderPath: string, libraryId: number, excludePath: PathExcludeMatcher): Promise<ScanLookupMaps> {
     const knownBooks = await this.scannerRepo.findBooksByFolderPath(folderPath, libraryId);
     const knownFiles = await this.scannerRepo.findBookFilesByBookIds(knownBooks.map((b) => b.id));
     return ScannerService.buildLookupMaps(
-      knownBooks.map((b) => ({
-        id: b.id,
-        status: b.status,
-        folderPath: b.folderPath,
-        primaryFileId: b.primaryFileId,
-      })),
-      knownFiles.map((f) => ({
-        id: f.id,
-        bookId: f.bookId,
-        absolutePath: f.absolutePath,
-        relPath: f.relPath,
-        ino: f.ino,
-        sizeBytes: f.sizeBytes,
-        mtime: f.mtime,
-        fileHash: f.fileHash,
-        durationSeconds: f.durationSeconds,
-        sortOrder: f.sortOrder,
-        mediaOverlayAvailable: f.mediaOverlayAvailable,
-        mediaOverlayCheckedAt: f.mediaOverlayCheckedAt,
-        role: f.role,
-      })),
+      knownBooks,
+      knownFiles.filter((file) => !excludePath(file.absolutePath)),
     );
   }
 
   private emitTargetedScanResult(libraryId: number, result: { becameVisible: boolean; added: number; bookId: number }): void {
     if (result.becameVisible) {
       this.bufferBookForEmit(libraryId, result.bookId);
+      this.newBooks?.record(libraryId, [result.bookId]);
     }
     if (result.added > 0) {
       this.bufferWatcherNotification(libraryId, { added: result.added });
@@ -1585,7 +1591,7 @@ export class ScannerService implements OnApplicationBootstrap {
       );
       return;
     }
-    const maps = await this.loadCandidateMaps(filePath, libraryId);
+    const maps = await this.loadCandidateMaps(filePath, libraryId, settings.excludePath);
     const result = await this.processCandidate(
       candidate,
       libraryId,
@@ -1665,7 +1671,7 @@ export class ScannerService implements OnApplicationBootstrap {
       );
       return;
     }
-    const maps = await this.loadCandidateMaps(filePath, libraryId);
+    const maps = await this.loadCandidateMaps(filePath, libraryId, settings.excludePath);
     const result = await this.processCandidate(
       candidate,
       libraryId,
@@ -1711,7 +1717,7 @@ export class ScannerService implements OnApplicationBootstrap {
         const parentEntries = await readdir(parentFolder, { withFileTypes: true });
         const folderStem = basename(bookFolder);
         const hasStemSibling = parentEntries.some((e) => {
-          if (!e.isFile() || e.name.startsWith('.')) return false;
+          if (!e.isFile() || e.name.startsWith('.') || settings.excludePath(join(parentFolder, e.name))) return false;
           const i = e.name.lastIndexOf('.');
           return (i > 0 ? e.name.slice(0, i) : e.name) === folderStem;
         });
@@ -1764,7 +1770,7 @@ export class ScannerService implements OnApplicationBootstrap {
       );
       return;
     }
-    const maps = await this.loadCandidateMaps(resolvedBookFolder, libraryId);
+    const maps = await this.loadCandidateMaps(resolvedBookFolder, libraryId, settings.excludePath);
     const result = await this.processCandidate(
       candidate,
       libraryId,
@@ -1814,6 +1820,7 @@ export class ScannerService implements OnApplicationBootstrap {
 
     const totals: ScanCounts = { addedCount: 0, updatedCount: 0, missingCount: 0 };
 
+    this.newBooks?.scanStarted(libraryId);
     try {
       this.scanJobStore.setTotal(libraryId, 0);
       this.emitFromStore(libraryId, jobId, 'running');
@@ -1828,11 +1835,6 @@ export class ScannerService implements OnApplicationBootstrap {
             `[scanner.walk_candidates] [end] libraryId=${libraryId} jobId=${jobId} libraryFolderId=${folder.id} ownedElsewhereCount=${ownedElsewhere.size} - folders inside this one belong to another library folder and are left to it`,
           );
         }
-        let candidates: BookCandidate[] = [];
-        let skippedDirs = new Set<string>();
-        let unchangedDirs = new Set<string>();
-        let dirMtimes = new Map<string, number>();
-
         // Load stored dir mtimes for incremental scanning (unless forced full)
         let knownDirMtimes: Map<string, number> | undefined;
         let scanStateVersion: number | undefined;
@@ -1850,25 +1852,25 @@ export class ScannerService implements OnApplicationBootstrap {
           scanStateVersion = (await this.scannerRepo.clearDirScanState(folder.id).catch(() => null)) ?? undefined;
         }
 
+        let walkResult: WalkResult;
         try {
           const walkLogger = (msg: string) =>
             this.logger.warn(
               `[scanner.walk_candidates] [fail] libraryId=${libraryId} path="${sanitizeLogValue(folder.path)}" error="${sanitizeLogValue(msg)}" - candidate walk warning`,
             );
-          const walkResult: WalkResult =
+          walkResult =
             organizationMode === 'book_per_file'
               ? await findLooseFileCandidates(folder.path, excludePatterns, walkLogger, knownDirMtimes, ownedElsewhere)
               : await findBookCandidates(folder.path, excludePatterns, walkLogger, knownDirMtimes, ownedElsewhere);
-          candidates = walkResult.candidates;
-          skippedDirs = walkResult.skippedDirs;
-          unchangedDirs = walkResult.unchangedDirs;
-          dirMtimes = walkResult.dirMtimes;
         } catch (err) {
           this.logger.warn(
             `[${event}] [fail] libraryId=${libraryId} jobId=${jobId} path="${sanitizeLogValue(folder.path)}" durationMs=${Date.now() - startedAt} errorClass=${err instanceof Error ? err.name : 'Error'} error="${sanitizeLogValue(err instanceof Error ? err.message : String(err))}" - cannot walk folder`,
           );
+          continue;
         }
 
+        const { skippedDirs, unchangedDirs, dirMtimes } = walkResult;
+        let candidates = walkResult.candidates;
         if (allowed) {
           candidates = candidates
             .map((c) => ({
@@ -1904,6 +1906,7 @@ export class ScannerService implements OnApplicationBootstrap {
           skippedDirs,
           unchangedDirs,
           regexContext,
+          excludePatterns.length ? buildPathExcludeMatcher(folder.path, excludePatterns) : undefined,
         );
         totals.addedCount += counts.addedCount;
         totals.updatedCount += counts.updatedCount;
@@ -1936,15 +1939,16 @@ export class ScannerService implements OnApplicationBootstrap {
       // the user asked a question and the live progress toast only fires when books were added.
       const triggeredBy = this.scanJobStore.get(libraryId)?.triggeredBy ?? 'manual';
       if (scanChangedSomething || triggeredBy === 'manual') {
-        this.notificationService
-          .notify({
+        void this.notifyAboutLibrary(
+          libraryId,
+          {
             type: NotificationType.ScanCompleted,
             title: 'Library scan completed',
             message: `Added ${totals.addedCount} books, updated ${totals.updatedCount}, ${totals.missingCount} missing`,
-            scope: { kind: 'library', libraryId },
             meta: { libraryId, jobId, ...totals, triggeredBy },
-          })
-          .catch(() => {});
+          },
+          { added: totals.addedCount, updated: totals.updatedCount, missing: totals.missingCount },
+        );
       }
 
       if (scanChangedSomething) {
@@ -1960,16 +1964,14 @@ export class ScannerService implements OnApplicationBootstrap {
       );
       this.emitFromStore(libraryId, jobId, 'failed', { errorMessage: message });
 
-      this.notificationService
-        .notify({
-          type: NotificationType.ScanFailed,
-          title: 'Library scan failed',
-          message: message.slice(0, 200),
-          scope: { kind: 'library', libraryId },
-          meta: { libraryId, jobId },
-        })
-        .catch(() => {});
+      void this.notifyAboutLibrary(libraryId, {
+        type: NotificationType.ScanFailed,
+        title: 'Library scan failed',
+        message: message.slice(0, 200),
+        meta: { libraryId, jobId },
+      });
     } finally {
+      this.newBooks?.scanEnded(libraryId);
       this.flushBookEmitBuffer(libraryId);
       this.flushBooksUnavailableNotification(libraryId);
       this.flushBooksRestoredNotification(libraryId);
@@ -1993,6 +1995,7 @@ export class ScannerService implements OnApplicationBootstrap {
     skippedDirs: Set<string> = new Set(),
     unchangedDirs: Set<string> = new Set(),
     regexContext?: RegexScanContext,
+    excludePath?: PathExcludeMatcher,
   ): Promise<ScanCounts> {
     const event = 'scanner.scan_folder_candidates';
     const startedAt = Date.now();
@@ -2007,7 +2010,17 @@ export class ScannerService implements OnApplicationBootstrap {
       ]);
 
       const isFirstScan = knownBooks.length === 0 && knownFiles.length === 0;
-      const maps = ScannerService.buildLookupMaps(knownBooks, knownFiles);
+      // Excluded files stay registered. Keep them out of move detection, repair and pruning,
+      // and never infer a missing book from content the scan deliberately ignored.
+      const bookIdsWithUnreadFiles = new Set<number>();
+      const visibleFiles = excludePath
+        ? knownFiles.filter((file) => {
+            if (!excludePath(file.absolutePath)) return true;
+            if (file.role === 'content') bookIdsWithUnreadFiles.add(file.bookId);
+            return false;
+          })
+        : knownFiles;
+      const maps = ScannerService.buildLookupMaps(knownBooks, visibleFiles);
 
       const seenBookIds = new Set<number>();
       const allRetainedFileIds = new Set<number>();
@@ -2031,6 +2044,7 @@ export class ScannerService implements OnApplicationBootstrap {
           counts.updatedCount += result.updated;
           if (result.becameVisible) {
             this.bufferBookForEmit(libraryId, result.bookId);
+            this.newBooks?.record(libraryId, [result.bookId]);
           }
 
           const entry = this.scanJobStore.increment(libraryId, { processed: 1 });
@@ -2042,16 +2056,15 @@ export class ScannerService implements OnApplicationBootstrap {
       );
       const importedBookIds = importedBookIdByCandidate.filter((bookId): bookId is number => bookId !== undefined);
 
-      await this.repairMissingAudioDurations(knownFiles, unchangedDirs, seenBookIds);
-      await this.repairUncheckedMediaOverlays(knownFiles, unchangedDirs, seenBookIds);
+      await this.repairMissingAudioDurations(visibleFiles, unchangedDirs, seenBookIds);
+      await this.repairUncheckedMediaOverlays(visibleFiles, unchangedDirs, seenBookIds);
 
       // A folder the walk could not read hides its files without removing them. When it sits inside
       // a book (a disc folder, or audio beside a same-named ebook), the book is still seen through
       // its readable folders, so its hidden files must be kept rather than pruned with their
       // progress and sessions, and the book must not be marked missing for them.
-      const bookIdsWithUnreadFiles = new Set<number>();
       if (skippedDirs.size > 0) {
-        for (const file of knownFiles) {
+        for (const file of visibleFiles) {
           if (!isUnderAnyDir(file.absolutePath, skippedDirs)) continue;
           allRetainedFileIds.add(file.id);
           bookIdsWithUnreadFiles.add(file.bookId);
@@ -3045,18 +3058,8 @@ export class ScannerService implements OnApplicationBootstrap {
 
     for (let i = 0; i < files.length; i += MISSING_FILE_STAT_BATCH_SIZE) {
       const batch = files.slice(i, i + MISSING_FILE_STAT_BATCH_SIZE);
-      const missing = await Promise.all(
-        batch.map(async (file) => {
-          try {
-            const fileStat = await stat(file.absolutePath);
-            return !fileStat.isFile();
-          } catch (err) {
-            const code = (err as NodeJS.ErrnoException).code;
-            return code === 'ENOENT' || code === 'ENOTDIR';
-          }
-        }),
-      );
-      if (missing.some((value) => !value)) return false;
+      const missing = await Promise.all(batch.map((file) => isFileMissingOnDisk(file.absolutePath)));
+      if (missing.includes(false)) return false;
     }
 
     return true;
@@ -3066,19 +3069,18 @@ export class ScannerService implements OnApplicationBootstrap {
     if (bookIds.length === 0) return [];
 
     const files = (await this.scannerRepo.findBookFilesByBookIds(bookIds)).filter((file) => file.role === 'content');
-    const presentBookIds = new Set<number>();
+    const missingBookIds = new Set(bookIds);
 
     for (let i = 0; i < files.length; i += MISSING_FILE_STAT_BATCH_SIZE) {
       const batch = files.slice(i, i + MISSING_FILE_STAT_BATCH_SIZE);
       await Promise.all(
         batch.map(async (file) => {
-          const fileStat = await stat(file.absolutePath).catch(() => null);
-          if (fileStat?.isFile()) presentBookIds.add(file.bookId);
+          if (!(await isFileMissingOnDisk(file.absolutePath))) missingBookIds.delete(file.bookId);
         }),
       );
     }
 
-    return bookIds.filter((bookId) => !presentBookIds.has(bookId));
+    return [...missingBookIds];
   }
 
   private async tryTransferMissingBook(
@@ -3213,7 +3215,19 @@ export class ScannerService implements OnApplicationBootstrap {
   ): Promise<ProcessedFileResult> {
     const byPath = fileByPath.get(fileStat.absolutePath);
     if (byPath) {
-      return this.resolveExistingFilePath(byPath, fileStat, format, role, sortOrder, bookId, libraryFolderId, fileByPath, fileByIno, counts);
+      return this.resolveExistingFilePath(
+        byPath,
+        fileStat,
+        format,
+        role,
+        sortOrder,
+        bookId,
+        libraryFolderId,
+        fileByPath,
+        fileByIno,
+        counts,
+        hashFile,
+      );
     }
 
     await waitForStability(fileStat.absolutePath, fileStat.mtime.getTime());
@@ -3276,6 +3290,7 @@ export class ScannerService implements OnApplicationBootstrap {
     fileByPath: FileByPathMap,
     fileByIno: FileByInoMap,
     counts: ScanCounts,
+    hashFile: FileHasher,
     expected?: StoredBookFile,
   ): Promise<ProcessedFileResult & { fileId: number }> {
     const sizeUnchanged = fileStat.sizeBytes === byPath.sizeBytes;
@@ -3314,11 +3329,16 @@ export class ScannerService implements OnApplicationBootstrap {
     }
 
     let observed = { ...fileStat, fileHash: byPath.fileHash };
+    const fileHash = !sizeUnchanged || !mtimeUnchanged ? await hashFile(fileStat.absolutePath) : byPath.fileHash;
+    // Copies and restores move the timestamp without touching a byte, and reading such a file again
+    // would replace the uploaded cover and hand edits with what it has always said.
+    const contentUnchanged = sizeUnchanged && (mtimeUnchanged || fileHash === byPath.fileHash);
     if (!sizeUnchanged || !mtimeUnchanged || !inoUnchanged || !relPathUnchanged || reassigned || !roleUnchanged) {
       const saved = await this.scannerRepo.updateBookFile(
         byPath.id,
         {
           ...(reassigned && { bookId }),
+          fileHash,
           libraryFolderId,
           relPath: fileStat.relPath,
           ino: fileStat.ino,
@@ -3374,7 +3394,7 @@ export class ScannerService implements OnApplicationBootstrap {
     return {
       isNew: false,
       reassigned,
-      changed: !sizeUnchanged || !mtimeUnchanged || !inoUnchanged || reassigned || !roleUnchanged,
+      changed: reassigned || !contentUnchanged || !roleUnchanged,
       pathChanged: !relPathUnchanged,
       fileId: byPath.id,
       previousBookId,
@@ -3400,9 +3420,8 @@ export class ScannerService implements OnApplicationBootstrap {
     if (await this.pathExistsAsDistinctEntry(oldAbsolutePath, fileStat.absolutePath)) return null;
     // Inside one book the inode is taken on its own, so a file edited as it was renamed keeps its record.
     const recorded = { ...byIno, fileHash: fileByPath.get(oldAbsolutePath)?.fileHash ?? null };
-    if (byIno.bookId !== bookId && !(await isRecordedFile(recorded, fileStat, hashFile))) return null;
-    const sizeUnchanged = fileStat.sizeBytes === byIno.sizeBytes;
-    const mtimeUnchanged = fileStat.mtime.getTime() === byIno.mtime?.getTime();
+    const contentUnchanged = await isRecordedFile(recorded, fileStat, hashFile);
+    if (byIno.bookId !== bookId && !contentUnchanged) return null;
     const mediaOverlayFields = await this.inspectMediaOverlayFields(fileStat.absolutePath, format);
     await this.scannerRepo.updateBookFile(byIno.id, {
       bookId,
@@ -3437,7 +3456,7 @@ export class ScannerService implements OnApplicationBootstrap {
     return {
       isNew: false,
       reassigned: byIno.bookId !== bookId,
-      changed: !sizeUnchanged || !mtimeUnchanged,
+      changed: !contentUnchanged,
       pathChanged: oldPathEntry?.relPath !== fileStat.relPath,
       previousRelPath: oldPathEntry?.relPath,
       fileId: byIno.id,
@@ -3474,11 +3493,10 @@ export class ScannerService implements OnApplicationBootstrap {
       return null;
     }
     if (await this.pathExistsAsDistinctEntry(globalByIno.file.absolutePath, fileStat.absolutePath)) return null;
-    if (globalByIno.file.bookId !== bookId && !(await isRecordedFile(globalByIno.file, fileStat, hashFile))) return null;
+    const contentUnchanged = await isRecordedFile(globalByIno.file, fileStat, hashFile);
+    if (globalByIno.file.bookId !== bookId && !contentUnchanged) return null;
 
     const oldAbsolutePath = globalByIno.file.absolutePath;
-    const sizeUnchanged = fileStat.sizeBytes === globalByIno.file.sizeBytes;
-    const mtimeUnchanged = fileStat.mtime.getTime() === globalByIno.file.mtime?.getTime();
     const mediaOverlayFields = await this.inspectMediaOverlayFields(fileStat.absolutePath, format);
     await this.scannerRepo.updateBookFile(globalByIno.file.id, {
       bookId,
@@ -3524,7 +3542,7 @@ export class ScannerService implements OnApplicationBootstrap {
     return {
       isNew: false,
       reassigned: globalByIno.file.bookId !== bookId,
-      changed: !sizeUnchanged || !mtimeUnchanged,
+      changed: !contentUnchanged,
       pathChanged: globalByIno.file.relPath !== fileStat.relPath,
       previousRelPath: globalByIno.file.relPath,
       fileId: globalByIno.file.id,
@@ -3736,6 +3754,7 @@ export class ScannerService implements OnApplicationBootstrap {
           fileByPath,
           fileByIno,
           counts,
+          hashFile,
           concurrent.file,
         );
       } catch (conflict) {

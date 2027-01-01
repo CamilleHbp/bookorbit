@@ -219,7 +219,15 @@ describe('sidebar nav registry', () => {
     },
   )
 
-  it('resolves Tools to bulk rename when the user can manage libraries without metadata access', () => {
+  it('resolves Tools to Names when the user can manage libraries and edit metadata', () => {
+    const context = makeContext({ permissions: ['manage_libraries', 'library_edit_metadata'] })
+
+    const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
+
+    expect(resolved.to).toEqual({ name: 'tools-name-cleanup' })
+  })
+
+  it('resolves Tools to bulk rename when the user can manage libraries but not edit metadata', () => {
     const context = makeContext({ permissions: ['manage_libraries'] })
 
     const resolved = resolveNavEntry(entry('tools'), context, makeRoute('dashboard'), 'Tools')
@@ -227,7 +235,7 @@ describe('sidebar nav registry', () => {
     expect(resolved.to).toEqual({ name: 'tools-bulk-rename' })
   })
 
-  it('resolves Tools to tags for metadata editors', () => {
+  it('resolves Tools to the entity manager for metadata editors', () => {
     const resolved = resolveNavEntry(entry('tools'), makeContext({ permissions: ['library_edit_metadata'] }), makeRoute('dashboard'), 'Tools')
     expect(resolved.to).toEqual({ name: 'tools-entity-manager' })
   })

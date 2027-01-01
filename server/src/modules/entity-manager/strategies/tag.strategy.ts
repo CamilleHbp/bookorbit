@@ -27,6 +27,7 @@ export class TagStrategy extends JunctionEntityStrategy {
   protected readonly rawJunctionTable = 'book_tags';
   protected readonly rawEntityIdCol = 'tag_id';
   protected readonly hasCascade = true;
+  protected override readonly rawContentFilterTable = 'user_content_filter_tags';
 
   constructor(@Inject(DB) db: Db, matching: TagMatchingLifecycleService) {
     super(db, matching);
