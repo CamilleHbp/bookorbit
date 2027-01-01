@@ -97,7 +97,7 @@ vi.mock('@/composables/usePageTitle', () => ({
 }))
 
 vi.mock('../api/author', () => ({
-  changeAuthorAlias: vi.fn(),
+  changeAuthorAlias: vi.fn<typeof changeAuthorAlias>(),
   MAX_AUTHOR_IMAGE_BYTES: 5 * 1024 * 1024,
   deleteAuthorImage: vi.fn<(authorId: number) => Promise<AuthorDetail>>(),
   deleteAuthors: vi.fn<(payload: { authorIds: number[] }) => Promise<{ affectedBookCount: number }>>(),
