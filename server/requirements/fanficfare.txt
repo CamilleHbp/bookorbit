@@ -1,3 +1,3 @@
-FanFicFare @ https://github.com/JimmXinu/FanFicFare/archive/57f22f1022a4c67d1fa8c7538aa46ecd1e9e9c7b.zip#sha256=bc4834cbd5cee505581d1b4778e319d5b20bff8d474afadf4b40ef82079e6232
+FanFicFare @ https://github.com/JimmXinu/FanFicFare/archive/dd4a06758bbb9e9b9c5de4276f59323f43a68312.zip#sha256=da541c54f55095dab101d0530c927baac14deed745dd5c91f66d513c3a76e802
 Pillow==12.3.0
 curl_cffi==0.17.0
