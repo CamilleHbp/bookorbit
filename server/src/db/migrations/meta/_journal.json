@@ -1387,6 +1387,13 @@
       "when": 1798494612317,
       "tag": "0197_add_notification_channels",
       "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "7",
+      "when": 1798814568502,
+      "tag": "0198_author_aliases",
+      "breakpoints": true
     }
   ]
 }

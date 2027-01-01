@@ -1,3 +1,4 @@
+import { matchesAuthorName } from '../../common/utils/author-search.utils';
 import { patternSeriesMemberships } from '../../db/book-pattern-series';
 import {
   recordBookFileHashHistory,
@@ -2284,7 +2285,7 @@ export class BookRepository {
       .selectDistinct({ bookId: bookAuthors.bookId })
       .from(bookAuthors)
       .innerJoin(authors, eq(authors.id, bookAuthors.authorId))
-      .where(accentInsensitiveIlike(authors.name, pattern))
+      .where(matchesAuthorName(pattern))
       .as('matched_authors');
 
     const matchedSeries = this.db

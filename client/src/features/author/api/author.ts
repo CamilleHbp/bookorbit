@@ -1,6 +1,7 @@
 import { api } from '@/lib/api'
 import type {
   AuthorsPage,
+  AuthorAliasChange,
   AuthorBooksPage,
   AuthorDetail,
   AuthorMetadataCandidate,
@@ -40,6 +41,7 @@ type ListAuthorsParams = AuthorFilterParams & {
 }
 
 type ListAuthorBooksParams = {
+  creditId?: number
   page: number
   size: number
   sort: AuthorBookSort
@@ -184,6 +186,7 @@ export async function fetchAuthorBooks(authorId: number, params: ListAuthorBooks
     sort: params.sort,
     order: params.order,
     libraryId: params.libraryId ?? undefined,
+    creditId: params.creditId,
     collapseSeries: params.collapseSeries ? 'true' : undefined,
     collapseLinked: params.collapseLinked ? 'true' : undefined,
   })
@@ -232,6 +235,16 @@ export async function deleteAuthorImage(authorId: number): Promise<AuthorDetail>
     const payload = await res.json().catch(() => null)
     throw new Error(extractErrorMessage(payload, 'Failed to remove author image'))
   }
+  return res.json()
+}
+
+export async function changeAuthorAlias(id: number, payload: AuthorAliasChange): Promise<AuthorDetail> {
+  const res = await api(`/api/v1/authors/${id}/aliases`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) throw new Error('Failed to change author alias')
   return res.json()
 }
 

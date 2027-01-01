@@ -1,5 +1,6 @@
 vi.mock('drizzle-orm', () => ({
   SQL: class {},
+  exists: vi.fn((query: unknown) => ({ op: 'exists', query })),
   and: vi.fn((...clauses: unknown[]) => ({ op: 'and', clauses })),
   asc: vi.fn((value: unknown) => ({ op: 'asc', value })),
   desc: vi.fn((value: unknown) => ({ op: 'desc', value })),
@@ -324,7 +325,10 @@ describe('AuthorsRepository', () => {
 
   it('findBookIdsPage maps ids and coerces total for non-empty libraries', async () => {
     const { db, selectBuilder } = makeDb();
-    selectBuilder.where.mockReturnValueOnce(selectBuilder).mockResolvedValueOnce([{ total: '2' }]);
+    selectBuilder.where
+      .mockReturnValueOnce(selectBuilder)
+      .mockReturnValueOnce(selectBuilder)
+      .mockResolvedValueOnce([{ total: '2' }]);
     selectBuilder.offset.mockResolvedValueOnce([{ id: 100 }, { id: 101 }]);
     const repo = new AuthorsRepository(db as never);
 

@@ -871,7 +871,7 @@ describe('buildQuickSearch', () => {
     vi.clearAllMocks();
   });
 
-  it('collects matching book IDs from all six accent-insensitive fields', () => {
+  it('collects matching book IDs from all seven accent-insensitive fields including pen names', () => {
     const { builder } = makeBuilder();
 
     const result = builder.buildQuickSearch('gracian', [1]);
@@ -879,10 +879,9 @@ describe('buildQuickSearch', () => {
     expect(result).toMatchObject({ type: 'inArray', left: books.id });
     expect(collectSqlText(result).join(' ')).toContain('union all');
     expect(vi.mocked(accentInsensitiveIlike).mock.calls).toEqual(
-      [bookMetadata.title, bookMetadata.subtitle, bookMetadata.seriesName, authors.name, bookSeries.name, narrators.name].map((column) => [
-        column,
-        '%gracian%',
-      ]),
+      [bookMetadata.title, bookMetadata.subtitle, bookMetadata.seriesName, authors.name, expect.anything(), bookSeries.name, narrators.name].map(
+        (column) => [column, '%gracian%'],
+      ),
     );
   });
 
@@ -895,7 +894,7 @@ describe('buildQuickSearch', () => {
 
     builder.buildQuickSearch(query, [1]);
 
-    expect(vi.mocked(accentInsensitiveIlike).mock.calls.map(([, term]) => term)).toEqual(Array(6).fill(pattern));
+    expect(vi.mocked(accentInsensitiveIlike).mock.calls.map(([, term]) => term)).toEqual(Array(7).fill(pattern));
   });
 
   it.each(['du', 'a_b'])('retains per-book containment for %s', (query) => {

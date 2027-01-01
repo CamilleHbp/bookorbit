@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { api } from '@/lib/api'
 import {
+  changeAuthorAlias,
   fetchAuthors,
   fetchAuthor,
   fetchAuthorBooks,
@@ -44,6 +45,15 @@ function mockStreamResponse(lines: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+})
+
+it('links a pen name and sends the selected credit to the books endpoint', async () => {
+  const payload = { name: 'Pen', linked: true }
+  mockedApi.mockResolvedValue(mockOkResponse({ id: 9, aliases: [{ id: 10, name: 'Pen' }] }))
+  await changeAuthorAlias(9, payload)
+  expect(mockedApi).toHaveBeenCalledWith('/api/v1/authors/9/aliases', expect.objectContaining({ method: 'PUT', body: JSON.stringify(payload) }))
+  await fetchAuthorBooks(9, { page: 0, size: 10, sort: 'title', order: 'asc', creditId: 10 })
+  expect(mockedApi).toHaveBeenLastCalledWith(expect.stringContaining('creditId=10'))
 })
 
 describe('fetchAuthors', () => {

@@ -44,6 +44,7 @@ import { ListAuthorBooksDto } from './dto/list-author-books.dto';
 import { ListAuthorMetadataDto } from './dto/list-author-metadata.dto';
 import { ListAuthorLettersDto, ListAuthorsDto } from './dto/list-authors.dto';
 import { LookupAuthorMetadataDto } from './dto/lookup-author-metadata.dto';
+import { AuthorAliasDto } from './dto/author-alias.dto';
 import { MergeAuthorsDto } from './dto/merge-authors.dto';
 import { PinAuthorMetadataMatchDto } from './dto/pin-author-metadata-match.dto';
 import { PreviewAuthorEnrichmentCountDto } from './dto/preview-author-enrichment-count.dto';
@@ -331,6 +332,12 @@ export class AuthorsController {
   })
   update(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateAuthorDto) {
     return this.authorsService.update(user, id, dto);
+  }
+
+  @Put(':id/aliases')
+  @RequirePermission(Permission.LibraryEditMetadata)
+  changeAlias(@CurrentUser() user: RequestUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AuthorAliasDto) {
+    return this.authorsService.changeAlias(user, id, dto);
   }
 
   @Post('merge')
