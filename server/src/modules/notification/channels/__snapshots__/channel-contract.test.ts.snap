@@ -43,6 +43,12 @@ bulk_run_completed: bulk_run.completed { kind, total, succeeded, failed, skipped
 bulk_run_completed_with_errors: bulk_run.completed_with_errors { kind, total, succeeded, failed, skipped }
 bulk_run_failed: bulk_run.failed { kind, total, succeeded, failed, skipped }
 bulk_run_interrupted: bulk_run.interrupted { kind, total, succeeded, failed, skipped }
+fanfiction_imported: fanfiction.imported {  }
+fanfiction_updated: fanfiction.updated {  }
+fanfiction_rolled_back: fanfiction.rolled_back {  }
+fanfiction_attention: fanfiction.attention {  }
+fanfiction_failed: fanfiction.failed {  }
+fanfiction_batch_completed: fanfiction.batch_completed {  }
 notification_channel_paused: notification_channel.paused {  }
 book_request_auto_approved: book_request.auto_approved { request, book, requestedBy }
 books_added: books.added { library, count, books }"

@@ -508,10 +508,10 @@ const WEBHOOK_CONTRACT: Record<ChannelEvent, WebhookContract> = {
   // Never leaves the bell; named so the table has no hole.
   [NotificationType.FanfictionImported]: { type: "fanfiction.imported", fields: [] },
   [NotificationType.FanfictionUpdated]: { type: "fanfiction.updated", fields: [] },
-  [NotificationType.FanfictionRolledBack]: { type: "fanfiction.rolled.back", fields: [] },
+  [NotificationType.FanfictionRolledBack]: { type: "fanfiction.rolled_back", fields: [] },
   [NotificationType.FanfictionAttention]: { type: "fanfiction.attention", fields: [] },
   [NotificationType.FanfictionFailed]: { type: "fanfiction.failed", fields: [] },
-  [NotificationType.FanfictionBatchCompleted]: { type: "fanfiction.batch.completed", fields: [] },
+  [NotificationType.FanfictionBatchCompleted]: { type: "fanfiction.batch_completed", fields: [] },
   [NotificationType.NotificationChannelPaused]: { type: "notification_channel.paused", fields: [] },
 };
 
