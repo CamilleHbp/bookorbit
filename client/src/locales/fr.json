@@ -7158,6 +7158,7 @@
         "name": "Nom ou pseudonyme",
         "link": "Associer le nom",
         "unlink": "Dissocier",
+        "editHint": "Les associations et dissociations sont immédiates. Les noms sur les livres restent inchangés.",
         "hint": "Les crédits actuels restent inchangés. Un nouveau nom sera reconnu lors des prochains imports.",
         "error": "Impossible de modifier ces noms. Vérifiez si ce nom appartient déjà à un autre groupe."
       },

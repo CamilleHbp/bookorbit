@@ -3,7 +3,7 @@ import { defineComponent, ref, type Ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { AuthorDetail, BookCard } from '@bookorbit/types'
 import AuthorDetailView from './AuthorDetailView.vue'
-import { deleteAuthorImage, refreshAuthorMetadata, updateAuthor, uploadAuthorImage } from '../api/author'
+import { changeAuthorAlias, deleteAuthorImage, refreshAuthorMetadata, updateAuthor, uploadAuthorImage } from '../api/author'
 import { i18n } from '@/i18n'
 
 class MockIntersectionObserver {
@@ -14,6 +14,7 @@ class MockIntersectionObserver {
 }
 
 const mocks = vi.hoisted(() => ({
+  admin: false,
   route: { params: { id: '7' }, query: {} as Record<string, unknown> },
   routerPush: vi.fn<(to: unknown) => Promise<void>>(),
   routerBack: vi.fn<() => void>(),
@@ -88,7 +89,7 @@ vi.mock('@/features/library/composables/useLibraryPermissions', () => ({
 }))
 
 vi.mock('@/features/auth/composables/usePermissions', () => ({
-  usePermissions: () => ({ hasPermission: () => true, isSuperuser: ref(false) }),
+  usePermissions: () => ({ hasPermission: () => true, isSuperuser: ref(mocks.admin) }),
 }))
 
 vi.mock('@/composables/usePageTitle', () => ({
@@ -96,6 +97,7 @@ vi.mock('@/composables/usePageTitle', () => ({
 }))
 
 vi.mock('../api/author', () => ({
+  changeAuthorAlias: vi.fn(),
   MAX_AUTHOR_IMAGE_BYTES: 5 * 1024 * 1024,
   deleteAuthorImage: vi.fn<(authorId: number) => Promise<AuthorDetail>>(),
   deleteAuthors: vi.fn<(payload: { authorIds: number[] }) => Promise<{ affectedBookCount: number }>>(),
@@ -261,6 +263,7 @@ describe('AuthorDetailView', () => {
     mocks.loadBooks.mockResolvedValue()
     mocks.loadMetadataPreview.mockResolvedValue()
     mocks.api.mockResolvedValue({ ok: true })
+    mocks.admin = false
     mocks.author = ref(makeAuthor())
     mocks.loadingAuthor = ref(false)
     mocks.authorError = ref(null)
@@ -368,6 +371,25 @@ describe('AuthorDetailView', () => {
 
       expect(wrapper.text()).toContain(i18n.global.t('author.detail.books.allLoaded', { total: '200' }))
     })
+  })
+
+  it('opens pen names in Edit Author and keeps the unsaved biography when linking', async () => {
+    mocks.admin = true
+    vi.mocked(changeAuthorAlias).mockResolvedValue(makeAuthor({ aliases: [{ id: 8, name: 'Other name' }] }))
+    const wrapper = await openEditPanel()
+    await editFields(wrapper).description.setValue('Draft')
+    expect(wrapper.findAll('#alias-suggestions')).toHaveLength(1)
+    await wrapper.get('details[open] input[list="alias-suggestions"]').setValue('Other name')
+    await wrapper.get('details[open] form').trigger('submit')
+    await flushPromises()
+    expect(changeAuthorAlias).toHaveBeenCalledWith(7, { name: 'Other name', linked: true })
+    expect(wrapper.get('details[open]').text()).toContain('Other name')
+    expect((editFields(wrapper).description.element as HTMLTextAreaElement).value).toBe('Draft')
+  })
+
+  it('hides alias management for ordinary editors', async () => {
+    const wrapper = await openEditPanel()
+    expect(wrapper.find('#alias-suggestions').exists()).toBe(false)
   })
 
   it('keeps unsaved edit fields when an author image is uploaded', async () => {

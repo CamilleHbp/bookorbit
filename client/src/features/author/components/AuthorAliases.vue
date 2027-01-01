@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import type { AuthorDetail } from '@bookorbit/types'
 import { changeAuthorAlias, fetchAuthors } from '../api/author'
 
-const props = defineProps<{ author: AuthorDetail; canManage: boolean }>()
+const props = defineProps<{ author: AuthorDetail; canManage: boolean; editing?: boolean }>()
 const emit = defineEmits<{ updated: [author: AuthorDetail] }>()
 const credit = defineModel<number | null>({ required: true })
 const { t } = useI18n()
@@ -57,18 +57,20 @@ function link() {
     class="my-4 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-3 text-sm"
     :aria-label="t('author.header.aliases.title')"
   >
-    <p v-if="author.aliases?.length" class="basis-full break-words text-muted-foreground">
+    <p v-if="!editing && author.aliases?.length" class="basis-full break-words text-muted-foreground">
       {{ t('author.header.aliases.also', { names: alternateNames }) }}
     </p>
-    <label v-if="names.length > 1" class="flex min-w-0 flex-wrap items-center gap-2">
+    <label v-if="!editing && names.length > 1" class="flex min-w-0 flex-wrap items-center gap-2">
       <span class="font-medium">{{ t('author.header.aliases.credit') }}</span>
       <select v-model="credit" class="min-w-0 max-w-full rounded-md border border-border bg-background px-3 py-2 text-foreground">
         <option :value="null">{{ t('author.header.aliases.all') }}</option>
         <option v-for="entry in names" :key="entry.id" :value="entry.id">{{ entry.name }}</option>
       </select>
     </label>
-    <details v-if="canManage" class="min-w-0 flex-auto open:basis-full">
-      <summary class="w-fit cursor-pointer py-2 font-medium text-primary hover:underline">{{ t('author.header.aliases.manage') }}</summary>
+    <details v-if="canManage" :open="editing" class="min-w-0 flex-auto open:basis-full">
+      <summary class="w-fit cursor-pointer py-2 font-medium text-primary hover:underline">
+        {{ editing ? t('author.header.aliases.title') : t('author.header.aliases.manage') }}
+      </summary>
       <div class="max-w-xl space-y-3">
         <div v-for="entry in author.aliases" :key="entry.id" class="flex items-center justify-between gap-3 border-b border-border py-2">
           <span class="break-all">{{ entry.name }}</span>
@@ -102,7 +104,7 @@ function link() {
             {{ t('author.header.aliases.link') }}
           </button>
         </form>
-        <p class="text-sm text-muted-foreground">{{ t('author.header.aliases.hint') }}</p>
+        <p class="text-sm text-muted-foreground">{{ editing ? t('author.header.aliases.editHint') : t('author.header.aliases.hint') }}</p>
         <p v-if="failed" role="alert" class="text-sm text-destructive">{{ t('author.header.aliases.error') }}</p>
       </div>
     </details>

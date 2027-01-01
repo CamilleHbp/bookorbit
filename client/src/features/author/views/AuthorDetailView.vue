@@ -620,7 +620,13 @@ defineOptions({ name: 'AuthorDetailView' })
           @find-match="openMatchSheet"
           @delete="confirmDeleteOpen = true"
         />
-        <AuthorAliases v-if="author" v-model="creditId" :author="author" :can-manage="canMerge && canUpdate" @updated="handleAliasesUpdated" />
+        <AuthorAliases
+          v-if="author && !editOpen"
+          v-model="creditId"
+          :author="author"
+          :can-manage="canMerge && canUpdate"
+          @updated="handleAliasesUpdated"
+        />
         <AuthorMatchSheet v-if="author && matchSheetOpen && canUpdate" :author="author" @close="closeMatchSheet" @updated="handleMatchUpdated" />
 
         <div v-if="metadataPreviewError" class="mt-3 rounded-md border border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
@@ -639,6 +645,14 @@ defineOptions({ name: 'AuthorDetailView' })
                 <input v-model="draftSortName" class="mt-1 h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm" />
               </label>
             </div>
+            <AuthorAliases
+              v-if="canMerge"
+              v-model="creditId"
+              :author="author"
+              :can-manage="canMerge && canUpdate"
+              editing
+              @updated="handleAliasesUpdated"
+            />
             <label class="block text-xs text-muted-foreground">
               {{ t('author.detail.edit.description') }}
               <textarea v-model="draftDescription" rows="3" class="mt-1 w-full rounded-md border border-input bg-background px-2.5 py-2 text-sm" />

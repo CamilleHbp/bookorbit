@@ -7370,6 +7370,7 @@
         "name": "Author or pen name",
         "link": "Link name",
         "unlink": "Unlink",
+        "editHint": "Linking and unlinking take effect immediately. Book credits stay unchanged.",
         "hint": "Existing credits stay unchanged. A new name will match future imports.",
         "error": "Could not update these names. Check whether the name already belongs to another group."
       },
